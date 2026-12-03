@@ -19,6 +19,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Claude Code responses copied into resumed or forked sessions are counted once in
+  reports, dashboards, and CSV exports, whatever the collection order or machine.
+  Snapshot schema 3 and database revision `0009` add an internal per-call digest of
+  the response identifiers; existing rows are counted as before until an unchanged
+  session is collected again. Upgrade the collector before clients.
 - Claude Code subagent relationships survive transcript cleanup and are recorded as
   soon as their child conversations are collected, including in batches.
 - Collection accepts transcripts with out-of-order turn timestamps and leaves

@@ -302,7 +302,12 @@ subagent transcripts from `<session-id>/subagents/**/agent-<id>.jsonl` or legacy
 `--source`. It extracts turns, models, token usage, tool names, and compaction
 timestamps while discarding prompts, responses, tool inputs/results, paths, branches,
 and arbitrary metadata. Streaming fragments are deduplicated by request or message
-identifier. When a turn's end precedes its start in a transcript with out-of-order
+identifier. A resumed or forked session copies earlier responses into its new
+transcript with the same `message.id`, `requestId`, and timestamp; fork copies also
+carry `forkedFrom`. Each model call therefore stores a digest of `message.id`,
+`requestId`, and its position in the response, and reports count each response once,
+under the copy with the earliest timestamp. A response without `message.id` has no
+digest and is counted in every transcript that contains it. When a turn's end precedes its start in a transcript with out-of-order
 timestamps, the turn retains its start and leaves its end and duration unset.
 
 Each subagent becomes its own conversation, `<session-id>:agent:<agent-id>`, linked to

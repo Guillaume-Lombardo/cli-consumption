@@ -93,7 +93,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 and 2, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 3, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A
@@ -181,7 +181,7 @@ and avoid mixed-version access during migration. The detailed policy is recorded
 Snapshot extraction is the deliberate exception to migration-on-open. It accepts only
 an existing regular local SQLite file, opens it with URI `mode=ro` and SQLite
 `query_only`, starts an explicit read transaction, and requires both Alembic revision
-`0008` and the exact current table, column, type, nullability, key, constraint, and
+`0009` and the exact current table, column, type, nullability, key, constraint, and
 index layout. It never adopts, stamps, migrates, or repairs the source. A normal
 read-only SQLite connection keeps committed WAL contents visible; every estimate and
 row query therefore observes the same database snapshot while collection may continue.
@@ -241,11 +241,25 @@ provider reported no duration breakdown, so no split is implied; zero means a re
 breakdown with no one-hour writes. Validation rejects a value above the call's
 cache-write total. Schema 1 remains accepted, must omit the field, and is upgraded in
 memory with a null value, so stored data, offline snapshot files, and extraction
-always use the current schema. Clients emit schema 2 and refuse a collector whose
+always use the current schema. Clients emit the current schema and refuse a collector whose
 advertised range excludes it. Revision `0008` adds the nullable `model_calls` column
 without backfilling earlier rows; downgrade to `0007` drops only the duration split and
 keeps every cache-write total. The column is stored for cost estimation but is not yet
 part of reporting datasets, the dashboard, or CSV exports.
+
+Snapshot schema 3 adds an optional model-call `dedup_key`: a lowercase SHA-256 digest
+that identifies one provider response replicated in several conversations, such as a
+resumed or forked Claude Code session. Earlier schemas must omit it and are upgraded
+with a null key. Ingestion stores every copy unchanged. Reporting, the terminal report,
+dashboards, and CSV exports count one call per key, kept by the earliest timestamp and
+then by conversation and call identifiers in binary order, through a window function
+shared by SQLite and PostgreSQL. Replica tokens are subtracted from the stored
+conversation, turn, and subagent counters of their owners, so totals do not depend on
+collection order, source machine, or whether the original transcript still exists.
+Null keys are always counted. Snapshot extraction transfers all stored copies so the
+receiving collector makes the same choice. The key is internal and is not exported.
+Revision `0009` adds the nullable indexed column; see
+[ADR 0010](decisions/0010-replicated-model-call-deduplication.md).
 
 Dashboard composition is a separate provider-neutral `DashboardLayout v1` contract,
 not part of the reporting query or dataset. A closed widget registry defines allowed

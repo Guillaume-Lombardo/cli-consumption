@@ -64,6 +64,17 @@ must migrate and advertise that schema before clients upgrade. Older schema-1 cl
 remain accepted and store null, while an older application refuses the migrated
 database as newer than it supports.
 
+Revision `0009` adds the nullable, indexed `model_calls.dedup_key` digest from
+[ADR 0010](0010-replicated-model-call-deduplication.md). Existing rows keep null and
+are reported exactly as before; an identical recollection of an unchanged session
+fills the missing keys without replacing its conversation. Downgrade to `0008` drops
+the index and the column and keeps every stored call. An unversioned database that
+matches the complete `0008` layout is stamped `0008` and then upgraded; an unversioned
+layout carrying only part of `0008` or `0009` is refused before mutation. The key
+arrives with snapshot schema 3, so the collector must migrate and advertise that
+schema before clients upgrade. Schema-1 and schema-2 clients remain accepted and store
+null keys.
+
 Schema inspection, adoption, and migration are serialized for concurrent processes of
 the same application version in one outer transaction. SQLite waits at most 15 seconds
 for `BEGIN IMMEDIATE`, then holds that transaction across the decision and migration.

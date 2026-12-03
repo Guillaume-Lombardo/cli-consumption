@@ -277,10 +277,13 @@ def test_existing_database_gains_additive_analytics_tables(tmp_path: Path) -> No
     for table_name in original_tables:
         cast(Table, TABLES[table_name].__table__).create(engine)
     with engine.begin() as connection:
-        # The original tables predate the revision-0008 cache-write duration.
+        # The original tables predate the revision-0008 cache-write duration and
+        # the revision-0009 replicated-call key.
         connection.execute(
             text("ALTER TABLE model_calls DROP COLUMN cache_write_1h_input_tokens")
         )
+        connection.execute(text("DROP INDEX ix_model_calls_dedup_key"))
+        connection.execute(text("ALTER TABLE model_calls DROP COLUMN dedup_key"))
 
     assert "work_items" not in inspect(engine).get_table_names()
     initialize_database(engine)
@@ -288,8 +291,11 @@ def test_existing_database_gains_additive_analytics_tables(tmp_path: Path) -> No
     assert set(SCHEMA_TABLES) | {"alembic_version"} == set(
         inspect(engine).get_table_names()
     )
-    assert "cache_write_1h_input_tokens" in {
+    assert {"cache_write_1h_input_tokens", "dedup_key"} <= {
         column["name"] for column in inspect(engine).get_columns("model_calls")
+    }
+    assert "ix_model_calls_dedup_key" in {
+        index["name"] for index in inspect(engine).get_indexes("model_calls")
     }
     engine.dispose()
 

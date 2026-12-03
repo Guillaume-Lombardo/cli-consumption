@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted on 2026-10-09 by the maintainer. Implementation is tracked by G1L-642.
+Accepted on 2026-10-09 by the maintainer. Implemented by G1L-642 with snapshot schema 3
+and database revision `0009`.
 
 ## Context
 
@@ -40,3 +41,20 @@ Totals become order-independent and survive provider-side deletion of originals.
 schema gains one nullable, indexed column through a SQLite and PostgreSQL migration.
 Reporting queries gain a deduplication step, and stored conversation token counters no
 longer serve as the authoritative total for replicating providers.
+
+## Implementation notes
+
+- Claude Code keys each call from `message.id` and `requestId`, plus the call's position
+  within the response (zero for the executor usage, then each advisor iteration). A
+  missing `message.id` leaves the key null; a missing `requestId` is hashed as empty.
+  Session identifiers, `parentUuid`, `isSidechain`, and `forkedFrom` are observed but
+  not needed: replicated copies keep both response identifiers.
+- Reporting subtracts replica copies from stored conversation, turn, and subagent
+  counters instead of recomputing them, so conversations without replicas keep their
+  stored totals unchanged. A conversation that holds only replicas reports zero calls
+  and tokens but stays listed.
+- Rows ingested before revision `0009` keep a null key and are counted as before. An
+  identical recollection of an unchanged session fills missing keys in place without
+  replacing the conversation, and never changes an existing key.
+- Snapshot extraction transfers every stored copy with its key, so a central collector
+  applies the same choice.

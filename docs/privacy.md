@@ -23,6 +23,9 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
 - Content hashes and event counts used only for deduplication
+- One SHA-256 digest per model call of the provider name, response and request
+  identifiers, and call position, used only to count a replicated response once; raw
+  identifiers are not stored and the digest is not exported
 - Internal provider/source-machine scope rows and lock counters used only to serialize
   subagent graph freshness decisions; these rows are not exported
 - One bounded, content-free dashboard composition and non-sensitive CAS revision for

@@ -332,7 +332,12 @@ class ClaudeAdapter:
                 previous = calls.get(call_key)
                 if previous is None or rank > previous.rank:
                     calls[call_key] = _Call(
-                        rank, index, active, timestamp, (primary, *advisors)
+                        rank,
+                        index,
+                        active,
+                        timestamp,
+                        (primary, *advisors),
+                        _response_key(message, event),
                     )
             if not isinstance((content := message.get("content")), list):
                 continue
@@ -376,6 +381,7 @@ class ClaudeAdapter:
                         "model": usage_call.model,
                         **usage_call.tokens,
                         "cache_write_1h_input_tokens": usage_call.cache_write_1h,
+                        "dedup_key": _dedup_key(call.response, position),
                     }
                 )
 
@@ -473,6 +479,8 @@ class _Call:
     turn: str | None
     timestamp: datetime | None
     usages: tuple[_UsageCall, ...]
+    # Transient provider identifiers of the response; only their digest is emitted.
+    response: tuple[str, str] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,6 +664,34 @@ def _message_ids(events: list[dict[str, Any]], capacity: int) -> set[str]:
             raise ProviderDataLimitError("provider_record_limit_exceeded")
         identifiers.add(identifier)
     return identifiers
+
+
+def _response_key(
+    message: dict[str, Any], event: dict[str, Any]
+) -> tuple[str, str] | None:
+    """Return the response and request identifiers shared by copies of a response.
+
+    Claude Code copies a response into resumed and forked transcripts under the
+    same ``message.id`` and ``requestId``. A response without a message identifier
+    cannot be matched across transcripts and is always counted.
+    """
+    message_id = _label(message.get("id"), 512)
+    if message_id is None:
+        return None
+    return message_id, _label(event.get("requestId"), 512) or ""
+
+
+def _dedup_key(response: tuple[str, str] | None, position: int) -> str | None:
+    """Digest one billed usage of a response for reporting-time deduplication.
+
+    ``position`` separates the executing model's usage (0) from each advisor
+    iteration of the same response. Raw identifiers never leave the adapter.
+    """
+    if response is None:
+        return None
+    # JSON keeps the encoding unambiguous whatever characters the identifiers hold.
+    payload = json.dumps(["claude", *response, position], ensure_ascii=True)
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def _replays(event: dict[str, Any], parent_messages: set[str]) -> bool:

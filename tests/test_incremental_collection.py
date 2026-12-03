@@ -301,8 +301,11 @@ def test_claude_batches_keep_per_line_symlink_and_identity_limits(
 
     target = _write_jsonl(tmp_path / "outside.jsonl", _session_events("z", "m-z"))
     (project / "z.jsonl").symlink_to(target)
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        list(ClaudeAdapter().collect_incrementally([("desktop", home)]))
+    batches = list(ClaudeAdapter().collect_incrementally([("desktop", home)]))
+    assert sum(batch.snapshot.malformed_records for batch in batches) == 5
+    assert [
+        sorted(_external_ids(batch)) for batch in batches if _external_ids(batch)
+    ] == [["a"]]
     (project / "z.jsonl").unlink()
 
     original = claude_module.iter_bounded_jsonl_bytes
@@ -715,19 +718,31 @@ def test_automatic_batches_accept_out_of_order_turn_timestamps(
     assert CANARY not in json.dumps(stored, default=str) + first.output + second.output
 
 
+def _late_agent_metadata_limit(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, bytes]:
+    project = home / "projects" / "p"
+    parent = _write_jsonl(project / "z.jsonl", _session_events("z", "m-z"))
+    nested = project / "z" / "subagents"
+    agent = _write_jsonl(
+        nested / "agent-a.jsonl", _agent_events("a", "m-a", session_id="z")
+    )
+    metadata = nested / "agent-a.meta.json"
+    valid = json.dumps({"agentType": "Explore"}).encode()
+    budget = parent.stat().st_size + agent.stat().st_size + len(valid)
+    # This file is read during normalization, after discovery and the first batches.
+    metadata.write_bytes(valid + b" ")
+    monkeypatch.setattr(
+        "cli_consumption.adapters._shared.MAX_PROVIDER_READ_BYTES", budget
+    )
+    return metadata, valid
+
+
 def test_automatic_batches_resume_after_partial_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _claude_sessions(tmp_path / "claude", 2)
-    project = home / "projects" / "p"
-    _write_jsonl(project / "z.jsonl", _session_events("z", "m-z"))
-    nested = project / "z" / "subagents"
-    _write_jsonl(nested / "agent-a.jsonl", _agent_events("a", "m-a", session_id="z"))
-    # Agent metadata is read only while a batch is normalized, after the identity
-    # pass, so this unsafe symlink fails the last batch after two were committed.
-    target = tmp_path / "outside.meta.json"
-    target.write_text(json.dumps({"agentType": "Explore"}), encoding="utf-8")
-    (nested / "agent-a.meta.json").symlink_to(target)
+    metadata, valid = _late_agent_metadata_limit(home, monkeypatch)
     monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 3)
     monkeypatch.setattr(claude_module, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
     database = tmp_path / "resume.sqlite"
@@ -746,8 +761,7 @@ def test_automatic_batches_resume_after_partial_failure(
     assert "2 earlier incremental batch(es) were committed" in human_failure.stderr
     assert str(tmp_path) not in failed.output + human_failure.output
 
-    (nested / "agent-a.meta.json").unlink()
-    shutil.copyfile(target, nested / "agent-a.meta.json")
+    metadata.write_bytes(valid)
     resumed = _collect(*arguments, "--json")
     fresh_database = tmp_path / "fresh.sqlite"
     fresh = _collect(

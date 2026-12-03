@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     add_tokens,
     digest_records,
@@ -17,6 +18,7 @@ from cli_consumption.adapters._shared import (
     new_turn,
     open_provider_sqlite,
     project,
+    provider_file_present,
     read_json,
     timestamp,
     tokens,
@@ -40,9 +42,13 @@ class ClineAdapter:
         duplicates = malformed = 0
         for machine, home in sources:
             database = budget.candidate(home / "sessions" / "sessions.db")
-            if not database.is_file():
+            if not provider_file_present(database):
                 raise ValueError(f"Missing Cline CLI database: {database}")
-            rows, invalid = _read_database(database, home, budget)
+            try:
+                rows, invalid = _read_database(database, home, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             for row, messages in rows:
                 key = str(row["session_id"])
@@ -129,7 +135,7 @@ def _read_database(
             if isinstance(messages_path, str) and messages_path:
                 configured = Path(messages_path)
                 try:
-                    if configured.resolve().is_relative_to(
+                    if (configured.parent.resolve() / configured.name).is_relative_to(
                         (home / "sessions").resolve()
                     ):
                         candidates.append(configured)
@@ -140,15 +146,9 @@ def _read_database(
                 home / "sessions" / session_id / f"{session_id}.messages.json"
             )
             messages: list[dict[str, Any]] = []
-            artifact = next(
-                (
-                    candidate
-                    for candidate in candidates
-                    if budget.candidate(candidate).is_file()
-                ),
-                None,
-            )
-            if artifact:
+            for artifact in dict.fromkeys(candidates):
+                if not provider_file_present(budget.candidate(artifact)):
+                    continue
                 try:
                     value = read_json(artifact, budget)
                     raw_messages = mapping(value).get("messages")
@@ -159,8 +159,12 @@ def _read_database(
                         malformed += len(raw_messages) - len(messages)
                     else:
                         malformed += 1
+                except ProviderFileTypeError:
+                    malformed += 1
+                    continue
                 except (OSError, ValueError, UnicodeDecodeError):
                     malformed += 1
+                break
             result.append((row, messages))
         return result, malformed
     except sqlite3.DatabaseError:

@@ -15,6 +15,7 @@ from cli_consumption.adapters._incremental import (
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
     read_bounded_bytes,
@@ -117,9 +118,13 @@ class GeminiAdapter:
         selected: dict[str, tuple[ReadCandidateRank, _Candidate]] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
-            metadata, messages, invalid, event_count, digest = _read_session(
-                path, budget
-            )
+            try:
+                metadata, messages, invalid, event_count, digest = _read_session(
+                    path, budget
+                )
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             external_id = _label(metadata.get("sessionId"), 512)
             if external_id is None:

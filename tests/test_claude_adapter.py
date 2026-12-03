@@ -429,8 +429,9 @@ def test_subagent_transcripts_without_identity_or_through_symlinks_are_refused(
     target = _write_jsonl(tmp_path / "outside.jsonl", _agent_events("x", "m-y"))
     nested.mkdir(parents=True)
     (nested / "agent-x.jsonl").symlink_to(target)
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        ClaudeAdapter().collect([("desktop", home)])
+    snapshot = ClaudeAdapter().collect([("desktop", home)])
+    assert snapshot.malformed_records == 2
+    assert [row["external_id"] for row in snapshot.conversations] == ["session-1"]
 
 
 def test_legacy_sidechain_replay_uses_winning_parent_copy(tmp_path: Path) -> None:
@@ -540,8 +541,10 @@ def test_agent_metadata_symlink_is_refused(tmp_path: Path) -> None:
         json.dumps({"agentType": "Explore", "description": "privacy canary"})
     )
     (nested / "agent-a.meta.json").symlink_to(target)
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        ClaudeAdapter().collect([("machine", home)])
+    snapshot = ClaudeAdapter().collect([("machine", home)])
+    assert snapshot.malformed_records == 1
+    assert [edge["agent_role"] for edge in snapshot.subagents] == ["unspecified"]
+    assert "privacy canary" not in json.dumps(snapshot.to_dict())
 
 
 def test_legacy_agent_without_parent_identity_is_skipped(tmp_path: Path) -> None:

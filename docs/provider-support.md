@@ -115,7 +115,8 @@ the aggregate candidate, provider-read, or normalized-record limit, unless
 `--no-incremental` is passed; `--incremental` forces batches. Each batch is collected
 with fresh aggregate budgets, keeps every conversation within one snapshot, and is
 subdivided only at an indivisible group boundary when an aggregate limit is reached.
-Per-file, per-line, file-identity, symlink, SQLite, and single-conversation limits are
+Per-file, per-line, file-type, file-identity, symlink, SQLite, and
+single-conversation limits are
 unchanged. Batches are formed per source, so duplicate copies in different batches
 converge through the storage rank of event count then content hash. An adapter opts
 in only when its own duplicate ranking is exactly that storage rank; otherwise the

@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,10 +14,12 @@ from cli_consumption.adapters._shared import (
     SAFE_LABEL as SAFE_LABEL,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
     mapping,
     open_provider_sqlite,
+    provider_file_present,
     read_json,
 )
 from cli_consumption.adapters._shared import (
@@ -86,14 +88,7 @@ class CrushAdapter:
         selected: dict[str, _Conversation] = {}
         duplicates = malformed = 0
         for machine, home in sources:
-            databases, invalid = _discover_databases(home, budget)
-            malformed += invalid
-            if not databases:
-                raise ValueError(f"No readable Crush databases found from: {home}")
-            for database, directory in databases:
-                conversations, invalid = _read_database(
-                    database, machine, directory, budget
-                )
+            for conversations, invalid in _read_source(home, machine, budget):
                 malformed += invalid
                 for candidate in conversations:
                     previous = selected.get(candidate.external_id)
@@ -285,20 +280,45 @@ class CrushAdapter:
         )
 
 
-def _discover_databases(
+def _read_source(
+    home: Path, machine: str, budget: ProviderInputBudget
+) -> Iterator[tuple[list[_Conversation], int]]:
+    directory = str(home.parent) if home.name == ".crush" else None
+    rejected = False
+    for path, project in (
+        (home / "crush.db", directory),
+        (home / ".crush" / "crush.db", str(home)),
+    ):
+        if not provider_file_present(budget.candidate(path)):
+            continue
+        try:
+            yield _read_database(path, machine, project, budget)
+        except ProviderFileTypeError:
+            rejected = True
+            yield [], 1
+        else:
+            return
+
+    try:
+        databases, malformed = _registry_databases(home, budget)
+    except ProviderFileTypeError:
+        yield [], 1
+        return
+    if not databases and not rejected:
+        raise ValueError(f"No readable Crush databases found from: {home}")
+    yield [], malformed
+    for path, project in databases:
+        try:
+            yield _read_database(path, machine, project, budget)
+        except ProviderFileTypeError:
+            yield [], 1
+
+
+def _registry_databases(
     home: Path, budget: ProviderInputBudget
 ) -> tuple[list[tuple[Path, str | None]], int]:
-    direct = budget.candidate(home / "crush.db")
-    if direct.is_file():
-        directory = str(home.parent) if home.name == ".crush" else None
-        return [(direct, directory)], 0
-
-    nested = budget.candidate(home / ".crush" / "crush.db")
-    if nested.is_file():
-        return [(nested, str(home))], 0
-
     registry = budget.candidate(home / "projects.json")
-    if not registry.is_file():
+    if not provider_file_present(registry):
         return [], 0
     try:
         value = read_json(registry, budget)
@@ -322,12 +342,12 @@ def _discover_databases(
         data = Path(data_dir).expanduser()
         if not data.is_absolute():
             data = base / data
-        database = budget.candidate(data / "crush.db").resolve()
+        database = budget.candidate(data.resolve() / "crush.db")
         if database in discovered:
             if discovered[database] != project:
                 discovered[database] = None
             continue
-        if not database.is_file():
+        if not provider_file_present(database):
             malformed += 1
             continue
         discovered[database] = project

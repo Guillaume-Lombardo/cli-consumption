@@ -6,10 +6,12 @@ from typing import Any
 
 from cli_consumption.adapters._kimi_code import collect_kimi_code
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     add_tokens,
     digest_records,
     finish_turn,
+    glob_provider_files,
     iso,
     iter_bounded_jsonl_bytes,
     label,
@@ -36,9 +38,11 @@ class KimiAdapter:
         states: list[tuple[str, Path]] = []
         duplicates = malformed = 0
         for machine, home in sources:
-            files = budget.sorted_paths((home / "sessions").glob("*/*/wire.jsonl"))
+            files = budget.sorted_paths(
+                glob_provider_files(home / "sessions", "*/*/wire.jsonl")
+            )
             code_states = budget.sorted_paths(
-                (home / "sessions").glob("*/session_*/state.json")
+                glob_provider_files(home / "sessions", "*/session_*/state.json")
             )
             if not files and not code_states:
                 raise ValueError(
@@ -46,7 +50,11 @@ class KimiAdapter:
                 )
             states.extend((machine, path) for path in code_states)
             for path in files:
-                records, invalid = _read_wire(path, budget)
+                try:
+                    records, invalid = _read_wire(path, budget)
+                except ProviderFileTypeError:
+                    malformed += 1
+                    continue
                 malformed += invalid
                 external_id = path.parent.name
                 # Reserve code: for the flat Kimi Code store.

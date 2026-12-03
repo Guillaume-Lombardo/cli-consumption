@@ -10,14 +10,17 @@ from typing import Any
 from cli_consumption.adapters._shared import (
     MAX_PROVIDER_JSONL_BYTES,
     ProviderDataLimitError,
+    ProviderFileTypeError,
     ProviderInputBudget,
     counter,
+    glob_provider_files,
     iso,
     iter_bounded_jsonl_bytes,
     iter_bounded_prefix_bytes,
     label,
     mapping,
     project,
+    provider_file_present,
     read_bounded_bytes,
     timestamp,
     tokens,
@@ -61,7 +64,7 @@ class MistralVibeAdapter:
                 )
             session_paths = budget.sorted_paths(
                 path.parent
-                for path in sessions.glob("*/meta.json")
+                for path in glob_provider_files(sessions, "*/meta.json")
                 if path.parent.name != "unified"
             )
             session_paths.extend(budget.sorted_paths((sessions / "unified").glob("*/")))
@@ -232,7 +235,7 @@ def _read_candidate(
         metadata_bytes = read_bounded_bytes(session_path / "meta.json", budget)
         digest.update(metadata_bytes)
         metadata = json.loads(metadata_bytes)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, ProviderFileTypeError, json.JSONDecodeError, UnicodeDecodeError):
         return None, 1
     if not isinstance(metadata, dict):
         return None, 1
@@ -260,7 +263,7 @@ def _read_candidate(
                 malformed += 1
                 continue
             messages.append(message)
-    except OSError:
+    except (OSError, ProviderFileTypeError):
         malformed += 1
 
     stats = mapping(metadata.get("stats"))
@@ -292,7 +295,10 @@ def _read_unified(
     metadata_path = session_path / "meta.json"
     summary_path = session_path / "listing-summary.json"
     current_path = session_path / "CURRENT"
-    if not any(path.exists() for path in (metadata_path, summary_path, current_path)):
+    if not any(
+        provider_file_present(path)
+        for path in (metadata_path, summary_path, current_path)
+    ):
         return None, 0
 
     metadata = {}
@@ -308,7 +314,7 @@ def _read_unified(
         except FileNotFoundError:
             missing_summary = path == summary_path
             continue
-        except (OSError, ValueError, RecursionError):
+        except (OSError, ProviderFileTypeError, ValueError, RecursionError):
             malformed += 1
             continue
         if not isinstance(document, dict):
@@ -334,7 +340,7 @@ def _read_unified(
     external_id = external_id or summary_id
     event_count = int(summary_id is not None)
     attribution_metadata = metadata
-    if current_path.exists():
+    if provider_file_present(current_path):
         try:
             current_bytes = read_bounded_bytes(current_path, budget)
             current = mapping(json.loads(current_bytes))
@@ -353,9 +359,12 @@ def _read_unified(
             summary_key = mapping(entry.get("key"))
             journal_records = 0
             if summary_key.get("current_sha256") == current_hash:
-                journal_records = _summary_journal_records(
-                    session_path, sequence, summary_key, budget
-                )
+                try:
+                    journal_records = _summary_journal_records(
+                        session_path, sequence, summary_key, budget
+                    )
+                except ProviderFileTypeError:
+                    malformed += 1
             else:
                 projection, runtime = _read_unified_projection(
                     session_path,
@@ -379,7 +388,7 @@ def _read_unified(
             external_id = current_id
             event_count = min(MAX_INTEGER, sequence + 1 + journal_records)
             missing_summary = False
-        except (OSError, ValueError, RecursionError):
+        except (OSError, ProviderFileTypeError, ValueError, RecursionError):
             malformed += 1
     malformed += int(missing_summary)
     if external_id is None:
@@ -484,6 +493,8 @@ def _summary_journal_records(
                 path, size, budget, maximum=MAX_PROVIDER_JSONL_BYTES
             )
         )
+    except ProviderFileTypeError:
+        raise
     except (OSError, ProviderDataLimitError):
         return 0
 

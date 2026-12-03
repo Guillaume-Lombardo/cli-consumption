@@ -22,10 +22,24 @@ class SchemaCompatibilityError(RuntimeError):
 # Stable signed-bigint advisory-lock namespace for ``b"cli-cons"``.
 POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
-CURRENT_DATABASE_REVISION = "0008"
+CURRENT_DATABASE_REVISION = "0009"
 # Columns added after revision 0007. Published layouts up to 0007 lack them.
 COLUMNS_ADDED_IN_0008: dict[str, frozenset[str]] = {
     "model_calls": frozenset({"cache_write_1h_input_tokens"}),
+}
+# Columns and indexes added after revision 0008. Published layouts up to 0008 lack
+# them.
+COLUMNS_ADDED_IN_0009: dict[str, frozenset[str]] = {
+    "model_calls": frozenset({"dedup_key"}),
+}
+INDEXES_ADDED_IN_0009: dict[str, frozenset[str]] = {
+    "model_calls": frozenset({"ix_model_calls_dedup_key"}),
+}
+# Everything a published layout up to 0007 lacks.
+COLUMNS_ADDED_AFTER_0007: dict[str, frozenset[str]] = {
+    table_name: COLUMNS_ADDED_IN_0008.get(table_name, frozenset())
+    | COLUMNS_ADDED_IN_0009.get(table_name, frozenset())
+    for table_name in COLUMNS_ADDED_IN_0008.keys() | COLUMNS_ADDED_IN_0009.keys()
 }
 
 
@@ -101,6 +115,7 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
             "unattributed_tokens",
             "total_tokens",
             "cache_write_1h_input_tokens",
+            "dedup_key",
         }
     ),
     "tool_calls": frozenset(
@@ -212,9 +227,13 @@ def _preflight_unversioned(connection: Connection) -> None:
             accepted.add(BASELINE_COLUMNS[table_name] - {"agent_nickname"})
         if table_name == "dashboard_layouts":
             accepted.add(BASELINE_COLUMNS[table_name] - {"revision"})
-        if table_name in COLUMNS_ADDED_IN_0008:
+        if table_name in COLUMNS_ADDED_IN_0009:
             accepted.add(
-                BASELINE_COLUMNS[table_name] - COLUMNS_ADDED_IN_0008[table_name]
+                BASELINE_COLUMNS[table_name] - COLUMNS_ADDED_IN_0009[table_name]
+            )
+        if table_name in COLUMNS_ADDED_AFTER_0007:
+            accepted.add(
+                BASELINE_COLUMNS[table_name] - COLUMNS_ADDED_AFTER_0007[table_name]
             )
         if actual not in accepted:
             _reject_unpublished_schema()
@@ -240,6 +259,14 @@ def _preflight_unversioned(connection: Connection) -> None:
             inspector, table_name, declared
         )
         accepted_indexes = {expected_indexes}
+        if table_name in INDEXES_ADDED_IN_0009:
+            accepted_indexes.add(
+                frozenset(
+                    signature
+                    for signature in expected_indexes
+                    if signature[0] not in INDEXES_ADDED_IN_0009[table_name]
+                )
+            )
         if table_name == "conversations":
             accepted_indexes.add(
                 frozenset(
@@ -292,6 +319,7 @@ def _matches_declared_layout(
     connection: Connection,
     table_names: frozenset[str],
     omitted_columns: Mapping[str, frozenset[str]] | None = None,
+    omitted_indexes: Mapping[str, frozenset[str]] | None = None,
 ) -> bool:
     from cli_consumption.storage import SCHEMA_TABLES
 
@@ -307,7 +335,12 @@ def _matches_declared_layout(
             column.name for column in declared.columns
         } - omitted.get(table_name, frozenset()):
             return False
-        if not _declared_indexes_match(inspector, table_name, declared):
+        if not _declared_indexes_match(
+            inspector,
+            table_name,
+            declared,
+            (omitted_indexes or {}).get(table_name, frozenset()),
+        ):
             return False
     return True
 
@@ -340,9 +373,12 @@ def _declared_indexes_match(
     inspector: Inspector,
     table_name: str,
     declared: Table,
+    omitted: frozenset[str] = frozenset(),
 ) -> bool:
     expected, actual = _index_signatures(inspector, table_name, declared)
-    return actual == expected
+    return actual == {
+        signature for signature in expected if signature[0] not in omitted
+    }
 
 
 def _matches_current_head_layout(connection: Connection) -> bool:
@@ -468,7 +504,8 @@ def _matches_revision_0004_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - {"sync_receipts", "dashboard_layouts"},
-        COLUMNS_ADDED_IN_0008,
+        COLUMNS_ADDED_AFTER_0007,
+        INDEXES_ADDED_IN_0009,
     )
 
 
@@ -481,7 +518,8 @@ def _matches_revision_0005_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - {"dashboard_layouts"},
-        COLUMNS_ADDED_IN_0008,
+        COLUMNS_ADDED_AFTER_0007,
+        INDEXES_ADDED_IN_0009,
     )
 
 
@@ -492,7 +530,8 @@ def _matches_revision_0006_layout(connection: Connection) -> bool:
     if not _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - {"dashboard_layouts"},
-        COLUMNS_ADDED_IN_0008,
+        COLUMNS_ADDED_AFTER_0007,
+        INDEXES_ADDED_IN_0009,
     ):
         return False
     inspector = inspect(connection)
@@ -521,12 +560,12 @@ def _matches_revision_0006_layout(connection: Connection) -> bool:
     )
 
 
-def _has_columns_added_in_0008(connection: Connection) -> bool:
+def _has_columns_added_after_0007(connection: Connection) -> bool:
     inspector = inspect(connection)
     existing = set(inspector.get_table_names())
     return any(
         columns & {column["name"] for column in inspector.get_columns(table_name)}
-        for table_name, columns in COLUMNS_ADDED_IN_0008.items()
+        for table_name, columns in COLUMNS_ADDED_AFTER_0007.items()
         if table_name in existing
     )
 
@@ -536,7 +575,22 @@ def _matches_revision_0007_layout(connection: Connection) -> bool:
     from cli_consumption.storage import SCHEMA_TABLES
 
     return _matches_declared_layout(
-        connection, frozenset(SCHEMA_TABLES), COLUMNS_ADDED_IN_0008
+        connection,
+        frozenset(SCHEMA_TABLES),
+        COLUMNS_ADDED_AFTER_0007,
+        INDEXES_ADDED_IN_0009,
+    )
+
+
+def _matches_revision_0008_layout(connection: Connection) -> bool:
+    """Recognize the published layout before replicated-call keys."""
+    from cli_consumption.storage import SCHEMA_TABLES
+
+    return _matches_declared_layout(
+        connection,
+        frozenset(SCHEMA_TABLES),
+        COLUMNS_ADDED_IN_0009,
+        INDEXES_ADDED_IN_0009,
     )
 
 
@@ -610,6 +664,8 @@ def upgrade_database(engine: Engine) -> None:
                 _preflight_unversioned(connection)
                 if _matches_current_head_layout(connection):
                     adopt_revision = expected_heads[0]
+                elif _matches_revision_0008_layout(connection):
+                    adopt_revision = "0008"
                 elif _matches_revision_0007_layout(connection):
                     adopt_revision = "0007"
                 elif _matches_revision_0006_layout(connection):
@@ -618,9 +674,9 @@ def upgrade_database(engine: Engine) -> None:
                     adopt_revision = "0005"
                 elif _matches_revision_0004_layout(connection):
                     adopt_revision = "0004"
-                elif _has_columns_added_in_0008(connection):
-                    # Only the exact head layout may carry 0008 columns; replaying
-                    # older migrations over them could not succeed.
+                elif _has_columns_added_after_0007(connection):
+                    # Only the 0008 or head layout may carry columns added after
+                    # 0007; replaying older migrations over them could not succeed.
                     _reject_unpublished_schema()
             elif any(head not in known_revisions for head in current_heads):
                 raise SchemaCompatibilityError(

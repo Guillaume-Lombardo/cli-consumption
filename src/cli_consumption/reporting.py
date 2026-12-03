@@ -7,9 +7,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
+    Integer,
     LargeBinary,
     Text,
     and_,
+    case,
     cast,
     exists,
     func,
@@ -20,12 +23,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
-from sqlalchemy.sql import Select
+from sqlalchemy.sql import Select, Subquery
 
 from cli_consumption.storage import (
     TABLES,
     Conversation,
     ModelCall,
+    Subagent,
     TurnSetting,
 )
 from cli_consumption.timestamps import canonical_timestamp
@@ -57,8 +61,20 @@ REPORT_TABLES = (
 # Stored columns that no reporting, dashboard, or CSV contract publishes yet. Only
 # snapshot extraction, which transfers stored rows between databases, selects them.
 UNREPORTED_COLUMNS: dict[str, frozenset[str]] = {
-    "model_calls": frozenset({"cache_write_1h_input_tokens"}),
+    "model_calls": frozenset({"cache_write_1h_input_tokens", "dedup_key"}),
 }
+# Additive token counters stored on conversations, turns, and model calls.
+COUNTER_TOKEN_COLUMNS = (
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_write_input_tokens",
+    "uncached_input_tokens",
+    "output_tokens",
+    "reasoning_output_tokens",
+    "visible_output_tokens",
+    "unattributed_tokens",
+    "total_tokens",
+)
 
 
 def reported_columns(table_name: str) -> list[str]:
@@ -136,6 +152,7 @@ def iter_report_rows(
     batch_size: int = 1_000,
     filters: ReportFilters | None = None,
     include_unreported: bool = False,
+    deduplicate: bool = True,
 ) -> Iterator[dict[str, Any]]:
     statement = report_statement(
         connection,
@@ -143,6 +160,7 @@ def iter_report_rows(
         window,
         filters=filters,
         include_unreported=include_unreported,
+        deduplicate=deduplicate,
     )
     result = connection.execution_options(
         stream_results=True, yield_per=batch_size
@@ -176,6 +194,7 @@ def report_estimate_statement(
     table_names: tuple[str, ...] = REPORT_TABLES,
     filters: ReportFilters | None = None,
     include_unreported: bool = False,
+    deduplicate: bool = True,
 ) -> Any:
     """Build one statement so all table estimates share one database snapshot."""
     active_window = window or ExportWindow()
@@ -187,6 +206,7 @@ def report_estimate_statement(
             active_window,
             filters=filters,
             include_unreported=include_unreported,
+            deduplicate=deduplicate,
         ).order_by(None)
         rows = selected.subquery(f"selected_{table_name}")
         byte_lengths = [_byte_length(column, connection) for column in rows.c]
@@ -216,7 +236,15 @@ def report_statement(
     *,
     filters: ReportFilters | None = None,
     include_unreported: bool = False,
+    deduplicate: bool = True,
 ) -> Select[Any]:
+    """Select one table's reported rows for a window and filters.
+
+    With ``deduplicate`` (the default for every reporting surface), replicated
+    model calls are excluded and the call and token counters of their
+    conversations, turns, and subagent relationships exclude them too (ADR 0010).
+    Snapshot extraction disables it to transfer stored rows unchanged.
+    """
     model = TABLES.get(table_name)
     if model is None:
         raise ValueError(f"Unknown table: {table_name}")
@@ -227,10 +255,15 @@ def report_statement(
         window or ExportWindow(),
         active_filters,
     )
-    statement = (
-        select(table)
+    names = (
+        [column.name for column in table.columns]
         if include_unreported
-        else select(*(table.c[name] for name in reported_columns(table_name)))
+        else reported_columns(table_name)
+    )
+    statement = (
+        _deduplicated_statement(connection, table_name, names)
+        if deduplicate
+        else select(*(table.c[name] for name in names))
     )
     active_window = window or ExportWindow()
     selection_is_filtered = active_window.bounded or active_filters != ReportFilters()
@@ -248,6 +281,134 @@ def report_statement(
     if table_name == "ingestion_runs" and active_filters.providers:
         statement = statement.where(table.c.provider.in_(active_filters.providers))
     return statement.order_by(*table.primary_key)
+
+
+def replicated_calls(
+    connection: Connection, name: str = "replicated_calls"
+) -> Subquery:
+    """Select model calls that copy an earlier call with the same ``dedup_key``.
+
+    The owner of a key is its earliest call by timestamp, then stable conversation
+    ID, then call ID; untimed calls sort last. Ownership spans every stored call,
+    independent of any report filter, so a copy is never counted even when its
+    owner falls outside the selection. Calls with a null key are never replicas.
+    """
+    call = ModelCall.__table__
+    shared = (
+        select(call.c.dedup_key)
+        .where(call.c.dedup_key.is_not(None))
+        .group_by(call.c.dedup_key)
+        .having(func.count() > 1)
+    )
+    ranked = (
+        select(
+            call.c.id,
+            call.c.conversation_id,
+            call.c.turn_id,
+            *(call.c[column] for column in COUNTER_TOKEN_COLUMNS),
+            func.row_number()
+            .over(
+                partition_by=call.c.dedup_key,
+                order_by=(
+                    case((call.c.timestamp.is_(None), 1), else_=0),
+                    _binary_order(connection, call.c.timestamp),
+                    _binary_order(connection, call.c.conversation_id),
+                    _binary_order(connection, call.c.id),
+                ),
+            )
+            .label("copy_rank"),
+        )
+        .where(call.c.dedup_key.in_(shared))
+        .subquery(f"{name}_ranked")
+    )
+    return (
+        select(
+            ranked.c.id,
+            ranked.c.conversation_id,
+            ranked.c.turn_id,
+            *(ranked.c[column] for column in COUNTER_TOKEN_COLUMNS),
+        )
+        .where(ranked.c.copy_rank > 1)
+        .subquery(name)
+    )
+
+
+def _binary_order(connection: Connection, column: Any) -> Any:
+    """Order text by code point on both dialects, independent of locale."""
+    if connection.dialect.name == "postgresql":
+        return column.collate("C")
+    return column
+
+
+def _deduplicated_statement(
+    connection: Connection, table_name: str, names: list[str]
+) -> Select[Any]:
+    table = TABLES[table_name].__table__
+    if table_name == "model_calls":
+        replicas = replicated_calls(connection)
+        return select(*(table.c[name] for name in names)).where(
+            table.c.id.not_in(select(replicas.c.id))
+        )
+    if table_name in {"conversations", "turns"}:
+        owner = "conversation_id" if table_name == "conversations" else "turn_id"
+        replicas = replicated_calls(connection)
+        removed = (
+            select(
+                replicas.c[owner].label("owner_id"),
+                func.count().label("model_calls"),
+                *(
+                    func.sum(replicas.c[column]).label(column)
+                    for column in COUNTER_TOKEN_COLUMNS
+                ),
+            )
+            .where(replicas.c[owner].is_not(None))
+            .group_by(replicas.c[owner])
+            .subquery(f"replicated_{table_name}")
+        )
+        columns = []
+        for name in names:
+            if name == "model_calls" or name in COUNTER_TOKEN_COLUMNS:
+                kind = Integer if name == "model_calls" else BigInteger
+                columns.append(
+                    _subtract(table.c[name], removed.c[name], kind).label(name)
+                )
+            else:
+                columns.append(table.c[name])
+        return select(*columns).select_from(
+            table.outerjoin(removed, removed.c.owner_id == table.c.id)
+        )
+    if table_name == "subagents" and "tokens_used" in names:
+        replicas = replicated_calls(connection, "replicated_child_calls")
+        child = Conversation.__table__.alias("replicated_child")
+        subagent = Subagent.__table__
+        removed_tokens = (
+            select(func.sum(replicas.c.total_tokens))
+            .select_from(replicas.join(child, child.c.id == replicas.c.conversation_id))
+            .where(
+                child.c.provider == subagent.c.provider,
+                child.c.external_id == subagent.c.child_thread_id,
+            )
+            .scalar_subquery()
+        )
+        return select(
+            *(
+                _subtract(table.c[name], removed_tokens, BigInteger).label(name)
+                if name == "tokens_used"
+                else table.c[name]
+                for name in names
+            )
+        )
+    return select(*(table.c[name] for name in names))
+
+
+def _subtract(stored: Any, removed: Any, kind: type[Integer]) -> Any:
+    """Remove replicated counters from a stored counter, never below zero."""
+    amount = cast(func.coalesce(removed, 0), kind)
+    return case(
+        (stored.is_(None), None),
+        (stored > amount, cast(stored - amount, kind)),
+        else_=cast(0, kind),
+    )
 
 
 def _selected_conversations(

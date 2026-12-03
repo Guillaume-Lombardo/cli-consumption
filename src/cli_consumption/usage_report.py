@@ -38,6 +38,7 @@ from cli_consumption.reporting import (
     ReportFilters,
     _conversation_model_membership,
     parse_export_window,
+    replicated_calls,
     report_statement,
 )
 from cli_consumption.storage import ModelCall, ToolCall, Turn, initialize_database
@@ -403,6 +404,10 @@ class _Aggregation:
             .order_by(None)
             .subquery("report_conversations")
         )
+        # Copies of a replicated response are never counted (ADR 0010), as in the
+        # dashboard dataset, which omits them.
+        replicas = replicated_calls(connection, "report_replicated_calls")
+        self.replica_ids = select(replicas.c.id)
         self.periods: dict[str | None, _Accumulator] = {}
         self.details: dict[str | None, dict[str, _Accumulator]] = {}
         self.totals = _Accumulator()
@@ -494,7 +499,11 @@ class _Aggregation:
             call.c.timestamp.is_not(None),
             *self._bounded(call.c.timestamp),
         )
-        return and_(self._model_condition(call), or_(self._untimed_admitted(), timed))
+        return and_(
+            call.c.id.not_in(self.replica_ids),
+            self._model_condition(call),
+            or_(self._untimed_admitted(), timed),
+        )
 
     def _selected_call(self, call: Any, turn: Any) -> Any:
         """Candidate calls whose turn, when present, is inside the window."""

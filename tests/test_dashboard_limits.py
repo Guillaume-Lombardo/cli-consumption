@@ -100,7 +100,7 @@ def test_report_preflight_counts_sqlite_rows_and_compiles_for_postgresql(
     sql = str(statement.compile(dialect=postgresql.dialect()))
     assert "octet_length" in sql
     assert "UNION ALL" in sql
-    assert sql.count("count(") == 10
+    assert sql.count("count(*) AS records") == 10
     engine.dispose()
 
 

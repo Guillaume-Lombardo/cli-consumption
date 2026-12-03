@@ -178,6 +178,7 @@ def _extract_snapshots(
             window,
             table_names=_EXTRACTED_TABLES,
             include_unreported=True,
+            deduplicate=False,
         )
     ).mappings()
     estimated_records = 0
@@ -198,7 +199,10 @@ def _extract_snapshots(
     snapshots: dict[str, Snapshot] = {}
     conversation_providers: dict[str, str] = {}
 
-    for stored in iter_report_rows(connection, "conversations", window):
+    # Extraction transfers stored rows; deduplication happens where they are reported.
+    for stored in iter_report_rows(
+        connection, "conversations", window, deduplicate=False
+    ):
         record = dict(stored)
         try:
             models = json.loads(record.pop("models_json"))
@@ -219,7 +223,11 @@ def _extract_snapshots(
 
     for table_name, collection_name in _CHILD_TABLE_COLLECTIONS.items():
         for record in iter_report_rows(
-            connection, table_name, window, include_unreported=True
+            connection,
+            table_name,
+            window,
+            include_unreported=True,
+            deduplicate=False,
         ):
             conversation_id = record.get("conversation_id")
             provider = conversation_providers.get(str(conversation_id))
@@ -228,7 +236,7 @@ def _extract_snapshots(
             budget.charge(record)
             getattr(snapshots[provider], collection_name).append(record)
 
-    for record in iter_report_rows(connection, "subagents", window):
+    for record in iter_report_rows(connection, "subagents", window, deduplicate=False):
         provider = record.get("provider")
         if not isinstance(provider, str):
             raise SnapshotExtractionError("invalid_database")

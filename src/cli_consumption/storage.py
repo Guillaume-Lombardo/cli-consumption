@@ -126,6 +126,9 @@ class ModelCall(Base):
     # Revision 0008: subset of cache_write_input_tokens with a one-hour lifetime;
     # null when the provider does not report a cache-write duration breakdown.
     cache_write_1h_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    # Revision 0009: SHA-256 digest shared by copies of one provider response
+    # (ADR 0010); reporting counts one call per key. Null keys are always counted.
+    dedup_key: Mapped[str | None] = mapped_column(String(64), index=True)
 
 
 class ToolCall(Base):
@@ -528,6 +531,14 @@ def ingest_snapshot(
                     richer_subagent_scopes.add(scope)
                 if existing_rank is not None and existing_rank >= incoming_rank:
                     skipped += 1
+                    if existing is not None and existing_rank == incoming_rank:
+                        # An identical copy carries the same calls; it may fill
+                        # replicated-call keys that an older release left null.
+                        _fill_missing_dedup_keys(
+                            session,
+                            existing.id,
+                            calls_by_conversation.get(source_id, []),
+                        )
                     # Only an identical copy may repair a missing relationship; a
                     # strictly older copy must not restore one that a richer copy
                     # of its child removed.
@@ -651,6 +662,47 @@ def ingest_snapshot(
             return previous
         raise
     return IngestionResult(run_id, len(snapshot.conversations), written, skipped)
+
+
+def _fill_missing_dedup_keys(
+    session: Session, conversation_id: str, calls: list[dict[str, Any]]
+) -> None:
+    """Set null keys of stored calls from an identical copy, never changing a key.
+
+    The same rank (event count and content hash) can still yield different calls,
+    for example when Claude Code sidechain replays are filtered only once the parent
+    session is collected. Keys are therefore filled only when every stored call
+    matches the incoming call with the same ID on every normalized column.
+    """
+    if not any(call.get("dedup_key") is not None for call in calls):
+        return
+    columns = [
+        column
+        for column in ModelCall.__table__.columns
+        if column.name not in {"conversation_id", "dedup_key"}
+    ]
+    stored = session.execute(
+        select(ModelCall.dedup_key, *columns).where(
+            ModelCall.conversation_id == conversation_id
+        )
+    ).all()
+    incoming = {
+        str(call["id"]): tuple(call.get(column.name) for column in columns)
+        for call in calls
+    }
+    if len(stored) != len(incoming) or any(
+        incoming.get(row.id) != tuple(row[1:]) for row in stored
+    ):
+        return
+    keys = {str(call["id"]): call.get("dedup_key") for call in calls}
+    for row in stored:
+        key = keys[row.id]
+        if row.dedup_key is None and key is not None:
+            session.execute(
+                update(ModelCall)
+                .where(ModelCall.id == row.id, ModelCall.dedup_key.is_(None))
+                .values(dedup_key=key)
+            )
 
 
 def _subagents_owned_by_child(provider: str) -> bool:

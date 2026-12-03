@@ -19,10 +19,14 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 2
+CURRENT_SNAPSHOT_SCHEMA = 3
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
+# Snapshot schema 3 adds the replicated-call key (ADR 0010); older schemas omit it.
+DEDUP_KEY_FIELD = "dedup_key"
+# Fields each snapshot schema introduced on model calls, by introducing version.
+_MODEL_CALL_FIELDS_BY_SCHEMA = {2: CACHE_WRITE_1H_FIELD, 3: DEDUP_KEY_FIELD}
 MAX_SNAPSHOT_RECORDS = 250_000
 MAX_SNAPSHOT_CONVERSATIONS = 10_000
 MAX_MODELS_PER_CONVERSATION = 256
@@ -45,6 +49,7 @@ Identifier64 = Annotated[StrictStr, Field(min_length=1, max_length=64)]
 Identifier255 = Annotated[StrictStr, Field(min_length=1, max_length=255)]
 Identifier512 = Annotated[StrictStr, Field(min_length=1, max_length=512)]
 Identifier1024 = Annotated[StrictStr, Field(min_length=1, max_length=1024)]
+Sha256Hex = Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
 Normalized64 = Annotated[
     StrictStr,
     Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/+-]*$"),
@@ -163,6 +168,10 @@ class ModelCallRecord(TokenRecord):
     # Null means the provider did not report a cache-write duration breakdown; the
     # remainder of cache_write_input_tokens is never presented as a measured split.
     cache_write_1h_input_tokens: NonNegativeBigInt | None = None
+    # SHA-256 digest of the provider's response and request identifiers (ADR 0010).
+    # Copies of one provider response share it; null means the provider cannot
+    # replicate a response or did not identify it, so the call is always counted.
+    dedup_key: Sha256Hex | None = None
 
     @model_validator(mode="after")
     def validate_cache_write_split(self) -> ModelCallRecord:
@@ -257,7 +266,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2] = 1
+    schema_version: Literal[1, 2, 3] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -312,17 +321,20 @@ class SnapshotPayload(StrictRecord):
 
     @model_validator(mode="after")
     def upgrade_legacy_schema(self) -> SnapshotPayload:
-        """Keep schema 1 strict, then represent it losslessly as the current schema.
+        """Keep older schemas strict, then represent them as the current schema.
 
-        Schema 1 predates the optional cache-write duration counter, so a schema-1
-        payload that carries it is rejected. Every accepted payload is upgraded in
-        memory, where the absent counter is null (not reported).
+        Each schema rejects the model-call fields introduced after it, such as the
+        cache-write duration counter (schema 2) and the replicated-call key
+        (schema 3). Every accepted payload is upgraded in memory, where an absent
+        field is null: not reported, and for the key, always counted.
         """
         if self.schema_version < CURRENT_SNAPSHOT_SCHEMA:
-            if any(
-                CACHE_WRITE_1H_FIELD in record.model_fields_set
-                for record in self.model_calls
-            ):
+            newer = {
+                name
+                for version, name in _MODEL_CALL_FIELDS_BY_SCHEMA.items()
+                if version > self.schema_version
+            }
+            if any(newer & record.model_fields_set for record in self.model_calls):
                 raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA
         return self

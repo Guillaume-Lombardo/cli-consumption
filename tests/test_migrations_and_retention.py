@@ -167,7 +167,7 @@ def test_empty_database_upgrades_to_packaged_head(tmp_path: Path) -> None:
     assert set(inspector.get_table_names()) == {*BASELINE_COLUMNS, "alembic_version"}
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
     for table in Base.metadata.sorted_tables:
         assert {column["name"] for column in inspector.get_columns(table.name)} == (
@@ -220,7 +220,7 @@ def test_concurrent_sqlite_initialization_reaches_one_packaged_head(
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
     assert set(inspect(engine).get_table_names()) == {
         *BASELINE_COLUMNS,
@@ -246,7 +246,7 @@ def test_concurrent_sqlite_migration_is_idempotent(tmp_path: Path) -> None:
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
     assert "ix_conversations_ended_at" in {
         item["name"] for item in inspect(engine).get_indexes("conversations")
@@ -301,7 +301,7 @@ def test_failed_sqlite_migration_releases_waiter(
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
     engine.dispose()
 
@@ -397,7 +397,7 @@ def test_unversioned_database_is_adopted_without_data_loss(tmp_path: Path) -> No
     assert read_table(engine, "ingestion_runs")[0]["id"] == "run"
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
     assert "agent_nickname" not in {
         column["name"] for column in inspect(engine).get_columns("subagents")
@@ -447,7 +447,7 @@ def test_unversioned_head_database_preserves_validated_scope_state(
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
         assert (
             connection.scalar(
@@ -494,7 +494,7 @@ def test_unversioned_revision_0004_is_adopted_before_sync_receipt_upgrade(
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0008"
+            "0009"
         )
         assert (
             connection.scalar(
@@ -1042,7 +1042,7 @@ def test_postgresql_runtime_migrations_ingestion_and_retention(
         with test_engine.connect() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0008"
+                == "0009"
             )
             verify_current_database_schema(connection)
 
@@ -1069,7 +1069,7 @@ def test_postgresql_runtime_migrations_ingestion_and_retention(
         with test_engine.connect() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0008"
+                == "0009"
             )
             assert (
                 connection.scalar(
@@ -1502,7 +1502,7 @@ def _assert_cache_write_duration_round_trip(engine) -> None:
             )
         )
         assert (
-            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0008"
+            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0009"
         )
 
     downgrade_database(engine, "0007")
@@ -1528,6 +1528,7 @@ def test_cache_write_duration_migration_round_trips_on_sqlite(
         }
         assert indexes == {
             "ix_model_calls_conversation_id",
+            "ix_model_calls_dedup_key",
             "ix_model_calls_model",
             "ix_model_calls_timestamp",
             "ix_model_calls_turn_id",
@@ -1601,7 +1602,7 @@ def test_unversioned_revision_0007_layout_is_adopted_before_upgrade(
         with engine.connect() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0008"
+                == "0009"
             )
             # Adoption stamps 0007 instead of replaying earlier revisions.
             assert (
@@ -1629,5 +1630,164 @@ def test_unversioned_head_layout_keeps_cache_write_durations(tmp_path: Path) -> 
         initialize_database(engine)
 
         assert _model_call_durations(engine) == {"test:duration:model:1": (12, 5)}
+    finally:
+        engine.dispose()
+
+
+def _model_call_keys(engine) -> dict[str, str | None]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT id, dedup_key FROM model_calls ORDER BY id")
+        ).all()
+    return {row[0]: row[1] for row in rows}
+
+
+def _model_call_indexes(engine) -> set[str]:
+    return {index["name"] for index in inspect(engine).get_indexes("model_calls")}
+
+
+def _assert_replicated_call_key_round_trip(engine) -> None:
+    initialize_database(engine)
+    downgrade_database(engine, "0008")
+    assert "dedup_key" not in {
+        column["name"] for column in inspect(engine).get_columns("model_calls")
+    }
+    assert "ix_model_calls_dedup_key" not in _model_call_indexes(engine)
+    with Session(engine) as session, session.begin():
+        session.add(_conversation("test:duration", "2026-01-01T00:00:00+00:00"))
+    with engine.begin() as connection:
+        _insert_legacy_model_call(connection, "test:duration:model:1", 40)
+        with pytest.raises(SchemaCompatibilityError):
+            verify_current_database_schema(connection)
+
+    upgrade_database(engine)
+
+    # Rows stored before 0009 have no key and are always counted.
+    assert _model_call_keys(engine) == {"test:duration:model:1": None}
+    assert "ix_model_calls_dedup_key" in _model_call_indexes(engine)
+    with engine.begin() as connection:
+        verify_current_database_schema(connection)
+        connection.execute(
+            text("UPDATE model_calls SET dedup_key = :key"), {"key": "a" * 64}
+        )
+        assert (
+            connection.scalar(text("SELECT version_num FROM alembic_version")) == "0009"
+        )
+
+    downgrade_database(engine, "0008")
+    # Downgrade keeps every stored call and its counters; only the key is dropped.
+    assert _model_call_durations(engine) == {"test:duration:model:1": (40, None)}
+    assert "ix_model_calls_dedup_key" not in _model_call_indexes(engine)
+    upgrade_database(engine)
+    assert _model_call_keys(engine) == {"test:duration:model:1": None}
+    with engine.connect() as connection:
+        verify_current_database_schema(connection)
+
+
+def test_replicated_call_key_migration_round_trips_on_sqlite(tmp_path: Path) -> None:
+    engine = create_database_engine(tmp_path / "replicated-call-key.sqlite")
+    try:
+        _assert_replicated_call_key_round_trip(engine)
+    finally:
+        engine.dispose()
+
+
+def test_replicated_call_key_migration_round_trips_on_postgresql() -> None:
+    database_url = os.environ.get("TEST_POSTGRESQL_URL")
+    if database_url is None:
+        pytest.skip("TEST_POSTGRESQL_URL is not configured")
+    schema_name = f"cli_consumption_test_{uuid.uuid4().hex}"
+    admin_engine = create_database_engine(database_url)
+    test_engine = None
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(CreateSchema(schema_name))
+        test_engine = create_engine(
+            make_url(database_url).update_query_dict(
+                {"options": f"-csearch_path={schema_name}"}
+            )
+        )
+        _assert_replicated_call_key_round_trip(test_engine)
+        column = next(
+            column
+            for column in inspect(test_engine).get_columns("model_calls")
+            if column["name"] == "dedup_key"
+        )
+        assert isinstance(column["type"], String)
+        assert column["type"].length == 64
+        assert column["nullable"] is True
+
+        downgrade_database(test_engine, "0008")
+        with test_engine.begin() as connection:
+            connection.execute(text("DROP TABLE alembic_version"))
+        upgrade_database(test_engine)
+        with test_engine.connect() as connection:
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0009"
+            )
+            verify_current_database_schema(connection)
+    finally:
+        if test_engine is not None:
+            test_engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(DropSchema(schema_name, cascade=True))
+        admin_engine.dispose()
+
+
+def test_unversioned_revision_0008_layout_is_adopted_before_upgrade(
+    tmp_path: Path,
+) -> None:
+    engine = create_database_engine(tmp_path / "unversioned-0008-layout.sqlite")
+    try:
+        initialize_database(engine)
+        downgrade_database(engine, "0008")
+        with Session(engine) as session, session.begin():
+            session.add(_conversation("test:duration", "2026-01-01T00:00:00+00:00"))
+        with engine.begin() as connection:
+            _insert_legacy_model_call(connection, "test:duration:model:1", 12)
+            connection.execute(
+                text("UPDATE model_calls SET cache_write_1h_input_tokens = 5")
+            )
+            connection.execute(text("DROP TABLE alembic_version"))
+
+        initialize_database(engine)
+        initialize_database(engine)
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0009"
+            )
+            verify_current_database_schema(connection)
+        # Adoption stamps 0008, so the duration split written at 0008 survives.
+        assert _model_call_durations(engine) == {"test:duration:model:1": (12, 5)}
+        assert _model_call_keys(engine) == {"test:duration:model:1": None}
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("partial", ("key-without-index", "key-without-duration"))
+def test_unversioned_partial_replicated_call_layout_is_refused(
+    tmp_path: Path, partial: str
+) -> None:
+    engine = create_database_engine(tmp_path / f"partial-{partial}.sqlite")
+    try:
+        initialize_database(engine)
+        with engine.begin() as connection:
+            if partial == "key-without-index":
+                connection.execute(text("DROP INDEX ix_model_calls_dedup_key"))
+            else:
+                connection.execute(
+                    text(
+                        "ALTER TABLE model_calls DROP COLUMN "
+                        "cache_write_1h_input_tokens"
+                    )
+                )
+            connection.execute(text("DROP TABLE alembic_version"))
+        with pytest.raises(SchemaCompatibilityError):
+            initialize_database(engine)
+        # Refusal happens before any mutation.
+        assert "alembic_version" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()

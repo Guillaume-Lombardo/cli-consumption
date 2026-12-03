@@ -101,7 +101,7 @@ SHARED_ALIAS_CONTRACTS: dict[str, dict[str, Any]] = {
         "_add_tokens": add_tokens,
         "_counter": counter,
         "_label": basic_label,
-        "_sum": bounded_sum,
+        "_tokens": tokens,
     },
 }
 

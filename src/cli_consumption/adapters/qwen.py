@@ -25,10 +25,10 @@ from cli_consumption.adapters._shared import (
     basic_label as _label,
 )
 from cli_consumption.adapters._shared import (
-    bounded_sum as _sum,
+    counter as _counter,
 )
 from cli_consumption.adapters._shared import (
-    counter as _counter,
+    tokens as _tokens,
 )
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import Snapshot, empty_tokens
@@ -464,22 +464,25 @@ def _usage(value: object) -> dict[str, int]:
     usage = value if isinstance(value, dict) else {}
     input_tokens = _counter(usage.get("promptTokenCount"))
     cached = min(input_tokens, _counter(usage.get("cachedContentTokenCount")))
-    visible = _counter(usage.get("candidatesTokenCount"))
+    candidates = _counter(usage.get("candidatesTokenCount"))
     reasoning = _counter(usage.get("thoughtsTokenCount"))
-    output_tokens = _sum(visible, reasoning)
-    attributed = _sum(input_tokens, output_tokens)
-    total = max(attributed, _counter(usage.get("totalTokenCount")))
-    return {
-        "input_tokens": input_tokens,
-        "cached_input_tokens": cached,
-        "cache_write_input_tokens": 0,
-        "output_tokens": output_tokens,
-        "reasoning_output_tokens": reasoning,
-        "total_tokens": total,
-        "uncached_input_tokens": input_tokens - cached,
-        "visible_output_tokens": visible,
-        "unattributed_tokens": max(0, total - attributed),
-    }
+    tool_prompt = _counter(usage.get("toolUsePromptTokenCount"))
+    total = _counter(usage.get("totalTokenCount"))
+
+    # Qwen records the same usage shape for OpenAI (inclusive candidates) and
+    # native Gemini (separate candidates and thoughts), without a per-call route.
+    # Only use the separate split when the counters reconcile as in Gemini.
+    visible = candidates
+    if candidates and total != input_tokens + candidates + reasoning + tool_prompt:
+        reasoning = min(candidates, reasoning)
+        visible = candidates - reasoning
+    return _tokens(
+        uncached=input_tokens - cached,
+        cached=cached,
+        visible=visible,
+        reasoning=reasoning,
+        total=total,
+    )
 
 
 def _project(

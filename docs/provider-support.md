@@ -563,14 +563,30 @@ hooks, checkpoints, arbitrary system payloads, archived sessions, and sidechain 
 records are discarded. Working directories are inspected only for explicit project
 mappings.
 
-Qwen Code persists prompt, cached-prompt, visible-candidate, thought, tool-prompt,
-and total token counters in Gemini-compatible usage metadata. Normalized input is the
-prompt total, cached input is its bounded subset, and normalized output combines
-candidate and thought tokens. Provider totals above the attributed input/output sum
-remain unattributed; tool-prompt tokens are treated as a prompt subset. Cache-creation
-input is unavailable in the serialized metadata. This adapter was qualified against
-Qwen Code v0.29.3. Its internal transcript schema can change without notice, and local
-token events are not billing data.
+The [Qwen Code v0.29.3 recorder](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/services/chatRecordingService.ts#L4302-L4335)
+writes a shared `usageMetadata` shape without the API route on the assistant record.
+The OpenAI-compatible [Chat Completions](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/core/openaiContentGenerator/converter.ts#L1570-L1610)
+and [Responses](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/core/openaiResponsesContentGenerator/responses-converter.ts#L852-L867)
+converters put the full completion in `candidatesTokenCount` and its reasoning
+subset in `thoughtsTokenCount`. The Chat Completions converter can estimate thoughts
+when the endpoint omits that breakdown. Native [Gemini usage](https://ai.google.dev/api/generate-content#UsageMetadata)
+reports candidates and thoughts separately, and includes tool-use prompts in its total.
+
+The adapter treats the counters as separate when `totalTokenCount` equals prompt,
+candidate, thought, and tool-prompt counters added together. For missing or ambiguous
+totals, it treats a positive candidate count as inclusive and bounds the reasoning
+subset to that count. When candidates are zero or unavailable, it retains the
+reported reasoning alone. The normalized output combines visible output and reasoning once.
+Input is `promptTokenCount`, with cached input as a bounded subset. Cache-creation
+input is unavailable in serialized usage. Any remainder above normalized input and
+output stays unattributed, including separately reported tool-use prompt tokens.
+Managed server sessions (`managed_session_*`) are outside this adapter's scope.
+
+Previously stored conversations can retain inflated counters because ingestion skips
+an equal-ranked copy of the same transcript. Collect into a fresh database from the
+available transcripts to rebuild the history, or track in-place renormalization in
+[G1L-679](https://linear.app/g1lom/issue/G1L-679/renormaliser-les-conversations-stockees-quand-le-parseur-dun).
+Local token events are not billing data.
 
 ## Aider
 

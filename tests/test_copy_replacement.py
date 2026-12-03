@@ -272,3 +272,82 @@ def test_opencode_assistant_finishes_at_provider_update_time(
     assert ingest_snapshot(database, completed).written == 1
     assert ingest_snapshot(database, running).skipped == 1
     assert read_table(database, "turns")[-1]["status"] == "completed"
+
+
+@pytest.mark.parametrize("order", list(permutations(("a", "b", "c"))))
+def test_opencode_shared_latest_start_prefers_more_terminal_turns(
+    tmp_path: Path, database: Engine, order: tuple[str, str, str]
+) -> None:
+    sources = []
+    for machine in order:
+        path = tmp_path / machine
+        sources.append((machine, path))
+        with closing(sqlite3.connect(v2_database(path))) as connection, connection:
+            connection.execute(
+                "UPDATE session_message SET time_created = ("
+                "SELECT time_created FROM session_message WHERE id = 'msg_user_1'"
+                ") WHERE id = 'msg_user_2'"
+            )
+            for identifier, complete in (
+                ("msg_assistant_1", machine in ("a", "c")),
+                ("msg_assistant_2", machine in ("b", "c")),
+            ):
+                stored = connection.execute(
+                    "SELECT data FROM session_message WHERE id = ?", (identifier,)
+                ).fetchone()[0]
+                message = json.loads(stored)
+                message.pop("error", None)
+                message.pop("finish", None)
+                message["time"].pop("completed", None)
+                if complete:
+                    message["finish"] = "stop"
+                connection.execute(
+                    "UPDATE session_message SET data = ? WHERE id = ?",
+                    (json.dumps(message), identifier),
+                )
+            connection.execute(
+                "UPDATE session_part SET time_updated = 1777114812000 "
+                "WHERE call_id = 'call_subagent'"
+            )
+
+    adapter = OpenCodeAdapter()
+    assert adapter.collect(sources).conversations[0]["source_machine"] == "c"
+    end_times = set()
+    for source in sources:
+        snapshot = adapter.collect([source])
+        assert len({turn["started_at"] for turn in snapshot.turns}) == 1
+        assert [turn["status"] for turn in snapshot.turns] == {
+            "a": ["completed", "in-progress"],
+            "b": ["in-progress", "completed"],
+            "c": ["completed", "completed"],
+        }[source[0]]
+        end_times.add(snapshot.conversations[0]["ended_at"])
+        snapshot.conversations[0]["content_hash"] = (
+            "0" * 64 if source[0] == "c" else "f" * 64
+        )
+        if source[0] != "a":
+            snapshot.turns.reverse()
+        ingest_snapshot(database, snapshot)
+    assert len(end_times) == 1
+    assert read_table(database, "conversations")[0]["source_machine"] == "c"
+    assert [turn["status"] for turn in read_table(database, "turns")] == [
+        "completed",
+        "completed",
+    ]
+
+
+def test_equal_terminal_counts_prefer_known_ends_at_latest_start(
+    database: Engine, copies: tuple[Snapshot, Snapshot]
+) -> None:
+    _, original = copies
+    incomplete = Snapshot.from_dict(original.to_dict())
+    incomplete.conversations[0]["content_hash"] = "f" * 64
+    original.conversations[0]["content_hash"] = "0" * 64
+    for copy in (original, incomplete):
+        for turn in copy.turns:
+            turn["started_at"] = None
+    incomplete.turns[-1]["ended_at"] = None
+    incomplete.turns[-1]["duration_ms"] = None
+    ingest_snapshot(database, incomplete)
+    assert ingest_snapshot(database, original).written == 1
+    assert ingest_snapshot(database, incomplete).skipped == 1

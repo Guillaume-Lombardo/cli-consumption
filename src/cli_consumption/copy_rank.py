@@ -22,26 +22,30 @@ COPY_EVIDENCE_FIELDS = (
 )
 
 
-TURN_STATUS_RANK = {"in-progress": 1, "aborted": 2, "completed": 2}
-CopyRank = tuple[tuple[Any, ...], int, str]
+TERMINAL_TURN_STATES = ("aborted", "completed")
+TurnRank = tuple[int, int]
+CopyRank = tuple[tuple[Any, ...], TurnRank, str]
 ReadCandidateRank = tuple[Any, ...]
 
 
-def latest_turn_rank(turns: Iterable[Mapping[str, Any]]) -> int:
-    """Rank the latest turn, preferring a terminal state at a shared start time."""
-    return max(
-        (
-            (
-                canonical_timestamp(turn["started_at"]) if turn["started_at"] else "",
-                TURN_STATUS_RANK.get(turn["status"], 0),
-            )
-            for turn in turns
-        ),
-        default=("", 0),
-    )[1]
+def latest_turn_rank(turns: Iterable[Mapping[str, Any]]) -> TurnRank:
+    """Count terminal turns and recorded ends among turns at the latest start."""
+    latest_start = ""
+    terminal = known_end = 0
+    for turn in turns:
+        started_at = turn["started_at"]
+        start = canonical_timestamp(started_at) if started_at else ""
+        if start < latest_start:
+            continue
+        if start > latest_start:
+            latest_start = start
+            terminal = known_end = 0
+        terminal += turn["status"] in TERMINAL_TURN_STATES
+        known_end += turn["ended_at"] is not None
+    return (terminal, known_end)
 
 
-def copy_rank(record: Mapping[str, Any], turn_rank: int = 0) -> CopyRank:
+def copy_rank(record: Mapping[str, Any], turn_rank: TurnRank = (0, 0)) -> CopyRank:
     """Prefer more events, then newer activity, then richer normalized usage."""
     ended_at = record["ended_at"]
     evidence = tuple(

@@ -20,7 +20,6 @@ from sqlalchemy import (
     String,
     Table,
     Text,
-    case,
     create_engine,
     delete,
     event,
@@ -43,7 +42,7 @@ from sqlalchemy.pool import NullPool
 
 from cli_consumption.copy_rank import (
     COPY_EVIDENCE_FIELDS,
-    TURN_STATUS_RANK,
+    TERMINAL_TURN_STATES,
     CopyRank,
     copy_rank,
     latest_turn_rank,
@@ -549,12 +548,12 @@ def ingest_snapshot(
                         }
                     )
                     if existing_rank[0] == candidate_rank[0]:
-                        turn_rank = (
-                            session.scalar(_last_turn_rank_for(existing.id)) or 0
-                        )
+                        counts = session.execute(
+                            _latest_turn_counts_for(existing.id)
+                        ).one_or_none()
                         existing_rank = (
                             existing_rank[0],
-                            turn_rank,
+                            (counts[0], counts[1]) if counts is not None else (0, 0),
                             existing.content_hash,
                         )
                 # Equal-count usage updates cannot authorize replacing a whole graph.
@@ -739,14 +738,17 @@ def _subagents_owned_by_child(provider: str) -> bool:
     return spec is not None and spec.subagent_ownership == "child"
 
 
-def _last_turn_rank_for(
+def _latest_turn_counts_for(
     conversation_id: str | InstrumentedAttribute[str],
-) -> Select[tuple[int]]:
-    score = case(TURN_STATUS_RANK, value=Turn.status, else_=0)
+) -> Select[tuple[int, int]]:
     return (
-        select(score)
+        select(
+            func.count().filter(Turn.status.in_(TERMINAL_TURN_STATES)),
+            func.count(Turn.ended_at),
+        )
         .where(Turn.conversation_id == conversation_id)
-        .order_by(Turn.started_at.desc().nulls_last(), score.desc())
+        .group_by(Turn.started_at)
+        .order_by(Turn.started_at.desc().nulls_last())
         .limit(1)
     )
 
@@ -755,6 +757,7 @@ def _stored_child(
     session: Session, provider: str, external_id: str
 ) -> Conversation | None:
     """Find the stored owner even if older snapshots used a different row ID."""
+    latest_turn_counts = _latest_turn_counts_for(Conversation.id)
     return session.scalar(
         select(Conversation)
         .where(
@@ -766,7 +769,12 @@ def _stored_child(
                 getattr(Conversation, field).desc().nulls_last()
                 for field in COPY_EVIDENCE_FIELDS
             ),
-            _last_turn_rank_for(Conversation.id).scalar_subquery().desc().nulls_last(),
+            *(
+                func.coalesce(
+                    latest_turn_counts.with_only_columns(count).scalar_subquery(), 0
+                ).desc()
+                for count in latest_turn_counts.selected_columns
+            ),
             Conversation.content_hash.desc(),
             Conversation.id,
         )

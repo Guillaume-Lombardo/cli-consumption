@@ -206,8 +206,9 @@ Conversation records use a provider-qualified stable ID. Ingestion compares copi
 descending order by event count, canonical conversation end timestamp, model call
 count, tool call count, iteration count, compaction count, total tokens, input tokens,
 cached input tokens, cache-write input tokens, output tokens, reasoning output tokens,
-the state of the latest turn, and finally the existing content hash. A terminal turn
-outranks an in-progress turn when their conversation activity and counters match.
+the number of terminal turns sharing the latest turn start, the number of those
+turns with a known end, and finally the existing content hash. Turns without a known
+start form the latest group only when all starts are unknown.
 A missing end timestamp sorts before a known one.
 A newer observed end can supersede larger counters, while an additional normalized
 model call can break a tie when both copies end at the same time. The comparison uses

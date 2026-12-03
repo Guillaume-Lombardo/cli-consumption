@@ -191,7 +191,9 @@ def test_concurrent_replay_keys_create_one_ingestion_run(tmp_path: Path) -> None
 
     def ingest() -> str:
         barrier.wait()
-        return ingest_snapshot(engine, snapshot, idempotency_key=key).run_id
+        result = ingest_snapshot(engine, snapshot, idempotency_key=key)
+        assert result.run_id is not None
+        return result.run_id
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         results = [executor.submit(ingest) for _ in range(2)]
@@ -277,8 +279,10 @@ def test_existing_database_gains_additive_analytics_tables(tmp_path: Path) -> No
     for table_name in original_tables:
         cast(Table, TABLES[table_name].__table__).create(engine)
     with engine.begin() as connection:
-        # The original tables predate the revision-0008 cache-write duration and
-        # the revision-0009 replicated-call key.
+        # Reconstruct the legacy layout from the current ORM definitions.
+        connection.execute(
+            text("ALTER TABLE conversations DROP COLUMN normalization_version")
+        )
         connection.execute(
             text("ALTER TABLE model_calls DROP COLUMN cache_write_1h_input_tokens")
         )

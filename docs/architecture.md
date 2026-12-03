@@ -93,7 +93,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 to 3, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 4, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A
@@ -181,7 +181,7 @@ and avoid mixed-version access during migration. The detailed policy is recorded
 Snapshot extraction is the deliberate exception to migration-on-open. It accepts only
 an existing regular local SQLite file, opens it with URI `mode=ro` and SQLite
 `query_only`, starts an explicit read transaction, and requires both Alembic revision
-`0009` and the exact current table, column, type, nullability, key, constraint, and
+`0010` and the exact current table, column, type, nullability, key, constraint, and
 index layout. It never adopts, stamps, migrates, or repairs the source. A normal
 read-only SQLite connection keeps committed WAL contents visible; every estimate and
 row query therefore observes the same database snapshot while collection may continue.
@@ -194,7 +194,7 @@ The extractor reuses reporting's half-open `since`/`until` selection. A selected
 conversation always carries all its normalized child rows, and a subagent edge is
 retained when either endpoint belongs to the selection. Unbounded graph-only provider
 scopes remain representable. Rows are grouped into strict current-schema snapshot instances
-by provider, with stable IDs, relationships, and content hashes unchanged.
+by provider, with stable IDs, relationships, content hashes, and normalization versions.
 `ingestion_runs`, `sync_receipts`, `subagent_scopes`, `dashboard_layouts`, and Alembic state are never
 transferred. SQL preflight and serialized-output checks cap one extraction at 10,000
 conversations, 250,000 normalized records, and 128 MiB. Incompatible data, invalid
@@ -203,8 +203,8 @@ database values, or driver messages. The same exact-layout verifier runs against
 SQLite and PostgreSQL even though local database-file extraction itself is SQLite-only.
 
 Conversation records use a provider-qualified stable ID. Ingestion compares copies in
-descending order by event count, canonical conversation end timestamp, model call
-count, tool call count, iteration count, compaction count, total tokens, input tokens,
+descending order by event count, normalization version, canonical conversation end
+timestamp, model call count, tool call count, iteration count, compaction count, total tokens, input tokens,
 cached input tokens, cache-write input tokens, output tokens, reasoning output tokens,
 the number of terminal turns sharing the latest turn start, the number of those
 turns with a known end, and finally the existing content hash. Turns without a known
@@ -212,18 +212,47 @@ start form the latest group only when all starts are unknown.
 A missing end timestamp sorts before a known one.
 A newer observed end can supersede larger counters, while an additional normalized
 model call can break a tie when both copies end at the same time. The comparison uses
-provider activity and usage metadata already present in the supported snapshot schemas and
-databases. The machine label, filesystem metadata, and collector clock do not establish
-freshness. When all rank fields match, the stored copy and its provenance are retained.
-The rank cannot distinguish parser generations that share the same source evidence.
+provider activity, usage metadata, and the adapter's normalization version. The machine
+label, filesystem metadata, and collector clock do not establish freshness. When all rank fields match, the stored copy and its provenance are retained.
+A version change lets a newly normalized copy replace an equal-event copy even
+when the correction reduces usage totals or removes child records. Event count
+remains the primary completeness signal: a shorter transcript cannot replace a
+more complete copy, and a longer copy still wins across versions. A missing version
+sorts below any known version at equal event count.
 
-A winning copy atomically replaces the conversation and its child records. An identical
-recollection skips replacement and records the collection attempt in the existing run
-history. Recollection can fill missing replicated-call keys when the stored and incoming
-calls match on every normalized field other than the key. A retransmission with the same
-idempotency key also skips the run and scope bookkeeping. SQLite serializes writers, and PostgreSQL serializes the conversation
-comparison and write by provider so simultaneous copies from different machines
-cannot race even during the first insert.
+A winning copy atomically replaces the conversation and its child records. A local
+collection that changes no conversations, keys, or graphs leaves no durable writes,
+including to run history and existing scope bookkeeping. Recollection can fill
+missing replicated-call keys when the stored and incoming calls match on every
+normalized field other than the key. Remote and signed snapshot ingestion still
+record attempts. A retransmission with the same idempotency key reuses its receipt.
+SQLite begins an immediate transaction, and PostgreSQL acquires a transaction
+advisory lock by provider before comparing conversations or checking graph freshness.
+These locks serialize writers even for a graph-only snapshot or a first insert.
+
+### Normalization versions
+
+Snapshot schema 4 adds one optional positive integer `normalization_version` to
+each conversation. The registry gives each adapter an independent version starting
+at 1. Bump it when changing historical normalization and keep source event counts
+comparable across versions. Local collection stamps the version on regular and
+incremental snapshots, including those sent by `sync` or saved by `snapshot create`.
+Database snapshots transfer the version stored with each conversation, so an
+extracted legacy row cannot claim to have been reparsed.
+
+Current adapters use their usual metadata-only collection and do not have a
+persistent unchanged-file cache. Any future cache must key its entries by adapter
+normalization version as well as file identity. Recollect available sources to
+rebuild history. If a transcript has expired, its stored conversation and children
+remain available with the last known counters. The normalized data cannot recover
+Qwen's original token-counter composition or Claude's missing response keys reliably.
+
+SQLite and PostgreSQL revision `0010` adds a nullable conversation column. Existing
+rows retain their counters and have unknown versions. Downgrade drops only the version
+column. Stop database writers during upgrade and upgrade writers together. Upgrade
+the collector first for remote ingestion. Schemas 1 through 3 are still accepted
+with an omitted version field, and their conversations compete as unknown versions.
+Reporting, CSV, and dashboards exclude this operational field.
 
 Remote idempotency receipts are internal, provider-neutral rows mapping a canonical
 client UUIDv4 to one completed ingestion run. Receipt insertion shares the ingestion
@@ -239,8 +268,10 @@ snapshot representing a scope can create its graph. After that, the graph is rep
 atomically only when at least one represented conversation has more events
 than its stored copy and none has fewer. This permits a genuinely newer empty
 graph to remove deleted relationships, while identical, graph-only, mixed stale/richer,
-and wholly older snapshots cannot regress the graph. An internal scope row serializes
-this decision across concurrent writers on SQLite and PostgreSQL; it is not exported.
+and wholly older snapshots cannot regress the graph. An internal scope row records
+whether a graph has already had an authoritative snapshot. A local collection that
+changes no data creates no scope or run, including when switching collection modes.
+Scope rows are excluded from exports.
 
 Claude Code relationships follow the stored copy of their child conversation.
 A newly written child replaces its own relationships atomically, and relationships

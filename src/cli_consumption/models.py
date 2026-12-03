@@ -19,7 +19,7 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 3
+CURRENT_SNAPSHOT_SCHEMA = 4
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
@@ -142,6 +142,9 @@ class ConversationRecord(TokenRecord):
     compactions: NonNegativeInt
     event_count: NonNegativeInt
     content_hash: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
+    normalization_version: Annotated[StrictInt, Field(gt=0, le=MAX_INTEGER)] | None = (
+        None
+    )
 
 
 class TurnRecord(TokenRecord):
@@ -266,7 +269,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2, 3] = 1
+    schema_version: Literal[1, 2, 3, 4] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -323,10 +326,8 @@ class SnapshotPayload(StrictRecord):
     def upgrade_legacy_schema(self) -> SnapshotPayload:
         """Keep older schemas strict, then represent them as the current schema.
 
-        Each schema rejects the model-call fields introduced after it, such as the
-        cache-write duration counter (schema 2) and the replicated-call key
-        (schema 3). Every accepted payload is upgraded in memory, where an absent
-        field is null: not reported, and for the key, always counted.
+        Legacy payloads must omit fields introduced by later schema versions.
+        An absent normalization version means the adapter generation is unknown.
         """
         if self.schema_version < CURRENT_SNAPSHOT_SCHEMA:
             newer = {
@@ -335,6 +336,11 @@ class SnapshotPayload(StrictRecord):
                 if version > self.schema_version
             }
             if any(newer & record.model_fields_set for record in self.model_calls):
+                raise ValueError("field requires a newer snapshot schema")
+            if any(
+                "normalization_version" in record.model_fields_set
+                for record in self.conversations
+            ):
                 raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA
         return self

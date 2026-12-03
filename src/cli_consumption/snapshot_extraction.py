@@ -201,7 +201,7 @@ def _extract_snapshots(
 
     # Extraction transfers stored rows; deduplication happens where they are reported.
     for stored in iter_report_rows(
-        connection, "conversations", window, deduplicate=False
+        connection, "conversations", window, include_unreported=True, deduplicate=False
     ):
         record = dict(stored)
         try:

@@ -169,7 +169,7 @@ def test_collect_classifies_snapshot_rejected_during_ingestion(
         ),
     )
 
-    def reject_snapshot(*_args: object) -> None:
+    def reject_snapshot(*_args: object, **_kwargs: object) -> None:
         raise SnapshotValidationError(canary)
 
     monkeypatch.setattr(cli_module, "ingest_snapshot", reject_snapshot)

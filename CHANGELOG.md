@@ -19,6 +19,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Recollect available transcripts to refresh stored usage when an adapter's
+  normalization changes. This applies the Qwen reasoning and Claude replicated-call
+  fixes to existing databases while keeping history for expired transcripts.
+  Upgrade central collectors before schema-4 clients.
+
 - Claude Code responses copied into resumed or forked sessions are counted once in
   reports, dashboards, and CSV exports, whatever the collection order or machine.
   Snapshot schema 3 and database revision `0009` add an internal per-call digest of

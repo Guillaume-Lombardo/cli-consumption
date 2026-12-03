@@ -398,10 +398,18 @@ def test_a_single_copy_reports_its_stored_counters(tmp_path: Path, database) -> 
         with engine.connect() as connection:
             reported = list(iter_report_rows(connection, "conversations"))
         assert [
-            {key: value for key, value in row.items() if key != "models_json"}
+            {
+                key: value
+                for key, value in row.items()
+                if key not in {"models_json", "normalization_version"}
+            }
             for row in reported
         ] == [
-            {key: value for key, value in row.items() if key != "models_json"}
+            {
+                key: value
+                for key, value in row.items()
+                if key not in {"models_json", "normalization_version"}
+            }
             for row in stored
         ]
         _assert_counted_once(engine, ("msg-1", "msg-2"))

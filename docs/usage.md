@@ -462,12 +462,26 @@ available, otherwise a generic `503`, within a two-second application deadline. 
 routes are intentionally unauthenticated for infrastructure probes and every response
 has a bounded `X-Request-ID`.
 
-Clients send strict snapshot schema version 3; collectors accept versions 1 to 3 and
+Clients send strict snapshot schema version 4; collectors accept versions 1 to 4 and
 a 32 MiB request-body limit. A client refuses to upload to a collector that does not
-advertise schema 3, so upgrade the server before clients whenever supported snapshot
+advertise schema 4, so upgrade the server before clients whenever supported snapshot
 schemas change. The
 [architecture guide](architecture.md) specifies retries, replay receipts, database
 timeouts, readiness locking, and deployment order.
+
+## Refresh stored usage after an upgrade
+
+Run `collect` against the same database and source locations after upgrading. You
+can use `--incremental` for large stores. A newer adapter can replace an equal-event
+copy even when the corrected token totals are lower. This refreshes Qwen reasoning
+counts and gives Claude model calls the keys needed to deduplicate replicated usage.
+A replay with no changes skips the local ingestion run. The ordinary `collect --json`
+result reports a null `run_id` for such a replay.
+
+When a transcript is gone, for example after Claude Code's `cleanupPeriodDays`,
+the report keeps the last stored counters for that conversation. A usable source
+copy can refresh the history later. For central databases, upgrade the collector
+before rerunning `sync` or `upload-db` with the updated client.
 
 ## Diagnostics and automation
 

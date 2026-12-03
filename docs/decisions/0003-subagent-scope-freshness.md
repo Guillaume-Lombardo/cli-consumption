@@ -3,6 +3,9 @@
 - Status: Accepted and implemented in schema revision `0004`
 - Scope: provider-neutral subagent relationship replacement
 
+Revision `0010` keeps the scope guards and serializes graph writes without incrementing
+the lock counter. See [Storage](../architecture.md#storage).
+
 Claude Code uses child ownership as specified in
 [ADR 0011](0011-child-owned-subagent-relationships.md).
 

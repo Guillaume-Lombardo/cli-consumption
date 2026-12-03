@@ -73,6 +73,8 @@ class AdapterSpec:
     # Repository-only qualification metadata; never emitted by diagnostics.
     qualification: AdapterQualification | None = None
     alternate_homes: tuple[tuple[str, str], ...] = ()
+    # Increase when this adapter changes the normalization of existing sources.
+    normalization_version: int = 1
 
 
 @dataclass(frozen=True, slots=True)

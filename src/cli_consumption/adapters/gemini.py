@@ -316,36 +316,30 @@ def _read_session(
     path: Path, budget: ProviderInputBudget
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int, int, str]:
     digest_builder = hashlib.sha256()
-    records: list[dict[str, Any]] = []
     malformed = 0
-    if path.suffix == ".jsonl":
-        for line in iter_bounded_jsonl_bytes(path, budget):
-            digest_builder.update(line)
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                malformed += 1
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-            else:
-                malformed += 1
-    else:
-        payload = read_bounded_bytes(path, budget)
-        digest_builder.update(payload)
-        try:
-            record = json.loads(payload)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return {}, [], 1, 0, digest_builder.hexdigest()
-        if not isinstance(record, dict):
-            return {}, [], 1, 0, digest_builder.hexdigest()
-        records.append(record)
-
+    event_count = 0
+    jsonl = path.suffix == ".jsonl"
+    payloads = (
+        iter_bounded_jsonl_bytes(path, budget)
+        if jsonl
+        else (read_bounded_bytes(path, budget),)
+    )
     metadata: dict[str, Any] = {}
     messages: dict[str, dict[str, Any]] = {}
-    for record in records:
+    for payload in payloads:
+        digest_builder.update(payload)
+        if jsonl and not payload.strip():
+            continue
+        try:
+            record = json.loads(payload)
+        except (ValueError, RecursionError):
+            malformed += 1
+            continue
+        if not isinstance(record, dict):
+            malformed += 1
+            continue
+        event_count += 1
+
         rewind_to = _label(record.get("$rewindTo"), 512)
         if rewind_to is not None:
             identifiers = list(messages)
@@ -356,6 +350,11 @@ def _read_session(
             else:
                 for identifier in identifiers[start:]:
                     del messages[identifier]
+            continue
+
+        if "$patch" in record:
+            if not _apply_patch(messages, record["$patch"]):
+                malformed += 1
             continue
 
         updates = record.get("$set")
@@ -393,9 +392,38 @@ def _read_session(
         metadata,
         list(messages.values()),
         malformed,
-        len(records),
+        event_count,
         digest_builder.hexdigest(),
     )
+
+
+def _apply_patch(messages: dict[str, dict[str, Any]], patch: object) -> bool:
+    if not isinstance(patch, dict):
+        return False
+    removals = patch.get("removeIds")
+    order = patch.get("orderIds")
+    updates = patch.get("updates", [])
+    if not all(
+        ids is None
+        or (isinstance(ids, list) and all(isinstance(value, str) for value in ids))
+        for ids in (removals, order)
+    ):
+        return False
+    if not isinstance(updates, list) or not all(
+        isinstance(update, dict) and isinstance(update.get("id"), str)
+        for update in updates
+    ):
+        return False
+    if "id" in patch and not isinstance(patch["id"], str):
+        return False
+
+    # Gemini's single and batched updates only replace content and tool results.
+    for value in removals or []:
+        messages.pop(value.strip(), None)
+    for identifier in dict.fromkeys(value.strip() for value in order or []):
+        if identifier in messages:
+            messages[identifier] = messages.pop(identifier)
+    return True
 
 
 def _usage(value: object) -> dict[str, int]:

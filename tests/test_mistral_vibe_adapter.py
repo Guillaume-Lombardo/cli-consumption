@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from storage_helpers import read_table
 
+from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSONL_BYTES,
+    MAX_PROVIDER_JSONL_LINE_BYTES,
+)
 from cli_consumption.adapters.mistral_vibe import MistralVibeAdapter
+from cli_consumption.adapters.registry import diagnose_provider, resolve_adapter_spec
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.exporting import export_csv
 from cli_consumption.storage import (
@@ -100,6 +107,474 @@ def session(home: Path, *, extra: bool = False) -> Path:
         encoding="utf-8",
     )
     return session_dir
+
+
+def unified_session(
+    home: Path,
+    session_id: str,
+    *,
+    config: dict[str, str] | None = None,
+    stored_metadata: dict[str, Any] | None = None,
+    legacy_id: str | None = None,
+) -> Path:
+    directory = home / "logs" / "session" / "unified" / session_id
+    directory.mkdir(parents=True)
+    if config is not None:
+        (directory / "meta.json").write_text(
+            json.dumps(
+                {
+                    "session_id": session_id,
+                    "start_time": "2026-11-20T09:00:00Z",
+                    "end_time": "2026-11-20T09:12:00Z",
+                    "environment": {"working_directory": "/srv/work/acme"},
+                    "config": config,
+                    "title": CANARY,
+                }
+            ),
+            encoding="utf-8",
+        )
+    (directory / "listing-summary.json").write_text(
+        json.dumps(
+            {
+                "summary_version": 1,
+                "entry": {
+                    "session_id": session_id,
+                    "session": {
+                        "id": session_id,
+                        "createdAt": 1795165200000,
+                        "updatedAt": 1795165920000,
+                        "title": CANARY,
+                        "preview": CANARY,
+                        "tokenUsage": {
+                            "inputTokens": 100,
+                            "cachedInputTokens": 70,
+                            "outputTokens": 20,
+                            "totalTokens": 125,
+                        },
+                    },
+                    "metadata": {
+                        "cwd": "/srv/work/acme",
+                        "active_model": "catalog-alias",
+                        **(stored_metadata or {}),
+                    },
+                    "import_provenance": (
+                        {"source": {"backend": "legacy", "session_id": legacy_id}}
+                        if legacy_id
+                        else None
+                    ),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return directory
+
+
+def test_collects_unified_aggregates_and_subagents(tmp_path: Path) -> None:
+    home = tmp_path / "vibe"
+    unified_session(
+        home, "root", config={"model_name": "devstral-2-2512", "active_model": "alias"}
+    )
+    unified_session(home, "alias", config={"active_model": "metadata-alias"})
+    unified_session(home, "child", stored_metadata={"parent_session_id": "root"})
+
+    spec = resolve_adapter_spec("mistral-vibe")
+    assert spec is not None
+    assert diagnose_provider(spec, home).status == "compatible"
+    snapshot = MistralVibeAdapter().collect(
+        [("laptop", home)], [("acme", "/srv/work/acme")]
+    )
+    assert snapshot.malformed_records == 0
+    assert [item["id"] for item in snapshot.conversations] == [
+        "mistral-vibe:alias",
+        "mistral-vibe:child",
+        "mistral-vibe:root",
+    ]
+    assert [call["model"] for call in snapshot.model_calls] == [
+        "metadata-alias",
+        "catalog-alias",
+        "devstral-2-2512",
+    ]
+    assert all(call["turn_id"] is None for call in snapshot.model_calls)
+    root = snapshot.conversations[-1]
+    assert root["project"] == "acme"
+    assert root["duration_seconds"] == 720
+    assert root["model_calls"] == 1
+    assert root["uncached_input_tokens"] == 30
+    assert root["cached_input_tokens"] == 70
+    assert root["output_tokens"] == 20
+    assert root["unattributed_tokens"] == 5
+    assert root["total_tokens"] == 125
+    assert not snapshot.turns
+    assert not snapshot.tool_calls
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_counts_resumed_migration_once_alongside_legacy_history(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "vibe"
+    session(home)
+    migrated_home = tmp_path / "migration"
+    unified_session(migrated_home, "migration-copy", legacy_id="vibe-session-1")
+    unresumed = (
+        unified_session(migrated_home, "unresumed", legacy_id="vibe-session-1")
+        / "listing-summary.json"
+    )
+    summary = json.loads(unresumed.read_text())
+    summary["entry"]["session"]["tokenUsage"] = None
+    unresumed.write_text(json.dumps(summary))
+    unified_session(
+        migrated_home,
+        "external",
+        stored_metadata={
+            "external_import": {"harness": "codex", "session_id": "external-session"}
+        },
+    )
+
+    adapter = MistralVibeAdapter()
+    sources = [("migrated", migrated_home), ("local", home)]
+    snapshot = adapter.collect(sources)
+    assert [item["id"] for item in snapshot.conversations] == [
+        "mistral-vibe:migration-copy",
+        "mistral-vibe:vibe-session-1",
+    ]
+    assert [item["total_tokens"] for item in snapshot.conversations] == [125, 120]
+    assert adapter.collect(sources).to_dict() == snapshot.to_dict()
+    migrated = adapter.collect([("migrated", migrated_home)])
+    spec = resolve_adapter_spec("mistral-vibe")
+    assert spec is not None
+    assert diagnose_provider(spec, migrated_home).status == "compatible"
+    assert [item["id"] for item in migrated.conversations] == [
+        "mistral-vibe:migration-copy"
+    ]
+    assert migrated.malformed_records == 0
+    engine = create_database_engine(tmp_path / "migration.sqlite")
+    try:
+        ingest_snapshot(engine, adapter.collect([("local", home)]))
+        assert ingest_snapshot(engine, migrated).written == 1
+        assert ingest_snapshot(engine, snapshot).written == 0
+        rows = read_table(engine, "conversations")
+        assert sum(row["total_tokens"] for row in rows) == 245
+        assert (
+            sum(row["total_tokens"] for row in read_table(engine, "model_calls")) == 245
+        )
+    finally:
+        engine.dispose()
+
+
+def publish_unified_projection(
+    directory: Path,
+    sequence: int,
+    total: int,
+    public_session: dict[str, Any],
+    runtime_metadata: dict[str, Any] | None = None,
+) -> str:
+    generation = f"{sequence:016d}"
+    path = directory / "generations" / generation
+    path.mkdir(parents=True)
+    current = {
+        "store_format": "mistral.vibe.unified-session-store/v1",
+        "session_id": directory.name,
+        "generation": generation,
+        "snapshot_sequence": sequence,
+    }
+    projection = {
+        "projection_state_version": 1,
+        "session_id": directory.name,
+        "snapshot_sequence": sequence,
+        "snapshot": {
+            "session": {
+                **public_session,
+                "tokenUsage": {
+                    "inputTokens": total - 20,
+                    "cachedInputTokens": 70,
+                    "outputTokens": 20,
+                    "totalTokens": total,
+                },
+            },
+            "history": {"entries": [{"content": CANARY}]},
+        },
+    }
+    (path / "projection-state.json").write_text(json.dumps(projection))
+    if runtime_metadata is not None:
+        (path / "runtime-state.json").write_text(
+            json.dumps(
+                {
+                    "session_id": directory.name,
+                    "snapshot_sequence": sequence,
+                    "session_metadata": runtime_metadata,
+                }
+            )
+        )
+    payload = json.dumps(current).encode()
+    (directory / "CURRENT").write_bytes(payload)
+    return hashlib.sha256(payload).hexdigest()
+
+
+def test_unified_projection_recovers_missing_and_stale_usage(tmp_path: Path) -> None:
+    directory = unified_session(tmp_path, "recover")
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary_path.unlink()
+    adapter = MistralVibeAdapter()
+    entry = summary["entry"]
+
+    pointer = publish_unified_projection(
+        directory, 7, 125, entry["session"], entry["metadata"]
+    )
+    first = adapter.collect([("local", tmp_path)])
+    assert first.malformed_records == 0
+    assert first.conversations[0]["total_tokens"] == 125
+    spec = resolve_adapter_spec("mistral-vibe")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "compatible"
+    summary["entry"]["key"] = {"current_sha256": pointer}
+    summary_path.write_text(json.dumps(summary))
+    publish_unified_projection(directory, 12, 150, entry["session"], entry["metadata"])
+    second = adapter.collect([("local", tmp_path)])
+    assert second.malformed_records == 0
+    assert second.conversations[0]["total_tokens"] == 150
+    assert second.model_calls[0]["total_tokens"] == 150
+    assert CANARY not in json.dumps(second.to_dict())
+
+    engine = create_database_engine(tmp_path / "projection.sqlite")
+    try:
+        assert ingest_snapshot(engine, first).written == 1
+        assert ingest_snapshot(engine, second).written == 1
+        assert ingest_snapshot(engine, first).written == 0
+        assert ingest_snapshot(engine, second).written == 0
+        rows = read_table(engine, "conversations")
+        assert [row["total_tokens"] for row in rows] == [150]
+    finally:
+        engine.dispose()
+
+
+def test_unified_ingestion_replaces_summary_after_journal_append(
+    tmp_path: Path,
+) -> None:
+    directory = unified_session(tmp_path, "same-generation")
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    entry = summary["entry"]
+    pointer = publish_unified_projection(
+        directory, 7, 125, entry["session"], entry["metadata"]
+    )
+    current_path = directory / "CURRENT"
+    current_path.write_bytes(current_path.read_bytes() + b"\n")
+    journal_path = directory / "journal" / "0000000000000008.jsonl"
+    journal_path.parent.mkdir()
+    journal_path.write_text(json.dumps({"sequence": 8, "payload": CANARY}) + "\n")
+    entry["key"] = {
+        "current_sha256": pointer,
+        "journal_path": "journal/0000000000000008.jsonl",
+        "journal_size": journal_path.stat().st_size,
+    }
+    summary_path.write_text(json.dumps(summary))
+    sources = [("local", tmp_path)]
+    adapter = MistralVibeAdapter()
+    first = adapter.collect(sources)
+
+    with journal_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"sequence": 9, "payload": CANARY}) + "\n")
+    assert adapter.collect(sources).to_dict() == first.to_dict()
+    entry["key"]["journal_size"] = journal_path.stat().st_size
+    entry["session"]["tokenUsage"].update(inputTokens=125, totalTokens=150)
+    summary_path.write_text(json.dumps(summary))
+    second = adapter.collect(sources)
+
+    engine = create_database_engine(tmp_path / "journal.sqlite")
+    try:
+        assert ingest_snapshot(engine, first).written == 1
+        assert ingest_snapshot(engine, second).written == 1
+        assert ingest_snapshot(engine, first).written == 0
+        assert [row["total_tokens"] for row in read_table(engine, "conversations")] == [
+            150
+        ]
+    finally:
+        engine.dispose()
+    assert (
+        second.conversations[0]["event_count"] > first.conversations[0]["event_count"]
+    )
+    assert CANARY not in json.dumps(second.to_dict())
+
+
+@pytest.mark.parametrize(
+    ("case", "journal_records"),
+    [
+        ("long-line", 1),
+        ("partial-tail", 1),
+        ("oversized-prefix", 0),
+        ("symlink", 0),
+        ("permission-error", 0),
+    ],
+)
+def test_unified_summary_counts_complete_bounded_journal_records(
+    tmp_path: Path, case: str, journal_records: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = unified_session(tmp_path, "journal-prefix")
+    current = b'{"session_id":"journal-prefix","snapshot_sequence":7}'
+    (directory / "CURRENT").write_bytes(current + b"\n")
+    journal_path = directory / "journal" / "0000000000000008.jsonl"
+    journal_path.parent.mkdir()
+    line = json.dumps({"payload": CANARY}).encode() + b"\n"
+    if case == "symlink":
+        other_file = tmp_path / "outside-journal"
+        other_file.write_bytes(line)
+        journal_path.symlink_to(other_file)
+    elif case == "long-line":
+        journal_path.write_bytes(
+            json.dumps(
+                {"payload": CANARY + "x" * MAX_PROVIDER_JSONL_LINE_BYTES}
+            ).encode()
+            + b"\n"
+        )
+    elif case == "partial-tail":
+        journal_path.write_bytes(line + b'{"payload":')
+    else:
+        journal_path.write_bytes(line)
+    if case == "permission-error":
+
+        def unreadable_prefix(*_args: Any, **_kwargs: Any) -> None:
+            raise PermissionError
+
+        monkeypatch.setattr(
+            "cli_consumption.adapters.mistral_vibe.iter_bounded_prefix_bytes",
+            unreadable_prefix,
+        )
+    journal_size = (
+        MAX_PROVIDER_JSONL_BYTES + 1
+        if case == "oversized-prefix"
+        else journal_path.stat().st_size
+    )
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary["entry"]["key"] = {
+        "current_sha256": hashlib.sha256(current).hexdigest(),
+        "journal_path": "journal/0000000000000008.jsonl",
+        "journal_size": journal_size,
+    }
+    summary_path.write_text(json.dumps(summary))
+
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+    assert snapshot.conversations[0]["event_count"] == 8 + journal_records
+    assert snapshot.conversations[0]["total_tokens"] == 125
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize(("hash_suffix", "total"), [(b"", 125), (b"\n", 150)])
+def test_unified_summary_hash_excludes_current_newline(
+    tmp_path: Path, hash_suffix: bytes, total: int
+) -> None:
+    directory = unified_session(tmp_path, "pointer")
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    entry = summary["entry"]
+    publish_unified_projection(directory, 7, 150, entry["session"], entry["metadata"])
+    current_path = directory / "CURRENT"
+    current = json.dumps(
+        json.loads(current_path.read_bytes()), sort_keys=True, separators=(",", ":")
+    ).encode()
+    current_path.write_bytes(current + b"\n")
+    entry["key"] = {"current_sha256": hashlib.sha256(current + hash_suffix).hexdigest()}
+    summary_path.write_text(json.dumps(summary))
+
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+    assert snapshot.conversations[0]["total_tokens"] == total
+    assert snapshot.malformed_records == 0
+
+
+def test_unified_stale_summary_uses_later_projection_end_time(tmp_path: Path) -> None:
+    directory = unified_session(tmp_path, "resumed", config={"model_name": "old-model"})
+    entry = json.loads((directory / "listing-summary.json").read_text())["entry"]
+    entry["session"]["updatedAt"] = 1795166520000
+    publish_unified_projection(directory, 12, 150, entry["session"], entry["metadata"])
+
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+
+    assert snapshot.conversations[0]["ended_at"] == "2026-11-20T09:22:00+00:00"
+
+
+def test_unified_stale_summary_uses_current_projection_metadata(tmp_path: Path) -> None:
+    directory = unified_session(tmp_path, "recover", config={"model_name": "old-model"})
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    entry = summary["entry"]
+    entry["key"] = {
+        "current_sha256": publish_unified_projection(
+            directory, 7, 125, entry["session"], entry["metadata"]
+        )
+    }
+    summary_path.write_text(json.dumps(summary))
+    publish_unified_projection(
+        directory,
+        12,
+        150,
+        entry["session"],
+        {"active_model": "current-model", "cwd": "/srv/work/current", "title": CANARY},
+    )
+
+    snapshot = MistralVibeAdapter().collect(
+        [("local", tmp_path)],
+        [("old", "/srv/work/acme"), ("current", "/srv/work/current")],
+    )
+    assert snapshot.conversations[0]["total_tokens"] == 150
+    assert snapshot.conversations[0]["project"] == "current"
+    assert snapshot.model_calls[0]["model"] == "current-model"
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_unified_projection_skips_usage_without_import_metadata(tmp_path: Path) -> None:
+    directory = unified_session(
+        tmp_path,
+        "external",
+        config={},
+        stored_metadata={
+            "external_import": {"harness": "codex", "session_id": "external-session"}
+        },
+    )
+    summary_path = directory / "listing-summary.json"
+    entry = json.loads(summary_path.read_text())["entry"]
+    publish_unified_projection(directory, 7, 125, entry["session"])
+    summary_path.unlink()
+
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+    assert not snapshot.conversations
+    assert not snapshot.model_calls
+
+
+@pytest.mark.parametrize("summary", [None, "{", "{}", "[]"])
+def test_unified_missing_or_malformed_summary_keeps_metadata(
+    tmp_path: Path, summary: str | None
+) -> None:
+    path = unified_session(tmp_path, "partial", config={}) / "listing-summary.json"
+    if summary is None:
+        path.unlink()
+    else:
+        path.write_text(summary)
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+    assert snapshot.malformed_records == 1
+    assert snapshot.conversations[0]["id"] == "mistral-vibe:partial"
+    assert snapshot.conversations[0]["total_tokens"] == 0
+    assert not snapshot.model_calls
+
+
+def test_unified_bounds_invalid_token_counters(tmp_path: Path) -> None:
+    path = unified_session(tmp_path, "bad-usage") / "listing-summary.json"
+    summary = json.loads(path.read_text())
+    summary["entry"]["session"]["tokenUsage"] = {
+        "inputTokens": 10,
+        "cachedInputTokens": 99,
+        "outputTokens": -5,
+        "totalTokens": CANARY,
+    }
+    path.write_text(json.dumps(summary))
+    snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
+    assert snapshot.conversations[0]["cached_input_tokens"] == 10
+    assert snapshot.conversations[0]["output_tokens"] == 0
+    assert snapshot.conversations[0]["total_tokens"] == 10
+    assert CANARY not in json.dumps(snapshot.to_dict())
 
 
 def test_collects_session_aggregate_usage_turns_tools_and_compactions(
@@ -200,6 +675,7 @@ def test_deduplicates_and_tolerates_malformed_or_partial_sessions(
 def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) -> None:
     home = tmp_path / "vibe"
     session(home)
+    unified_session(home, "new", config={})
     snapshot = MistralVibeAdapter().collect([("machine", home)])
     assert CANARY not in json.dumps(snapshot.to_dict())
 
@@ -207,8 +683,8 @@ def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) ->
     try:
         first = ingest_snapshot(engine, snapshot)
         second = ingest_snapshot(engine, snapshot)
-        assert (first.written, first.skipped) == (1, 0)
-        assert (second.written, second.skipped) == (0, 1)
+        assert (first.written, first.skipped) == (2, 0)
+        assert (second.written, second.skipped) == (0, 2)
         rows = {name: read_table(engine, name) for name in TABLES}
         assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"

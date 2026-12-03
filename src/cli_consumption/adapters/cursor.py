@@ -328,9 +328,9 @@ def _read_metas(
     result: dict[str, _Meta] = {}
     malformed = 0
     for path in budget.sorted_paths(chats.glob("*/*/store.db")):
-        meta = _read_meta(path, budget)
+        meta, invalid = _read_meta(path, budget)
+        malformed += invalid
         if meta is None:
-            malformed += 1
             continue
         previous = result.get(meta.external_id)
         if previous is None or _digest_meta(meta) > _digest_meta(previous):
@@ -338,7 +338,7 @@ def _read_metas(
     return result, malformed
 
 
-def _read_meta(path: Path, budget: ProviderInputBudget) -> _Meta | None:
+def _read_meta(path: Path, budget: ProviderInputBudget) -> tuple[_Meta | None, int]:
     try:
         manager = open_provider_sqlite(path, budget)
         connection = manager.__enter__()
@@ -347,7 +347,7 @@ def _read_meta(path: Path, budget: ProviderInputBudget) -> _Meta | None:
                 str(row[1]) for row in connection.execute("PRAGMA table_info(meta)")
             }
             if not {"key", "value"}.issubset(columns):
-                return None
+                return None, 1
             ensure_provider_sqlite_fields(connection, [("meta", "value")])
             row = connection.execute(
                 "SELECT value FROM meta WHERE key = ? LIMIT 1", ("0",)
@@ -355,28 +355,33 @@ def _read_meta(path: Path, budget: ProviderInputBudget) -> _Meta | None:
         finally:
             manager.__exit__(None, None, None)
     except (OSError, sqlite3.DatabaseError):
-        return None
+        return None, 1
     if row is None or not isinstance(row[0], str):
-        return None
+        return None, 1
     raw = budget.json_field(row[0])
     if len(raw) > MAX_META_HEX_BYTES * 2:
-        return None
+        return None, 1
     try:
         decoded = bytes.fromhex(raw)
         value = json.loads(decoded)
     except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
-        return None
+        return None, 1
     if not isinstance(value, dict):
-        return None
+        return None, 1
+    if value.get("subagentInfo") is not None:
+        return None, 0
     external_id = _label(value.get("agentId"), 512)
     if external_id is None:
-        return None
-    return _Meta(
-        external_id=external_id,
-        created_at=_timestamp(value.get("createdAt")),
-        last_used_model=_model(value.get("lastUsedModel")),
-        workspace_hash=path.parents[1].name,
-        modified_at=_modified_at(path),
+        return None, 1
+    return (
+        _Meta(
+            external_id=external_id,
+            created_at=_timestamp(value.get("createdAt")),
+            last_used_model=_model(value.get("lastUsedModel")),
+            workspace_hash=path.parents[1].name,
+            modified_at=_modified_at(path),
+        ),
+        0,
     )
 
 

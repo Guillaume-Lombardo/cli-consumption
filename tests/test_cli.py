@@ -205,9 +205,8 @@ def test_provider_json_is_deterministic_and_does_not_leak_diagnostic_errors(
             content = (sources[0][1] / "marker").read_text(encoding="utf-8")
             raise ValueError(f"{sources[0][1]}: {content}")
 
-    spec = AdapterSpec("synthetic", LeakyAdapter, ".synthetic", ("marker",))
+    spec = AdapterSpec("synthetic", LeakyAdapter, str(tmp_path), ("marker",))
     monkeypatch.setattr(cli_module, "ADAPTER_SPECS", (spec,))
-    monkeypatch.setattr(cli_module, "default_source_path", lambda _: tmp_path)
 
     first = runner.invoke(app, ["providers", "--json"])
     second = runner.invoke(app, ["providers", "--json"])

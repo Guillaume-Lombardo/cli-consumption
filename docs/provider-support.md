@@ -16,7 +16,7 @@
 | Goose | `goose` | — | `supported` | `~/.local/share/goose/sessions/sessions.db` | `additive` |
 | Grok Build | `grok` | — | `supported` | `~/.grok/sessions/` | `additive` |
 | Kilo Code | `kilo` | — | `supported` | `~/.local/share/kilo/kilo.db` | `additive` |
-| Kimi Code CLI | `kimi` | — | `supported` | `~/.kimi/sessions/` | `additive` |
+| Kimi Code CLI | `kimi` | — | `supported` | `~/.kimi/sessions/ and ~/.kimi-code/sessions/` | `additive` |
 | Mistral Vibe CLI | `mistral-vibe` | — | `supported` | `~/.vibe/logs/session/` | `conversation-aggregate` |
 | OpenCode | `opencode` | — | `supported` | `~/.local/share/opencode/opencode.db` | `additive` |
 | OpenHands CLI | `openhands` | — | `supported` | `~/.openhands/conversations/` | `additive` |
@@ -71,27 +71,27 @@ changed between releases.
 
 | Provider name | Qualified version | Qualified on | Format | Synthetic fixture | Primary provenance | Qualification limits |
 | --- | --- | --- | --- | --- | --- | --- |
-| `aider` | analytics schema (unversioned) | `2026-08-30` | analytics JSONL | [fixture](../tests/test_aider_adapter.py) | [Aider](https://github.com/Aider-AI/aider/tree/5dc9490bb35f9729ef2c95d00a19ccd30c26339c) | Opt-in analytics; no projects, tools, cache, reasoning, or durations. |
-| `amazon-q` | conversation state (unversioned) | `2026-08-30` | SQLite conversations and serialized state | [fixture](../tests/test_amazon_q_adapter.py) | [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a) | Persistent conversations only; token counters unavailable. |
-| `amp` | thread mirror (unversioned) | `2026-08-30` | thread JSON | [fixture](../tests/test_amp_adapter.py) | [Amp manual](https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual) | No subthreads, compactions, reasoning split, or latency. |
-| `codex` | rollout schema (unversioned) | `2026-08-30` | session rollout JSONL | [fixture](../tests/test_codex_adapter.py) | [Codex](https://github.com/openai/codex/tree/0a12b855a0b21068108a8a3b311d492712737e0f) | Local rollout metadata only; provider internals may evolve. |
-| `copilot` | CLI 1.0.80 / event schema v1 | `2026-08-30` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.80) | Shutdown aggregates only; no per-turn token attribution. |
-| `continue` | session schema (unversioned) | `2026-08-30` | session JSON | [fixture](../tests/test_continue_adapter.py) | [Continue](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470) | No reliable message timing, context windows, compaction timing, or latency. |
-| `crush` | CLI 0.91.2 | `2026-08-30` | project registry and additive SQLite migrations | [fixture](../tests/test_crush_adapter.py) | [Crush](https://github.com/charmbracelet/crush/tree/v0.91.2) | Latest context snapshot only; no additive per-call usage. |
-| `cursor` | Composer 2 | `2026-08-30` | transcript JSONL and chat SQLite | [fixture](../tests/test_cursor_adapter.py) | [Cursor CLI](https://web.archive.org/web/20260815113223id_/https://cursor.com/docs/cli/overview) | No per-message timing or tokens; model attribution is incomplete. |
-| `gemini` | session history (unversioned) | `2026-08-30` | active history JSON and JSONL | [fixture](../tests/test_gemini_adapter.py) | [Gemini CLI](https://github.com/google-gemini/gemini-cli/tree/0bd1d439751478771c45d3d0895a6a9760554bf4) | Nested agents excluded; hashed projects are not reversed. |
-| `goose` | CLI 1.47.0 / schema v16 | `2026-08-30` | SQLite sessions and usage ledger | [fixture](../tests/test_goose_adapter.py) | [Goose](https://github.com/aaif-goose/goose/tree/v1.47.0) | Schema v16 only; no legacy JSONL, subagents, reasoning, or latency. |
-| `grok` | session schema (unversioned) | `2026-08-30` | summary, updates, and events JSONL | [fixture](../tests/test_grok_adapter.py) | [Grok Build](https://github.com/xai-org/grok-build/tree/bc7f02eddd3d84085849dc19ed216f11c23b0571) | No costs, subagent relationships, rewinds, or manual compactions. |
-| `claude` | transcript schema (unversioned), synthetic subagent and usage fixtures | `2026-10-10` | project session and subagent JSONL | [fixture](../tests/test_claude_adapter.py) | [Claude Code](https://github.com/anthropics/claude-code/tree/f1af9b1f4b1fd4c776135381606edada82ef638e) | Sessions, subagents, thinking, advisor iterations, and cache-write durations; no context windows, effort, or latency. |
-| `cline` | SDK session schema (unversioned) | `2026-08-30` | SQLite session index and message JSON | [fixture](../tests/test_cline_adapter.py) | [Cline](https://github.com/cline/cline/tree/48d63852745460ff0fa3dfcc0457bbe2493841de) | No costs or arbitrary task metadata; artifacts must remain present. |
-| `kilo` | CLI 7.5.5 | `2026-08-30` | SQLite session, message, and part tables | [fixture](../tests/test_kilo_adapter.py) | [Kilo Code](https://github.com/Kilo-Org/kilocode/tree/v7.5.5) | CLI store only; no legacy IDE tasks, cloud sessions, or subagents. |
-| `kimi` | Wire v1 | `2026-08-30` | wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-cli/tree/cbc15c076d17f70fec9f89c90c0502e68657f505) | Selected model unavailable; hashed work directories are not reversed. |
-| `mistral-vibe` | CLI 2.25.0 | `2026-09-08` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v2.25.0) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
-| `opencode` | CLI 1.18.23 / SQLite v2 | `2026-08-31` | SQLite session plus current message/part or projection records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v1.18.23) | No pre-v2 JSON, child sessions, context windows, or costs. |
-| `openhands` | CLI 1.16.0 | `2026-08-30` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands/tree/v1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
-| `pi` | session schema v3 | `2026-08-30` | branched session JSONL | [fixture](../tests/test_pi_adapter.py) | [Pi](https://github.com/earendil-works/pi/tree/853a80d26c90a14c1886f0ebb8ffaae133ca2185) | All branches counted; no branch graph, context windows, or durations. |
-| `plandex` | conversation JSON (unversioned) | `2026-08-30` | self-hosted conversation JSON | [fixture](../tests/test_plandex_adapter.py) | [Plandex](https://github.com/plandex-ai/plandex/tree/e2d772072efadbe41d2946d97d79be55532dbab5) | Offline self-hosted copy only; models and tools unavailable. |
-| `qwen` | CLI 0.22.2 | `2026-08-30` | active-branch chat JSONL | [fixture](../tests/test_qwen_adapter.py) | [Qwen Code](https://github.com/QwenLM/qwen-code/tree/v0.22.2) | Archived and sidechain sessions excluded; cache writes unavailable. |
+| `aider` | analytics schema (unversioned) | `2026-12-03` | analytics JSONL | [fixture](../tests/test_aider_adapter.py) | [Aider](https://github.com/Aider-AI/aider/tree/5dc9490bb35f9729ef2c95d00a19ccd30c26339c) | Opt-in analytics; no projects, tools, cache, reasoning, or durations. |
+| `amazon-q` | CLI 1.19.7 / conversation state (unversioned) | `2026-12-03` | SQLite conversations and serialized state | [fixture](../tests/test_amazon_q_adapter.py) | [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a) | Persistent conversations only; token counters unavailable; successor Kiro CLI not read. |
+| `amp` | thread mirror (unversioned) | `2026-12-03` | thread JSON | [fixture](../tests/test_amp_adapter.py) | [Amp manual](https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual) | No subthreads, compactions, reasoning split, or latency. |
+| `codex` | rollout schema (unversioned) | `2026-12-03` | session rollout JSONL | [fixture](../tests/test_codex_adapter.py) | [Codex](https://github.com/openai/codex/tree/fcff6f6317b59220fa4a928b10c8f75cc706960d) | Local rollout metadata only; provider internals may evolve. |
+| `copilot` | CLI 1.0.119 / event schema v1 | `2026-12-03` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.119) | Shutdown aggregates only; no per-turn token attribution; split-journal archives not followed. |
+| `continue` | session schema (unversioned) | `2026-12-03` | session JSON | [fixture](../tests/test_continue_adapter.py) | [Continue](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470) | No reliable message timing, context windows, compaction timing, or latency. |
+| `crush` | CLI 0.105.0 | `2026-12-03` | project registry and additive SQLite migrations | [fixture](../tests/test_crush_adapter.py) | [Crush](https://github.com/charmbracelet/crush/tree/v0.105.0) | Latest context snapshot only; no additive per-call usage. |
+| `cursor` | CLI 2026.12.02-8b70b6c | `2026-12-03` | transcript JSONL and chat SQLite | [fixture](../tests/test_cursor_adapter.py) | [Cursor CLI](https://web.archive.org/web/20260815113223id_/https://cursor.com/docs/cli/overview) | No per-message timing or tokens; model attribution is incomplete; subagent stores excluded. |
+| `gemini` | session history (unversioned) | `2026-12-03` | active history JSON and JSONL | [fixture](../tests/test_gemini_adapter.py) | [Gemini CLI](https://github.com/google-gemini/gemini-cli/tree/6b254d01e029c1e5bef86cd321f8abdd762e577f) | Nested agents excluded; hashed projects are not reversed. |
+| `goose` | CLI 1.61.1 / schema v18 | `2026-12-03` | SQLite sessions and usage ledger | [fixture](../tests/test_goose_adapter.py) | [Goose](https://github.com/aaif-goose/goose/tree/v1.61.1) | Schemas v16-v18; no legacy JSONL, subagents, reasoning, or latency. |
+| `grok` | session schema (unversioned) | `2026-12-03` | summary, updates, and events JSONL | [fixture](../tests/test_grok_adapter.py) | [Grok Build](https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8) | No costs, subagent relationships, rewinds, or manual compactions. |
+| `claude` | transcript schema (unversioned), synthetic subagent and usage fixtures | `2026-12-03` | project session and subagent JSONL | [fixture](../tests/test_claude_adapter.py) | [Claude Code](https://github.com/anthropics/claude-code/tree/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50) | Sessions, subagents, thinking, advisor iterations, and cache-write durations; no context windows, effort, or latency. |
+| `cline` | SDK session schema (unversioned) | `2026-12-03` | SQLite session index and message JSON | [fixture](../tests/test_cline_adapter.py) | [Cline](https://github.com/cline/cline/tree/2a0f0485807a95c181bf8077da5689101f8b3cb1) | No costs or arbitrary task metadata; imported sessions excluded; artifacts must remain present. |
+| `kilo` | CLI 7.8.40 | `2026-12-03` | SQLite session, message, and part tables | [fixture](../tests/test_kilo_adapter.py) | [Kilo Code](https://github.com/Kilo-Org/kilocode/tree/v7.8.40) | CLI store only; no legacy IDE tasks, cloud sessions, or subagents. |
+| `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported sessions excluded; hashed work directories are not reversed. |
+| `mistral-vibe` | CLI 3.2.1 and 2.25.0 layouts | `2026-12-03` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v3.2.1) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
+| `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite session plus current message/part or projection records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, event-only usage, context windows, or costs. |
+| `openhands` | CLI 1.16.0 | `2026-12-03` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
+| `pi` | Pi 1.8.0 / session schema v3 | `2026-12-03` | branched session JSONL | [fixture](../tests/test_pi_adapter.py) | [Pi](https://github.com/earendil-works/pi/tree/867444aa64f64a5dd69efe74a620530fa5fd37ea) | All branches counted; no branch graph, context windows, or durations. |
+| `plandex` | conversation JSON (unversioned) | `2026-12-03` | self-hosted conversation JSON | [fixture](../tests/test_plandex_adapter.py) | [Plandex](https://github.com/plandex-ai/plandex/tree/e2d772072efadbe41d2946d97d79be55532dbab5) | Offline self-hosted copy only; models and tools unavailable. |
+| `qwen` | CLI 0.29.3 | `2026-12-03` | active-branch chat JSONL | [fixture](../tests/test_qwen_adapter.py) | [Qwen Code](https://github.com/QwenLM/qwen-code/tree/v0.29.3) | Archived and sidechain sessions excluded; cache writes unavailable. |
 
 Compatibility classification is provider-neutral and ordered: an explicit
 `UnsupportedProviderFormat` is `unsupported-schema`; any other inspection failure or
@@ -132,8 +132,8 @@ stored winner could depend on where a batch boundary falls.
 | `qwen` | yes | One chat file. |
 | `copilot` | no | Duplicate ranking breaks event-count and hash ties by file path, which storage cannot compare. |
 | `grok` | no | Duplicate ranking uses the summary `updated_at` before the hash. |
-| `kimi` | no | Duplicate ranking uses file modification time before the hash. |
-| `mistral-vibe` | no | Duplicate ranking uses the session end time before the hash. |
+| `kimi` | no | Legacy duplicate ranking uses file modification time. Kimi Code keeps each session and its agent wires together. |
+| `mistral-vibe` | no | Unified event counts use the saved projection sequence when available. Duplicate ranking uses the session end time before the hash. |
 | `openhands` | no | Duplicate ranking uses the token-usage count before the hash. |
 | `aider`, `amazon-q`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | Outside the per-session-file scope of this mechanism; they keep one bounded snapshot. |
 
@@ -154,29 +154,39 @@ transcripts, above the 512 MiB batch read budget still fails with
 
 ## Mistral Vibe CLI
 
-Mistral Vibe CLI reads top-level session directories under
-`~/.vibe/logs/session/`, when interaction logging is enabled. The adapter was
-qualified against Mistral Vibe 2.25.0 and its current `meta.json` plus
-`messages.jsonl` format in September 2026. It extracts stable session and user-message
-identifiers, session timestamps, the latest active model alias, cumulative token
-usage, function names from assistant tool calls, and compaction markers. Working
+Mistral Vibe CLI reads legacy `meta.json` and `messages.jsonl` under
+`~/.vibe/logs/session/<id>/` when interaction logging is enabled. It extracts
+stable session and user-message identifiers, session timestamps, the active model
+alias, cumulative token usage, tool names, and compaction markers. Working
 directories are inspected only for explicit project mappings. Titles, prompts,
 responses, reasoning, tool arguments/results, system instructions, usernames, Git
 metadata, environment values other than the mapped working directory, prices,
 arbitrary configuration, and raw messages are discarded.
 
-Vibe persists prompt, cached-prompt, and completion counters only as cumulative
-session statistics. The adapter counts each persisted assistant message as a model
-call and associates it with the active user turn when available. To preserve exact
-totals without inventing a per-call split, it attaches the complete session aggregate
-to the final structural call while leaving earlier calls at zero, subtracts cached
-prompt tokens from uncached input, and leaves turn token totals at zero. The persisted
-active model is the latest selection and is not attributed historically to turns.
-Message records have no timestamps, so turns, tools, and compactions do not expose
-event times or durations. Child-agent sessions, model changes, cache writes, reasoning
-tokens, context-window samples, costs, tool outcomes, and provider-reported latency are
-not collected. Vibe's internal session format can change without notice, and local
-token events are not billing data.
+Legacy sessions attach cumulative usage to the final assistant call and leave turn
+token totals at zero. Legacy message records have no timestamps. Unified sessions
+under `~/.vibe/logs/session/unified/<id>/` take cumulative usage from
+`listing-summary.json` and report it on one synthetic model call when usage is
+nonzero. If the summary is missing or names an older `CURRENT` pointer, the adapter
+reads the current generation's projection. When the catalog is unavailable, the
+runtime envelope supplies model and import metadata. The end time uses the later
+of the sidecar and the selected session timestamp. The summary's pointer hash covers
+the canonical `CURRENT` body without its final newline. Duplicate ranking counts only
+newline-terminated records within the summary's journal prefix. An unreadable, missing,
+symlinked, or oversized prefix contributes zero records while the summary's usage
+stays available.
+Usage in the recovery journal after the saved projection is outside fallback coverage.
+Model labels prefer `config.model_name`, then `config.active_model`, then the stored
+active model alias.
+
+Vibe resets usage counters when importing legacy history. The legacy session
+retains its original ID and historical usage. A resumed import contributes only
+its new usage under the unified session ID. Imports with zero usage and imports
+from other tools are skipped. Unified subagents count as separate conversations
+because Vibe tracks their usage independently. The unified counters cover session
+input, cached input, output, and total tokens. Turn, tool, compaction, and per-call
+history require additional store files. Vibe's internal format can change without
+notice. These local counters measure usage.
 
 ## Codex
 
@@ -205,15 +215,16 @@ the latest selected model label while discarding prompts, responses, thinking, t
 arguments/results, titles, modes, credentials, working directories, raw message blobs,
 and arbitrary metadata. Project paths are matched only against explicit mappings and
 are never reconstructed or persisted from Cursor's encoded directory names. The
-adapter was qualified against the current Cursor CLI Composer 2 format in August 2026.
+adapter was qualified against Cursor CLI 2026.12.02-8b70b6c in December 2026.
 
 Cursor transcripts do not include per-message timestamps, token usage, or model
 identifiers. Assistant records are therefore represented as model calls with an
 `unknown` model and zero tokens; the session's `lastUsedModel` is retained only in the
 conversation model list and is not attributed historically to those calls. File
 modification time is used only as the approximate conversation end. Database-only
-sessions expose creation time and the latest model but no turns. Legacy text
-transcripts, Cursor IDE history, background/cloud agents, subagent transcripts,
+sessions expose creation time and the latest model but no turns. Stores whose
+metadata has a non-null `subagentInfo` are excluded from conversation counts. Legacy
+text transcripts, Cursor IDE history, background/cloud agents, subagent transcripts,
 compactions, context windows, costs, and provider-reported durations are not collected.
 The internal formats can change without notice, and local events are not billing data.
 
@@ -221,7 +232,7 @@ The internal formats can change without notice, and local events are not billing
 
 Continue CLI reads session JSON files from `~/.continue/sessions/`. A custom
 `CONTINUE_GLOBAL_DIR` must be passed with `--source`. The adapter was qualified against
-the current session format used by Continue CLI in August 2026. It extracts visible
+the current session format used by Continue CLI, rechecked in December 2026. It extracts visible
 user turns, assistant model labels, per-response token usage when present, the
 cumulative session token snapshot, and function-call names while discarding titles,
 prompts, responses, reasoning, tool arguments/results, context items, editor state,
@@ -246,12 +257,14 @@ are not billing data.
 
 Crush reads its global project registry at
 `~/.local/share/crush/projects.json` and each registered project's `crush.db`, or a
-direct copied project/data directory. The adapter was qualified against Crush v0.91.2
+direct copied project/data directory. The adapter was qualified against Crush v0.105.0
 and its current additive SQLite migrations. It extracts top-level sessions, user
 turns, assistant model/provider labels, tool names, finish status, summary compactions,
 and the session-level token snapshot while discarding titles, prompts, responses,
 reasoning, tool inputs/results, shell commands/output, paths, todos, costs, and
 arbitrary part data. Project paths are inspected only for explicit project mappings.
+Subagent and background-job reports and hidden automatic continuations stay within
+the current user turn.
 
 Crush does not persist per-call token usage. Its session counters represent the latest
 context footprint rather than additive conversation usage, so the adapter attributes
@@ -331,9 +344,13 @@ intervals.
 ## Gemini CLI
 
 Gemini CLI reads automatic session history from
-`~/.gemini/tmp/<project-hash>/chats/session-*.jsonl` and the legacy `.json` form. It
-replays append-only message updates, metadata checkpoints, and rewinds before extracting
-user turns, Gemini model calls, token usage, and tool names. Prompts, responses, thoughts,
+`~/.gemini/tmp/<project-hash>/chats/session-*.jsonl` and the legacy `.json` form.
+For macOS Seatbelt sessions under `~/.cache/.gemini/tmp`, pass `--source ~/.cache/.gemini`.
+The adapter replays append-only messages, legacy `$set` checkpoints, rewinds, and
+`$patch` message removals and reordering before extracting user turns, model calls,
+token usage, and tool names. Null removal and order lists are treated as empty.
+Patch content and tool result updates leave these metrics unchanged. Prompts,
+responses, thoughts,
 summaries, memory scratchpads, tool arguments/results/status details, directories, and
 project hashes are discarded.
 
@@ -350,8 +367,8 @@ token events are not billing data.
 ## Goose
 
 Goose reads `sessions.db` from its sessions directory (normally
-`~/.local/share/goose/sessions/`). The adapter was qualified against Goose v1.47.0
-and schema v16. It extracts visible user turns, per-request model and token usage,
+`~/.local/share/goose/sessions/`). The adapter was qualified against Goose v1.61.1
+and schemas v16 to v18. It extracts visible user turns, per-request model and token usage,
 tool names, and compaction markers while discarding session names, prompts, responses,
 thinking, tool arguments/results, paths, recipes, arbitrary metadata, errors, costs,
 and cost-source labels. Working directories are inspected only for explicit project
@@ -387,20 +404,34 @@ turn completions may expose turn timing, models, and tools but no token usage.
 Rewinds, subagent relationships, costs, context-window samples, tool outcomes,
 and manual compactions without a successful auto-compaction update are not
 collected. The adapter was qualified against the open-source Grok Build session
-schema in August 2026. Local usage events are not billing records, and the
+schema, rechecked in December 2026. Local usage events are not billing records, and the
 internal format can change without notice.
 
 ## OpenCode
 
 OpenCode reads `opencode.db` from its XDG data directory (normally
-`~/.local/share/opencode/`). For OpenCode 1.18.23, it reads assistant model references
-and token usage from `message.data`, and tool names plus compaction markers from
-`part.data`. When the current `message` and `part` tables are absent, it retains
-compatibility with the earlier `session_message` projection format. If either current
-table is present but incomplete, the adapter reports an unsupported schema instead of
-falling back to a misleading zero-usage snapshot. Message text, reasoning, tool
-inputs/results, shell commands/output, paths, titles, errors, costs, and arbitrary
-metadata are discarded. Model labels combine OpenCode's provider and model identifiers.
+`~/.local/share/opencode/`). For OpenCode 2.x, qualified against v2.4.4, the adapter
+reads `session_v2` and `session_message` in message sequence order, with tool calls
+from inline content and `session_part` when present. It deduplicates calls by message
+ID and call ID and keeps stored tool names such as `shell`, `subagent`, and `patch`.
+It skips messages older than the creation time of a fork. Completed and failed compactions
+contribute their message-reported usage once. Usage found only in the event stream
+is outside coverage.
+
+On upgraded stores, `session_v2` takes precedence for migrated session IDs. When a
+migrated compaction has no counters, the adapter looks only in that session for a
+completed, successful 1.x assistant summary linked to the preserved compaction ID
+with at least one valid token counter, including an explicit zero.
+It skips oversized legacy payloads during recovery and keeps the v2 model label
+when the recovered summary has no usable model. For remaining 1.x
+sessions, the adapter reads assistant model references and usage from
+`message.data`, tool names and compaction markers from `part.data`, or the older
+`session_message` projection when both legacy message tables are absent. Size checks for
+`message.data` and `part.data` apply only to the 1.x sessions being read. An incomplete
+schema reports as unsupported. Child sessions are counted as independent conversations.
+Message text, reasoning, tool inputs and results, commands and output, paths, titles,
+errors, costs, and arbitrary metadata are discarded. Model labels combine OpenCode's
+provider and model identifiers.
 
 OpenCode reports uncached input, cache reads, cache writes, visible output, and
 reasoning separately. Normalized input and output totals include their respective
@@ -413,7 +444,8 @@ internal and may change without notice; local token events are not billing data.
 OpenHands CLI reads SDK conversation persistence from
 `~/.openhands/conversations/<conversation-id>/`, including `base_state.json` and
 individual event JSON files. The adapter was qualified against OpenHands CLI v1.16.0
-and the compatible current SDK persistence format in August 2026. It extracts user
+(the `OpenHands/OpenHands-CLI` repository, now marked unmaintained upstream) and the
+compatible SDK persistence format, rechecked in December 2026. It extracts user
 turns, per-request model and token usage, tool names, context-window sizes, bounded
 reasoning-effort labels, and condensation timestamps. Working directories are
 inspected only for explicit project mappings. Prompts, responses, thoughts, tool
@@ -432,7 +464,7 @@ persistence can change without notice, and local token events are not billing da
 ## Kilo Code
 
 Kilo Code reads `kilo.db` from its data directory (normally
-`~/.local/share/kilo/`). The adapter was qualified against Kilo Code CLI v7.5.5 and
+`~/.local/share/kilo/`). The adapter was qualified against Kilo Code CLI v7.8.40 and
 the matching current `session`, `message`, and `part` schema. It extracts user turns,
 assistant model calls, model references, token usage, tool names, and compaction parts
 while discarding titles, prompts, responses, reasoning, tool inputs/results, commands,
@@ -468,13 +500,18 @@ local token events are not billing data.
 
 GitHub Copilot CLI reads session event logs from
 `~/.copilot/session-state/<session-id>/events.jsonl`. The adapter was qualified
-against GitHub Copilot CLI v1.0.80 and session event schema v1. It extracts root
+against GitHub Copilot CLI v1.0.119 and session event schema v1. It extracts root
 user turns, assistant model labels, tool names, successful compaction timestamps,
 and the latest per-model token aggregates written at session shutdown. Prompts,
 responses, reasoning, tool arguments/results, errors, paths, repository metadata,
 request identifiers, costs, quotas, code-change metrics, subagent events, and
 arbitrary event data are discarded. Working directories are inspected only for
 explicit project mappings.
+
+For split journals, the adapter reads the current `events.jsonl`. It excludes
+replayed checkpoint records from activity and usage and can recover the session ID
+from `session.journal_link` when the current journal has no original `session.start`.
+Activity present only in numbered archives is outside the collected history.
 
 Per-call `assistant.usage` events are ephemeral and are not written to the local
 event log. Consequently, each latest shutdown aggregate is represented as one
@@ -506,7 +543,7 @@ prompt total, cached input is its bounded subset, and normalized output combines
 candidate and thought tokens. Provider totals above the attributed input/output sum
 remain unattributed; tool-prompt tokens are treated as a prompt subset. Cache-creation
 input is unavailable in the serialized metadata. This adapter was qualified against
-Qwen Code v0.22.2. Its internal transcript schema can change without notice, and local
+Qwen Code v0.29.3. Its internal transcript schema can change without notice, and local
 token events are not billing data.
 
 ## Aider
@@ -555,16 +592,35 @@ discarding prompts, responses, file contents, tool arguments/results, titles, Gi
 metadata, costs, credentials, and arbitrary metadata. Input totals include cache reads
 and writes; normalized uncached input is the non-negative remainder. Model and event
 timestamps come from each assistant artifact when present. The adapter was qualified
-against Cline CLI's current SDK session schema in August 2026.
+against Cline CLI's SDK session schema at cli-v3.0.76 in December 2026.
+The adapter skips sessions imported from other CLIs to avoid double counting, and
+excludes display-only assistant error messages from model and tool call counts.
 
 ## Kimi Code CLI
 
-Kimi Code CLI reads `~/.kimi/sessions/*/*/wire.jsonl`. It extracts turn boundaries,
-step token usage, tool names, context-window samples, and completed compactions while
-discarding user input, model output, reasoning, tool arguments/results, approvals,
-notifications, subagent payloads, paths, and arbitrary events. The wire log does not
-persist the selected model label, so calls use `unknown`; hashed work-directory keys
-are not reversed. The adapter targets Wire v1 as qualified in August 2026.
+The `kimi` provider reads both local stores. Legacy Kimi CLI uses
+`~/.kimi/sessions/*/*/wire.jsonl` (Wire v1) for turn boundaries, step token usage,
+tool names, context-window samples, and compactions. Legacy model labels are
+`unknown` and hashed work-directory keys are left as-is.
+
+Kimi Code CLI 2.x uses `~/.kimi-code` or `KIMI_CODE_HOME`. The adapter reads
+`sessions/*/session_*/state.json` and `agents/*/wire.jsonl` within each session.
+The adapter accepts Wire 1.0 through 1.5, checked against [Kimi Code CLI 2.9.0](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58).
+Sessions marked `imported_from_kimi_cli` or `imported_from` are skipped in full,
+including turns created after import. Working directories are used only for explicit
+project mappings. Separate agent conversations retain their own usage, with subagent
+relationships derived from session metadata. When copies overlap, the adapter selects
+the session with the most wire events to keep its agent graph together.
+
+Each accepted `usage.record` contributes one model call with uncached input, cache
+reads, cache writes, and output. `turn` contributes to the current turn. `session`
+(for example compaction), `prediction`, and missing or null scopes contribute only
+to the agent conversation. Unknown scopes are ignored. `step.end` supplies the first
+measured token latency for a turn, and its duplicate usage is discarded. The adapter
+also collects turn timing, tool names, and completed
+compactions. Context-window samples and reasoning-token splits are unavailable in
+this format. Titles, prompts, model output, tool arguments/results, paths, and raw
+events are discarded.
 
 ## Amazon Q Developer CLI
 
@@ -575,7 +631,9 @@ environment context, tool inputs/results, paths except for explicit project matc
 request identifiers, credentials, auth state, and arbitrary metadata. Persistent
 conversation state contains no token counters, so all normalized token values are zero.
 Non-persistent sessions are unavailable. The adapter targets the current conversations
-table and serialized state format as qualified in August 2026.
+table and serialized state format as qualified in December 2026 against v1.19.7.
+The open-source CLI now receives security fixes only; its closed-source successor,
+Kiro CLI, stores data elsewhere and is not read.
 
 ## Plandex
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -251,6 +252,80 @@ def test_collects_usage_models_tools_turns_and_compactions(tmp_path: Path) -> No
         "crush:session-main:message-user-1"
     )
     assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_generated_user_messages_keep_assistant_calls_in_the_active_turn(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "crush"
+    path = database(home)
+    report = {
+        "type": "sub_agent_report",
+        "data": {"label": CANARY, "output": CANARY},
+    }
+    job = {
+        "type": "sub_agent_report",
+        "data": {"label": CANARY, "output": CANARY, "job": CANARY},
+    }
+    continuation = {"type": "text", "data": {"text": CANARY, "hidden": True}}
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.executemany(
+            "INSERT INTO messages "
+            "(id, session_id, role, parts, created_at, updated_at) "
+            "VALUES (?, 'session-main', 'user', ?, ?, ?)",
+            [
+                ("report", json.dumps([report]), 1_777_114_805, 1_777_114_805),
+                ("job-report", json.dumps([job]), 1_777_114_806, 1_777_114_806),
+                (
+                    "continuation",
+                    json.dumps([continuation]),
+                    1_777_114_810,
+                    1_777_114_810,
+                ),
+            ],
+        )
+        connection.execute(
+            "UPDATE messages SET parts = ? WHERE id = 'message-user-2'",
+            (
+                json.dumps(
+                    [
+                        report,
+                        {"type": "text", "data": {"text": CANARY, "hidden": "true"}},
+                        {"type": "text", "data": [CANARY]},
+                        CANARY,
+                    ]
+                ),
+            ),
+        )
+
+    sources = [("laptop", home)]
+    adapter = CrushAdapter()
+    snapshot = adapter.collect(sources)
+
+    turn_ids = [
+        "crush:session-main:message-user-1",
+        "crush:session-main:message-user-2",
+    ]
+    assert [turn["id"] for turn in snapshot.turns] == turn_ids
+    assert [call["turn_id"] for call in snapshot.model_calls] == turn_ids
+    assert [turn["model_calls"] for turn in snapshot.turns] == [1, 1]
+    assert [turn["total_tokens"] for turn in snapshot.turns] == [0, 150]
+    assert snapshot.conversations[0]["event_count"] == 8
+    assert snapshot.malformed_records == 1
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    assert snapshot.to_dict() == adapter.collect(sources).to_dict()
+
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        first = ingest_snapshot(engine, snapshot)
+        second = ingest_snapshot(engine, snapshot)
+        assert (first.written, first.skipped) == (1, 0)
+        assert (second.written, second.skipped) == (0, 1)
+        rows = {name: read_table(engine, name) for name in TABLES}
+        assert len(rows["turns"]) == 2
+        assert CANARY not in json.dumps(rows)
+    finally:
+        engine.dispose()
 
 
 def test_reads_direct_database_and_deduplicates_copies(tmp_path: Path) -> None:

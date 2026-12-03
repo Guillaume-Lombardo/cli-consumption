@@ -158,12 +158,16 @@ class PiAdapter:
         tools: list[tuple[str | None, datetime | None, str]] = []
         compactions: list[tuple[str | None, datetime | None]] = []
         timestamps: list[datetime | None] = []
+        last_turn_timestamp: datetime | None = None
 
         for entry in source.entries:
+            entry_type = entry.get("type")
             timestamp = _timestamp(entry.get("timestamp"))
             timestamps.append(timestamp)
+            if entry_type != "usage" and timestamp is not None:
+                last_turn_timestamp = max(last_turn_timestamp or timestamp, timestamp)
             message = _mapping(entry.get("message"))
-            role = message.get("role") if entry.get("type") == "message" else None
+            role = message.get("role") if entry_type == "message" else None
 
             if role == "user":
                 if active is not None:
@@ -190,7 +194,7 @@ class PiAdapter:
                 continue
 
             turn_key = _ancestral_turn(entry, entry_by_id) or active
-            if entry.get("type") == "compaction":
+            if entry_type == "compaction":
                 compactions.append((turn_key, timestamp))
 
             if role == "assistant":
@@ -220,15 +224,19 @@ class PiAdapter:
                         if name:
                             tools.append((turn_key, timestamp, name))
 
-            if entry.get("type") in {"compaction", "branch_summary"} and isinstance(
-                entry.get("usage"), dict
-            ):
+            if entry_type in ("compaction", "branch_summary", "usage"):
+                usage = entry.get("usage")
+                if not isinstance(usage, dict):
+                    if entry_type == "usage":
+                        snapshot.malformed_records += 1
+                    continue
+                model = _model(entry) if entry_type == "usage" else None
                 calls.append(
                     (
                         turn_key,
                         timestamp,
-                        _ancestral_model(entry, entry_by_id) or "unknown",
-                        _usage(entry.get("usage")),
+                        model or _ancestral_model(entry, entry_by_id) or "unknown",
+                        _usage(usage),
                     )
                 )
 
@@ -236,7 +244,7 @@ class PiAdapter:
             (value for value in timestamps if value is not None), default=None
         )
         for turn in turns.values():
-            _finish_turn(turn, ended_at)
+            _finish_turn(turn, last_turn_timestamp)
 
         totals = empty_tokens()
         models: set[str] = set()

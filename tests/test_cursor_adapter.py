@@ -37,7 +37,9 @@ def _line(role: str, content: list[dict[str, object]]) -> str:
     )
 
 
-def _meta_db(home: Path, *, session_id: str = SESSION_ID) -> Path:
+def _meta_db(
+    home: Path, *, session_id: str = SESSION_ID, **metadata_fields: object
+) -> Path:
     workspace = hashlib.md5(b"/srv/work/project", usedforsecurity=False).hexdigest()
     path = home / "chats" / workspace / session_id / "store.db"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,6 +53,7 @@ def _meta_db(home: Path, *, session_id: str = SESSION_ID) -> Path:
         "mode": CANARY,
         "name": CANARY,
         "credentials": CANARY,
+        **metadata_fields,
     }
     connection.execute(
         "INSERT INTO meta VALUES (?, ?)",
@@ -201,13 +204,35 @@ def test_deduplicates_and_tolerates_malformed_or_partial_sources(
         CursorAdapter().collect([("machine", tmp_path / "missing")])
 
 
+@pytest.mark.parametrize("subagent_info", [{}, [], CANARY, False, 0])
+def test_excludes_non_null_subagent_metadata(
+    tmp_path: Path, subagent_info: object
+) -> None:
+    _meta_db(tmp_path, subagentInfo=None)
+    _meta_db(tmp_path, session_id="subagent-session", subagentInfo=subagent_info)
+
+    snapshot = CursorAdapter().collect([("machine", tmp_path)])
+
+    assert [row["id"] for row in snapshot.conversations] == [f"cursor:{SESSION_ID}"]
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
 def test_privacy_canary_is_absent_and_ingestion_is_idempotent(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     home = tmp_path / "cursor"
     _transcript(home)
     _meta_db(home)
+    _meta_db(
+        home,
+        session_id="subagent-session",
+        subagentInfo={"parentAgentId": SESSION_ID, "name": CANARY},
+    )
     snapshot = CursorAdapter().collect([("machine", home)])
+    assert [row["id"] for row in snapshot.conversations] == [f"cursor:{SESSION_ID}"]
+    assert snapshot.malformed_records == 0
+    assert CursorAdapter().collect([("machine", home)]).to_dict() == snapshot.to_dict()
     api_body = json.dumps(snapshot.to_dict())
     assert CANARY not in api_body
     assert CANARY not in caplog.text

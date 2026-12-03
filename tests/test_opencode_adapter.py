@@ -9,6 +9,10 @@ from typing import Any
 import pytest
 from storage_helpers import read_table
 
+from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_SQLITE_FIELD_BYTES,
+    ProviderDataLimitError,
+)
 from cli_consumption.adapters.opencode import OpenCodeAdapter, _timestamp
 from cli_consumption.adapters.registry import diagnose_provider, resolve_adapter_spec
 from cli_consumption.dashboard import generate_dashboard
@@ -367,7 +371,74 @@ def current_database(home: Path, *, malformed: bool = False) -> Path:
     return path
 
 
-def test_collects_v2_usage_tools_turns_and_compactions(tmp_path: Path) -> None:
+def v2_database(home: Path) -> Path:
+    path = database(home)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            ALTER TABLE session RENAME TO session_v2;
+            ALTER TABLE session_v2 ADD COLUMN parent_id TEXT;
+            ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT;
+            CREATE TABLE session_part (
+                message_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                ordinal INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                call_id TEXT,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY (message_id, ordinal)
+            );
+            CREATE TABLE event (type TEXT NOT NULL, data TEXT NOT NULL);
+            """
+        )
+        assistant = json.loads(
+            connection.execute(
+                "SELECT data FROM session_message WHERE id = 'msg_assistant_1'"
+            ).fetchone()[0]
+        )
+        shell = assistant["content"][1]
+        shell.update(id="call%3Ashell", name="shell")
+        assistant["content"].append(
+            {"type": "tool", "id": "call_patch", "name": "patch"}
+        )
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_assistant_1'",
+            (json.dumps(assistant),),
+        )
+        parts = [
+            (
+                "call%3Ashell",
+                {key: value for key, value in shell.items() if key != "id"},
+            ),
+            ("call_subagent", {"name": "subagent", "state": {"input": CANARY}}),
+        ]
+        connection.executemany(
+            "INSERT INTO session_part VALUES "
+            "('msg_assistant_1', 'ses_test', ?, 'tool', ?, "
+            "1777114801500, 1777114802000, ?)",
+            [
+                (ordinal, call_id, json.dumps(part))
+                for ordinal, (call_id, part) in enumerate(parts)
+            ],
+        )
+        usage = {"input": 7, "output": 3}
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_compaction'",
+            (json.dumps({"status": "completed", "summary": CANARY, "tokens": usage}),),
+        )
+        connection.execute(
+            "INSERT INTO event VALUES ('session.usage.recorded.1', ?)",
+            (json.dumps({"source": "compaction", "tokens": usage, "extra": CANARY}),),
+        )
+    connection.close()
+    return path
+
+
+def test_collects_legacy_projection_usage_tools_turns_and_compactions(
+    tmp_path: Path,
+) -> None:
     home = tmp_path / "opencode"
     database(home)
 
@@ -393,6 +464,401 @@ def test_collects_v2_usage_tools_turns_and_compactions(tmp_path: Path) -> None:
     assert snapshot.tool_calls[0]["tool_name"] == "bash"
     assert snapshot.compaction_events[0]["turn_id"] == "opencode:ses_test:msg_user_1"
     assert CANARY not in str(snapshot.to_dict())
+
+
+def test_collects_v2_with_split_and_inline_parts(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE session_message SET time_created = 1777114800500 "
+            "WHERE id = 'msg_user_2'"
+        )
+        connection.execute(
+            "UPDATE session_message SET id = 'msg_user%3A1' WHERE id = 'msg_user_1'"
+        )
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_user_2'",
+            (
+                json.dumps(
+                    {"text": CANARY, "content": [{"type": "tool", "name": "fake"}]}
+                ),
+            ),
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+
+    assert snapshot.malformed_records == 0
+    assert snapshot.turns[0]["external_id"].startswith("opencode-escaped:")
+    assert snapshot.turns[1]["external_id"] == "msg_user_2"
+    assert {tool["tool_name"] for tool in snapshot.tool_calls} == {
+        "shell",
+        "patch",
+        "subagent",
+    }
+    assert snapshot.turns[0]["tool_calls"] == 3
+    assert snapshot.turns[1]["tool_calls"] == 0
+    assert snapshot.conversations[0]["total_tokens"] == 188
+    assert snapshot.turns[0]["total_tokens"] == 185
+    assert snapshot.conversations[0]["model_calls"] == 3
+    assert len(snapshot.compaction_events) == 1
+    assert snapshot.model_calls[1]["total_tokens"] == 10
+    assert snapshot.model_calls[1]["model"] == "anthropic/claude-sonnet-4-6"
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "compatible"
+
+
+def test_v2_deduplicates_tool_call_ids_within_each_message(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO session_part VALUES "
+            "('msg_assistant_2', 'ses_test', 0, 'tool', 'call%3Ashell', "
+            "1777114811500, 1777114812000, ?)",
+            (json.dumps({"name": "shell", "state": {"input": CANARY}}),),
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert snapshot.conversations[0]["tool_calls"] == 4
+    assert [turn["tool_calls"] for turn in snapshot.turns] == [3, 1]
+    assert [tool["tool_name"] for tool in snapshot.tool_calls].count("shell") == 2
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_collects_v2_before_split_parts_were_introduced(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE session_part")
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert [tool["tool_name"] for tool in snapshot.tool_calls] == ["shell", "patch"]
+
+
+@pytest.mark.parametrize(("status", "usage"), [("failed", 6), ("running", 0)])
+def test_v2_counts_compaction_usage_only_after_settlement(
+    tmp_path: Path, status: str, usage: int
+) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_compaction'",
+            (json.dumps({"status": status, "tokens": {"input": 6}}),),
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert snapshot.conversations[0]["total_tokens"] == 178 + usage
+    assert len(snapshot.compaction_events) == 1
+
+
+@pytest.mark.parametrize("oversized_table", [None, "message", "part"])
+def test_upgrade_prefers_v2_and_keeps_unmigrated_sessions(
+    tmp_path: Path, oversized_table: str | None
+) -> None:
+    home = tmp_path / "upgraded"
+    path = v2_database(home)
+    legacy = current_database(tmp_path / "legacy")
+    with sqlite3.connect(path) as connection:
+        connection.execute("ATTACH DATABASE ? AS legacy", (str(legacy),))
+        connection.executescript(
+            """
+            CREATE TABLE session AS SELECT * FROM legacy.session;
+            CREATE TABLE message AS SELECT * FROM legacy.message;
+            CREATE TABLE part AS SELECT * FROM legacy.part;
+            INSERT INTO session
+              SELECT 'ses_test', directory, time_created, time_updated FROM session;
+            INSERT INTO message
+              VALUES ('msg_frozen', 'ses_test', 1777114812000, 1777114812000,
+                      '{"role":"assistant","tokens":{"input":999}}');
+            """
+        )
+        if oversized_table == "message":
+            connection.execute(
+                "UPDATE message SET data = zeroblob(?) WHERE id = 'msg_frozen'",
+                (MAX_PROVIDER_SQLITE_FIELD_BYTES + 1,),
+            )
+        elif oversized_table == "part":
+            connection.execute(
+                "INSERT INTO part VALUES ('prt_frozen', 'msg_frozen', 'ses_test', "
+                "1777114812000, 1777114812000, zeroblob(?))",
+                (MAX_PROVIDER_SQLITE_FIELD_BYTES + 1,),
+            )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", home)])
+
+    assert {row["id"]: row["total_tokens"] for row in snapshot.conversations} == {
+        "opencode:ses_current": 183,
+        "opencode:ses_test": 188,
+    }
+    assert snapshot.malformed_records == 0
+    assert len(snapshot.model_calls) == 5
+
+
+def test_upgrade_rejects_oversized_row_in_unmigrated_session(tmp_path: Path) -> None:
+    home = tmp_path / "upgraded"
+    path = v2_database(home)
+    legacy = current_database(tmp_path / "legacy")
+    with sqlite3.connect(path) as connection:
+        connection.execute("ATTACH DATABASE ? AS legacy", (str(legacy),))
+        connection.executescript(
+            """
+            CREATE TABLE session AS SELECT * FROM legacy.session;
+            CREATE TABLE message AS SELECT * FROM legacy.message;
+            CREATE TABLE part AS SELECT * FROM legacy.part;
+            """
+        )
+        connection.execute(
+            "UPDATE message SET data = zeroblob(?) WHERE id = 'msg_user_1'",
+            (MAX_PROVIDER_SQLITE_FIELD_BYTES + 1,),
+        )
+    connection.close()
+
+    with pytest.raises(ProviderDataLimitError, match="field_too_large"):
+        OpenCodeAdapter().collect([("machine", home)])
+
+
+def add_v1_recovery_tables(connection: sqlite3.Connection) -> None:
+    connection.executescript(
+        """
+        CREATE TABLE session AS SELECT * FROM session_v2;
+        CREATE TABLE message (
+            id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER,
+            time_updated INTEGER, data TEXT NOT NULL
+        );
+        """
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "first-attempt",
+        "retry",
+        "empty-counters",
+        "invalid-counters",
+        "zero-cache-counter",
+        "preserve-model",
+    ],
+)
+def test_upgrade_recovers_paired_v1_compaction_usage_once(
+    tmp_path: Path, case: str
+) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        add_v1_recovery_tables(connection)
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_compaction'",
+            (
+                json.dumps(
+                    {
+                        "status": "completed",
+                        "summary": CANARY,
+                        "model": {"providerID": "v2-provider", "id": "v2-model"},
+                    }
+                ),
+            ),
+        )
+        summary = {
+            "role": "assistant",
+            "summary": True,
+            "parentID": "msg_compaction",
+            "providerID": "openai",
+            "modelID": "gpt-5",
+            "time": {"created": 1_777_114_803_500, "completed": 1_777_114_804_000},
+            "tokens": {"input": 7, "output": 3},
+            "text": CANARY,
+        }
+        if case == "preserve-model":
+            del summary["modelID"]
+        unrelated = {**summary, "parentID": "msg_user_1", "tokens": {"input": 999}}
+        attempts = [
+            ("msg_other", 1_777_114_802_000, unrelated),
+            ("msg_summary", 1_777_114_803_500, summary),
+        ]
+        if case == "retry":
+            attempts.append(
+                (
+                    "msg_failed",
+                    1_777_114_803_000,
+                    {**summary, "error": {"message": CANARY}},
+                )
+            )
+        elif case in {"empty-counters", "invalid-counters", "zero-cache-counter"}:
+            counters: dict[str, Any] = {
+                "empty-counters": {},
+                "invalid-counters": {"input": True, "cache": {"read": "0"}},
+                "zero-cache-counter": {"cache": {"read": 0}},
+            }
+            attempts.append(
+                (
+                    "msg_earlier_summary",
+                    1_777_114_803_000,
+                    {**summary, "tokens": counters[case]},
+                )
+            )
+        connection.executemany(
+            "INSERT INTO message VALUES (?, 'ses_test', ?, 1777114804000, ?)",
+            [
+                (message_id, time_created, json.dumps(data))
+                for message_id, time_created, data in attempts
+            ],
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    recovered_tokens = 0 if case == "zero-cache-counter" else 10
+    assert snapshot.conversations[0]["total_tokens"] == 178 + recovered_tokens
+    assert [call["total_tokens"] for call in snapshot.model_calls] == [
+        175,
+        recovered_tokens,
+        3,
+    ]
+    assert snapshot.model_calls[1]["model"] == (
+        "v2-provider/v2-model" if case == "preserve-model" else "openai/gpt-5"
+    )
+    assert len(snapshot.compaction_events) == 1
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize(
+    ("pending", "legacy_session"),
+    [(False, "ses_test"), (True, "ses_other"), (True, "ses_test")],
+)
+def test_v2_ignores_oversized_unrelated_v1_message(
+    tmp_path: Path, pending: bool, legacy_session: str
+) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        add_v1_recovery_tables(connection)
+        if pending:
+            connection.execute(
+                "UPDATE session_message SET data = ? WHERE id = 'msg_compaction'",
+                (json.dumps({"status": "completed", "summary": CANARY}),),
+            )
+            connection.execute(
+                "INSERT INTO message VALUES ('msg_summary', 'ses_test', 1, 1, ?)",
+                (
+                    json.dumps(
+                        {
+                            "role": "assistant",
+                            "summary": True,
+                            "parentID": "msg_compaction",
+                            "time": {"completed": 1_777_114_804_000},
+                            "tokens": {"input": 7, "output": 3},
+                            "text": CANARY,
+                        }
+                    ),
+                ),
+            )
+        connection.execute(
+            "INSERT INTO message VALUES ('msg_unused', ?, 0, 0, zeroblob(?))",
+            (legacy_session, MAX_PROVIDER_SQLITE_FIELD_BYTES + 1),
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert snapshot.conversations[0]["total_tokens"] == 188
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_v2_forks_skip_copied_history_and_children_keep_their_own_usage(
+    tmp_path: Path,
+) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            INSERT INTO session_v2
+              SELECT 'ses_fork', directory, title, metadata, 1777114810000,
+                     time_updated, NULL, id
+              FROM session_v2 WHERE id = 'ses_test';
+            INSERT INTO session_message
+              SELECT id || '_fork', 'ses_fork', type, seq, time_created,
+                     time_updated, data
+              FROM session_message WHERE session_id = 'ses_test';
+            INSERT INTO session_part
+              SELECT message_id || '_fork', 'ses_fork', ordinal, type, call_id,
+                     time_created, time_updated, data FROM session_part;
+            INSERT INTO session_v2
+              SELECT 'ses_child', directory, title, metadata, time_created,
+                     time_updated, id, NULL
+              FROM session_v2 WHERE id = 'ses_test';
+            INSERT INTO session_message
+              VALUES ('msg_child', 'ses_child', 'assistant', 1, 1777114802000,
+                      1777114803000, '{"tokens":{"input":4}}');
+            """
+        )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+
+    assert {
+        row["id"]: (row["total_tokens"], row["tool_calls"], row["event_count"])
+        for row in snapshot.conversations
+    } == {
+        "opencode:ses_child": (4, 0, 1),
+        "opencode:ses_fork": (3, 0, 2),
+        "opencode:ses_test": (188, 3, 5),
+    }
+    assert snapshot.malformed_records == 0
+    assert len(snapshot.compaction_events) == 1
+
+
+def test_v2_skips_malformed_message_and_part_data(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    invalid = [CANARY, json.dumps([CANARY]), b"\xff", "[" * 2_000 + CANARY]
+    with sqlite3.connect(path) as connection:
+        for sequence, data in enumerate(invalid, 10):
+            connection.execute(
+                "INSERT INTO session_message VALUES "
+                "(?, 'ses_test', 'assistant', ?, 1777114802000, 1777114802000, ?)",
+                (f"msg_invalid_{sequence}", sequence, data),
+            )
+            connection.execute(
+                "INSERT INTO session_part VALUES "
+                "('msg_assistant_1', 'ses_test', ?, 'tool', NULL, "
+                "1777114802000, 1777114802000, ?)",
+                (sequence, data),
+            )
+    connection.close()
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+
+    assert snapshot.malformed_records == 2 * len(invalid)
+    assert snapshot.conversations[0]["total_tokens"] == 188
+    assert len(snapshot.tool_calls) == 3
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "degraded"
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("session_v2", "time_updated"),
+        ("session_message", "seq"),
+        ("session_part", "data"),
+    ],
+)
+def test_v2_reports_missing_required_columns(
+    tmp_path: Path, table: str, column: str
+) -> None:
+    path = v2_database(tmp_path)
+    with sqlite3.connect(path) as connection:
+        connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    connection.close()
+
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "unsupported-schema"
 
 
 def test_collects_opencode_1_18_23_message_and_part_schema(tmp_path: Path) -> None:
@@ -503,7 +969,7 @@ def test_rejects_incomplete_current_schema_instead_of_using_projection(
     assert diagnose_provider(spec, home).status == "unsupported-schema"
 
 
-@pytest.mark.parametrize("build", [database, current_database])
+@pytest.mark.parametrize("build", [database, current_database, v2_database])
 def test_privacy_canary_is_absent_from_storage_and_exports(
     tmp_path: Path, build: Callable[[Path], Path]
 ) -> None:
@@ -513,6 +979,9 @@ def test_privacy_canary_is_absent_from_storage_and_exports(
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
         ingest_snapshot(engine, snapshot)
+        recollected = OpenCodeAdapter().collect([("machine", home)])
+        assert recollected.to_dict() == snapshot.to_dict()
+        assert ingest_snapshot(engine, recollected).written == 0
         rows = {name: read_table(engine, name) for name in TABLES}
         assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"

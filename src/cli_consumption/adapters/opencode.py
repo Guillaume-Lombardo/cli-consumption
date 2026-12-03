@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_SQLITE_FIELD_BYTES,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
     open_provider_sqlite,
@@ -37,6 +39,10 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.models import Snapshot, empty_tokens
+
+_ESCAPED_MESSAGE_ID = re.compile(r"msg_(?:[A-Za-z0-9_.:/+-]|%[0-9A-Fa-f]{2})+")
+_TOKEN_KEYS = ("input", "output", "reasoning", "total")
+_CACHE_TOKEN_KEYS = ("read", "write")
 
 
 @dataclass(slots=True)
@@ -68,10 +74,11 @@ class _Conversation:
     updated_at: datetime | None
     messages: list[_Message]
     digest: str
+    version_two: bool
 
 
 class OpenCodeAdapter:
-    """Read metadata from OpenCode's SQLite v2 store without retaining content."""
+    """Read metadata from OpenCode 1.x and 2.x SQLite stores."""
 
     name = "opencode"
 
@@ -122,6 +129,7 @@ class OpenCodeAdapter:
         effective_model: str | None = None
         calls: list[tuple[str | None, datetime | None, str, dict[str, int]]] = []
         tools: list[tuple[str | None, datetime | None, str]] = []
+        seen_tool_calls: set[tuple[str, str]] = set()
         compactions: list[tuple[str | None, datetime | None]] = []
         timestamps = [source.created_at]
 
@@ -136,6 +144,15 @@ class OpenCodeAdapter:
             for part in message.parts:
                 timestamps.extend((part.created_at, part.updated_at))
 
+            usage = message.data.get("tokens")
+            if message.kind == "compaction":
+                compactions.append((active, timestamp))
+            compaction_call = (
+                source.version_two
+                and message.kind == "compaction"
+                and message.data.get("status") in ("completed", "failed")
+                and isinstance(usage, dict)
+            )
             if message.kind == "user":
                 if active is not None:
                     _finish_turn(turns[active], timestamp)
@@ -156,18 +173,18 @@ class OpenCodeAdapter:
                 turn_models[active] = set()
             elif message.kind == "model-switched":
                 effective_model = _model(message.data.get("model"))
-            elif message.kind == "compaction":
-                compactions.append((active, timestamp))
-            elif message.kind == "assistant":
+            elif message.kind == "assistant" or compaction_call:
                 model = _message_model(message.data) or effective_model or "unknown"
-                effective_model = model if model != "unknown" else effective_model
-                tokens = _usage(message.data.get("tokens"))
+                if message.kind == "assistant" and model != "unknown":
+                    effective_model = model
+                tokens = _usage(usage)
                 calls.append((active, timestamp, model, tokens))
                 turn = turns.get(active or "")
                 if turn:
                     turn["model_calls"] += 1
                     turn_models[active or ""].add(model)
                     _add_tokens(turn, tokens)
+                if turn and message.kind == "assistant":
                     turn["ended_at"] = (
                         _iso(completed_at or timestamp) or turn["ended_at"]
                     )
@@ -188,6 +205,11 @@ class OpenCodeAdapter:
                 name = _label(part.data.get("tool") or part.data.get("name"), 512)
                 if not name:
                     continue
+                if source.version_two and part.external_id:
+                    call_key = (message.external_id, part.external_id)
+                    if call_key in seen_tool_calls:
+                        continue
+                    seen_tool_calls.add(call_key)
                 state_time = _mapping(_mapping(part.data.get("state")).get("time"))
                 part_time = _mapping(part.data.get("time"))
                 tools.append(
@@ -308,100 +330,221 @@ def _read_database(
     path: Path, machine: str, budget: ProviderInputBudget
 ) -> tuple[list[_Conversation], int]:
     try:
-        manager = open_provider_sqlite(path, budget)
-        connection = manager.__enter__()
-        connection.row_factory = sqlite3.Row
-        session_columns = _columns(connection, "session")
-        required_session = {"id", "time_created", "time_updated"}
-        if not required_session <= session_columns:
-            raise UnsupportedProviderFormat(
-                f"Unsupported OpenCode database schema: {path}"
-            )
-
-        message_columns = _columns(connection, "message")
-        part_columns = _columns(connection, "part")
-        current_schema_present = bool(message_columns or part_columns)
-        if current_schema_present:
-            required_message = {
-                "id",
-                "session_id",
-                "time_created",
-                "time_updated",
-                "data",
-            }
-            required_part = {
-                "id",
-                "message_id",
-                "session_id",
-                "time_created",
-                "time_updated",
-                "data",
-            }
-            if (
-                not required_message <= message_columns
-                or not required_part <= part_columns
+        with open_provider_sqlite(path, budget) as connection:
+            connection.row_factory = sqlite3.Row
+            v2_columns = _columns(connection, "session_v2")
+            v1_columns = _columns(connection, "session")
+            conversations: list[_Conversation] = []
+            malformed = 0
+            if v2_columns:
+                conversations, malformed = _read_sessions(
+                    connection, path, machine, budget, "session_v2", v2_columns
+                )
+            if not v2_columns or (
+                "id" in v1_columns
+                and connection.execute(
+                    "SELECT 1 FROM session WHERE NOT EXISTS "
+                    "(SELECT 1 FROM session_v2 WHERE session_v2.id = session.id) "
+                    "LIMIT 1"
+                ).fetchone()
             ):
-                raise UnsupportedProviderFormat(
-                    f"Unsupported OpenCode database schema: {path}"
+                legacy, invalid = _read_sessions(
+                    connection,
+                    path,
+                    machine,
+                    budget,
+                    "session",
+                    v1_columns,
+                    exclude_v2=bool(v2_columns),
                 )
-            ensure_provider_sqlite_fields(
-                connection, [("message", "data"), ("part", "data")]
-            )
-            read_messages = _read_current_messages
-        else:
-            projection_columns = _columns(connection, "session_message")
-            required_projection = {
-                "id",
-                "session_id",
-                "type",
-                "seq",
-                "time_created",
-                "time_updated",
-                "data",
-            }
-            if not required_projection <= projection_columns:
-                raise UnsupportedProviderFormat(
-                    f"Unsupported OpenCode database schema: {path}"
-                )
-            ensure_provider_sqlite_fields(connection, [("session_message", "data")])
-            read_messages = _read_projection_messages
-
-        directory = "directory" if "directory" in session_columns else "NULL"
-        rows = budget.rows(
-            connection.execute(
-                f"SELECT id, {directory} AS directory, time_created, time_updated "
-                "FROM session ORDER BY id"
-            )
-        )
-        conversations: list[_Conversation] = []
-        malformed = 0
-        for row in rows:
-            external_id = _label(row["id"], 500)
-            if not external_id:
-                malformed += 1
-                continue
-            digest = hashlib.sha256()
-            messages, invalid = read_messages(connection, row["id"], budget, digest)
-            malformed += invalid
-            conversations.append(
-                _Conversation(
-                    machine=machine,
-                    external_id=external_id,
-                    directory=row["directory"]
-                    if isinstance(row["directory"], str)
-                    else None,
-                    created_at=_timestamp(row["time_created"]),
-                    updated_at=_timestamp(row["time_updated"]),
-                    messages=messages,
-                    digest=digest.hexdigest(),
-                )
-            )
-        return conversations, malformed
+                conversations.extend(legacy)
+                malformed += invalid
+            return conversations, malformed
     except sqlite3.DatabaseError:
         raise ValueError(f"Could not read OpenCode database: {path}") from None
-    finally:
-        if "connection" in locals():
-            manager.__exit__(None, None, None)
+
+
+def _read_sessions(
+    connection: sqlite3.Connection,
+    path: Path,
+    machine: str,
+    budget: ProviderInputBudget,
+    table: str,
+    session_columns: set[str],
+    *,
+    exclude_v2: bool = False,
+) -> tuple[list[_Conversation], int]:
+    unsupported = f"Unsupported OpenCode database schema: {path}"
+    if not {"id", "time_created", "time_updated"} <= session_columns:
+        raise UnsupportedProviderFormat(unsupported)
+
+    version_two = table == "session_v2"
+    message_columns = _columns(connection, "message")
+    part_columns = set() if version_two else _columns(connection, "part")
+    required_message = {"id", "session_id", "time_created", "time_updated", "data"}
+    legacy_messages = not version_two and bool(message_columns or part_columns)
+    recover_compactions = (
+        version_two
+        and required_message <= message_columns
+        and "id" in _columns(connection, "session")
+    )
+    if legacy_messages:
+        if (
+            not required_message <= message_columns
+            or not (required_message | {"message_id"}) <= part_columns
+        ):
+            raise UnsupportedProviderFormat(unsupported)
+    else:
+        required_projection = {
+            "id",
+            "session_id",
+            "type",
+            "seq",
+            "time_created",
+            "time_updated",
+            "data",
+        }
+        if not required_projection <= _columns(connection, "session_message"):
+            raise UnsupportedProviderFormat(unsupported)
+        ensure_provider_sqlite_fields(connection, [("session_message", "data")])
+
+    part_rows = _columns(connection, "session_part") if version_two else set()
+    if part_rows:
+        if (
+            not {"message_id", "session_id", "ordinal", "type", "time_created", "data"}
+            <= part_rows
+        ):
+            raise UnsupportedProviderFormat(unsupported)
+        ensure_provider_sqlite_fields(connection, [("session_part", "data")])
+
+    directory = "directory" if "directory" in session_columns else "NULL"
+    fork = (
+        "fork_session_id IS NOT NULL"
+        if version_two and "fork_session_id" in session_columns
+        else "0"
+    )
+    where = (
+        "WHERE NOT EXISTS (SELECT 1 FROM session_v2 WHERE session_v2.id = session.id)"
+        if exclude_v2
+        else ""
+    )
+    rows = budget.rows(
+        connection.execute(
+            f"SELECT id, {directory} AS directory, time_created, time_updated, "
+            f"{fork} AS is_fork FROM {table} {where} ORDER BY id"
+        )
+    )
+    conversations: list[_Conversation] = []
+    malformed = 0
+    for row in rows:
+        external_id = _label(row["id"], 500)
+        if not external_id:
+            malformed += 1
+            continue
+        created_at = _timestamp(row["time_created"])
+        digest = hashlib.sha256()
+        if legacy_messages:
+            messages, invalid = _read_current_messages(
+                connection, row["id"], budget, digest
+            )
+        else:
+            messages, invalid = _read_projection_messages(
+                connection,
+                row["id"],
+                budget,
+                digest,
+                version_two=version_two,
+                fork_created_at=created_at if row["is_fork"] else None,
+                part_columns=part_rows,
+            )
+            if recover_compactions:
+                _recover_v1_compaction_usage(
+                    connection, row["id"], budget, digest, messages
+                )
+        malformed += invalid
+        conversations.append(
+            _Conversation(
+                machine=machine,
+                external_id=external_id,
+                directory=row["directory"]
+                if isinstance(row["directory"], str)
+                else None,
+                created_at=created_at,
+                updated_at=_timestamp(row["time_updated"]),
+                messages=messages,
+                digest=digest.hexdigest(),
+                version_two=version_two,
+            )
+        )
+    return conversations, malformed
+
+
+def _recover_v1_compaction_usage(
+    connection: sqlite3.Connection,
+    session_id: object,
+    budget: ProviderInputBudget,
+    digest: Any,
+    messages: list[_Message],
+) -> None:
+    # Migration gives the v2 compaction the ID of the v1 user message
+    # referenced by the summary assistant's parentID.
+    pending = {
+        message.external_id: message
+        for message in messages
+        if message.kind == "compaction"
+        and message.data.get("status") == "completed"
+        and "tokens" not in message.data
+    }
+    if not pending:
+        return
+    existing_ids = {message.external_id for message in messages}
+    # SQLite masks oversized fields before returning recovery rows to Python.
+    rows = budget.rows(
+        connection.execute(
+            "SELECT id, "
+            "CASE WHEN length(CAST(data AS BLOB)) <= ? THEN data END AS data "
+            "FROM message WHERE session_id = ? "
+            "AND EXISTS (SELECT 1 FROM session WHERE id = ?) ORDER BY time_created, id",
+            (MAX_PROVIDER_SQLITE_FIELD_BYTES, session_id, session_id),
+        )
+    )
+    for row in rows:
+        summary = _json_object(budget.json_field(row["data"]))
+        if (
+            summary is None
+            or summary.get("role") != "assistant"
+            or summary.get("summary") is not True
+        ):
+            continue
+        parent_id = _v2_message_id(summary.get("parentID")) or ""
+        target = pending.get(parent_id)
+        if target is None:
+            continue
+        if _v2_message_id(row["id"]) not in existing_ids:
+            tokens = _mapping(summary.get("tokens"))
+            if (
+                isinstance(summary.get("error"), dict)
+                or _timestamp(_mapping(summary.get("time")).get("completed")) is None
+                or not _has_numeric_token_counter(tokens)
+            ):
+                continue
+            recovered = _v2_message_metadata(
+                "compaction",
+                {
+                    "tokens": tokens,
+                    "model": {
+                        "providerID": summary.get("providerID"),
+                        "id": summary.get("modelID"),
+                    },
+                },
+            )
+            target.data["tokens"] = recovered["tokens"]
+            if _message_model(recovered):
+                target.data["model"] = recovered["model"]
+            digest.update(json.dumps(recovered, sort_keys=True).encode())
+        del pending[parent_id]
+        if not pending:
+            break
 
 
 def _read_current_messages(
@@ -410,6 +553,11 @@ def _read_current_messages(
     budget: ProviderInputBudget,
     digest: Any,
 ) -> tuple[list[_Message], int]:
+    ensure_provider_sqlite_fields(
+        connection,
+        [("message", "data"), ("part", "data")],
+        where_equals=("session_id", session_id),
+    )
     message_rows = budget.rows(
         connection.execute(
             "SELECT id, time_created, time_updated, data "
@@ -476,6 +624,10 @@ def _read_projection_messages(
     session_id: object,
     budget: ProviderInputBudget,
     digest: Any,
+    *,
+    version_two: bool,
+    fork_created_at: datetime | None,
+    part_columns: set[str],
 ) -> tuple[list[_Message], int]:
     rows = budget.rows(
         connection.execute(
@@ -487,9 +639,14 @@ def _read_projection_messages(
     messages: list[_Message] = []
     malformed = 0
     for row in rows:
+        created_at = _timestamp(row["time_created"])
+        if fork_created_at and created_at and created_at < fork_created_at:
+            continue
         budget.json_field(row["data"])
         digest.update(str(tuple(row)).encode())
-        message_id = _label(row["id"], 512)
+        message_id = (
+            _v2_message_id(row["id"]) if version_two else _label(row["id"], 512)
+        )
         kind = _label(row["type"], 64)
         data = _json_object(row["data"])
         if not message_id or not kind or data is None:
@@ -500,22 +657,144 @@ def _read_projection_messages(
                 message_id,
                 kind,
                 _counter(row["seq"]),
-                _timestamp(row["time_created"]),
+                created_at,
                 _timestamp(row["time_updated"]),
-                data,
-                _projection_parts(message_id, data),
+                _v2_message_metadata(kind, data) if version_two else data,
+                _projection_parts(message_id, data, version_two=version_two)
+                if not version_two or kind == "assistant"
+                else [],
             )
+        )
+    if part_columns:
+        malformed += _read_v2_part_rows(
+            connection, session_id, budget, digest, messages, part_columns
         )
     return messages, malformed
 
 
-def _projection_parts(message_id: str, data: dict[str, Any]) -> list[_Part]:
+def _read_v2_part_rows(
+    connection: sqlite3.Connection,
+    session_id: object,
+    budget: ProviderInputBudget,
+    digest: Any,
+    messages: list[_Message],
+    columns: set[str],
+) -> int:
+    call_id = "call_id" if "call_id" in columns else "NULL"
+    updated = "time_updated" if "time_updated" in columns else "NULL"
+    rows = budget.rows(
+        connection.execute(
+            f"SELECT message_id, ordinal, {call_id} AS call_id, time_created, "
+            f"{updated} AS time_updated, data FROM session_part "
+            "WHERE session_id = ? AND type = 'tool' ORDER BY message_id, ordinal",
+            (session_id,),
+        )
+    )
+    by_id = {
+        message.external_id: message
+        for message in messages
+        if message.kind == "assistant"
+    }
+    malformed = 0
+    for row in rows:
+        message = by_id.get(_v2_message_id(row["message_id"]) or "")
+        if message is None:  # Includes parts of skipped fork history.
+            continue
+        budget.json_field(row["data"])
+        digest.update(str(tuple(row)).encode())
+        data = _json_object(row["data"])
+        if data is None:
+            malformed += 1
+            continue
+        part = _v2_tool_part(data, row["call_id"])
+        if part is None:
+            malformed += 1
+            continue
+        part.created_at = part.created_at or _timestamp(row["time_created"])
+        part.updated_at = part.updated_at or _timestamp(row["time_updated"])
+        message.parts.append(part)
+    return malformed
+
+
+def _v2_message_id(value: object) -> str | None:
+    if (
+        isinstance(value, str)
+        and len(value) <= 512
+        and "%" in value
+        and _ESCAPED_MESSAGE_ID.fullmatch(value)
+    ):
+        # Some event-derived message IDs contain percent escapes. Keep them stable
+        # without storing the escaped value in the normalized identifier.
+        return "opencode-escaped:" + hashlib.sha256(value.encode()).hexdigest()
+    return _label(value, 512)
+
+
+def _v2_message_metadata(kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    time = _mapping(data.get("time"))
+    metadata: dict[str, Any] = {
+        "time": {
+            "created": _iso(_timestamp(time.get("created"))),
+            "completed": _iso(_timestamp(time.get("completed"))),
+        }
+    }
+    if kind in {"assistant", "compaction", "model-switched"}:
+        model = _mapping(data.get("model"))
+        metadata["model"] = {
+            "providerID": _label(model.get("providerID"), 127),
+            "id": _label(model.get("id"), 127),
+        }
+    if kind in {"assistant", "compaction"} and isinstance(
+        tokens := data.get("tokens"), dict
+    ):
+        cache = _mapping(tokens.get("cache"))
+        metadata["tokens"] = {
+            **{key: _counter(tokens.get(key)) for key in _TOKEN_KEYS},
+            "cache": {key: _counter(cache.get(key)) for key in _CACHE_TOKEN_KEYS},
+        }
+    if kind == "assistant":
+        metadata["finish"] = _label(data.get("finish"), 255)
+        if isinstance(data.get("error"), dict):
+            metadata["error"] = {}
+    if kind == "compaction":
+        metadata["status"] = _label(data.get("status"), 64)
+    return metadata
+
+
+def _v2_tool_part(data: dict[str, Any], call_id: object = None) -> _Part | None:
+    name = _label(data.get("name"), 512)
+    if not name:
+        return None
+    time = _mapping(data.get("time"))
+    call_id = next(
+        (
+            value
+            for value in (call_id, data.get("id"))
+            if isinstance(value, str) and 0 < len(value) <= 512
+        ),
+        "",
+    )
+    return _Part(
+        call_id,
+        "tool",
+        _timestamp(time.get("created")),
+        _timestamp(time.get("completed")),
+        {"name": name},
+    )
+
+
+def _projection_parts(
+    message_id: str, data: dict[str, Any], *, version_two: bool
+) -> list[_Part]:
     content = data.get("content")
     if not isinstance(content, list):
         return []
     result: list[_Part] = []
     for sequence, value in enumerate(content, 1):
         if not isinstance(value, dict):
+            continue
+        if version_two:
+            if value.get("type") == "tool" and (part := _v2_tool_part(value)):
+                result.append(part)
             continue
         kind = _label(value.get("type"), 64)
         if not kind:
@@ -538,16 +817,28 @@ def _json_object(value: object) -> dict[str, Any] | None:
         return None
     try:
         parsed = json.loads(value)
-    except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
 
-def _rank(value: _Conversation) -> tuple[int, datetime, str]:
+def _rank(value: _Conversation) -> tuple[bool, int, datetime, str]:
     return (
+        value.version_two,
         sum(1 + len(message.parts) for message in value.messages),
         value.updated_at or datetime.min.replace(tzinfo=UTC),
         value.digest,
+    )
+
+
+def _has_numeric_token_counter(tokens: dict[str, Any]) -> bool:
+    cache = _mapping(tokens.get("cache"))
+    counters = [tokens.get(key) for key in _TOKEN_KEYS]
+    counters.extend(cache.get(key) for key in _CACHE_TOKEN_KEYS)
+    return any(
+        (type(value) is int and value >= 0)
+        or (type(value) is float and 0 <= value < math.inf)
+        for value in counters
     )
 
 

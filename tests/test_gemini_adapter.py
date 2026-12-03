@@ -256,13 +256,136 @@ def test_deduplicates_copies_and_rejects_malformed_fields(tmp_path: Path) -> Non
         GeminiAdapter().collect([("machine", tmp_path / "missing")])
 
 
+def test_replays_patches_after_legacy_checkpoint(tmp_path: Path) -> None:
+    path = tmp_path / "tmp" / "project" / "chats" / "session-patched.jsonl"
+    path.parent.mkdir(parents=True)
+    records = [
+        {"sessionId": "patched", "projectHash": "hash"},
+        {
+            "$set": {
+                "messages": [
+                    {"id": "removed-user", "type": "user", "content": CANARY},
+                    {
+                        "id": "removed-model",
+                        "type": "gemini",
+                        "tokens": {"input": 99},
+                        "toolCalls": [{"id": "old-tool", "name": "removed_tool"}],
+                    },
+                    {"id": "m1", "type": "user", "content": CANARY},
+                    {
+                        "id": "m2",
+                        "type": "gemini",
+                        "model": "gemini-3-pro",
+                        "tokens": {"input": 8, "output": 2},
+                        "toolCalls": [{"id": "tool-1", "name": "read_file"}],
+                    },
+                    {"id": "m3", "type": "user", "content": CANARY},
+                ]
+            }
+        },
+        {"id": "unlisted", "type": "user", "content": CANARY},
+        {
+            "$patch": {
+                "removeIds": ["removed-user", "removed-model", "absent", CANARY],
+                "orderIds": ["m3", "absent", "m2", "m1", "m3"],
+                "updates": [
+                    {
+                        "id": "m2",
+                        "content": CANARY,
+                        "toolCalls": [{"id": "tool-1", "result": CANARY}],
+                    }
+                ],
+            }
+        },
+        {
+            "id": "fake-message",
+            "type": "gemini",
+            "tokens": {"input": 999},
+            "$patch": {
+                "id": "m2",
+                "toolCalls": [{"id": "unknown", "name": "fake_tool", "result": CANARY}],
+            },
+        },
+        {"$rewindTo": "m1"},
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    sources = [("local", tmp_path)]
+    adapter = GeminiAdapter()
+    snapshot = adapter.collect(sources)
+    assert snapshot.malformed_records == 0
+    assert [turn["external_id"] for turn in snapshot.turns] == ["unlisted", "m3"]
+    assert snapshot.conversations[0]["total_tokens"] == 10
+    assert len(snapshot.model_calls) == 1
+    assert snapshot.model_calls[0]["turn_id"] == "gemini:patched:m3"
+    assert [tool["tool_name"] for tool in snapshot.tool_calls] == ["read_file"]
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    assert adapter.collect(sources).to_dict() == snapshot.to_dict()
+
+
+def test_accepts_null_patch_removal_and_order_lists(tmp_path: Path) -> None:
+    path = session(tmp_path)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({"$patch": {"removeIds": None, "orderIds": None}}) + "\n"
+        )
+
+    snapshot = GeminiAdapter().collect([("local", tmp_path)])
+
+    assert snapshot.malformed_records == 0
+    assert snapshot.conversations[0]["total_tokens"] == 161
+
+
+def test_rejects_malformed_patches_without_mutating_history(tmp_path: Path) -> None:
+    path = session(tmp_path)
+    malformed_patches = [
+        CANARY,
+        {"removeIds": "prompt-1"},
+        {"removeIds": ["prompt-1", {}]},
+        {"removeIds": ["prompt-1"], "orderIds": [12]},
+        {"removeIds": ["prompt-1"], "updates": [{"id": []}]},
+        {"removeIds": ["prompt-1"], "id": {"unexpected": CANARY}},
+    ]
+    with path.open("a", encoding="utf-8") as handle:
+        for patch in malformed_patches:
+            handle.write(
+                json.dumps({"id": "fake", "type": "user", "$patch": patch}) + "\n"
+            )
+        handle.write('{"$patch":\n')
+    snapshot = GeminiAdapter().collect([("local", tmp_path)])
+    assert snapshot.malformed_records == len(malformed_patches) + 1
+    assert [turn["external_id"] for turn in snapshot.turns] == [
+        "prompt-1",
+        "prompt-2",
+        "prompt-3",
+    ]
+    assert snapshot.conversations[0]["total_tokens"] == 161
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
 def test_privacy_canary_is_absent_from_storage_and_exports(tmp_path: Path) -> None:
     home = tmp_path / "gemini"
-    session(home)
+    path = session(home)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "$patch": {
+                        "id": "response-1",
+                        "content": CANARY,
+                        "toolCalls": [{"id": "tool-1", "result": CANARY}],
+                    }
+                }
+            )
+            + "\n"
+        )
     snapshot = GeminiAdapter().collect([("machine", home)])
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
-        ingest_snapshot(engine, snapshot)
+        first = ingest_snapshot(engine, snapshot)
+        second = ingest_snapshot(engine, snapshot)
+        assert (first.written, first.skipped) == (1, 0)
+        assert (second.written, second.skipped) == (0, 1)
         rows = {name: read_table(engine, name) for name in TABLES}
         assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"

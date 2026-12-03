@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -67,6 +68,7 @@ class AdapterSpec:
     documented_source: str = ""
     # Repository-only qualification metadata; never emitted by diagnostics.
     qualification: AdapterQualification | None = None
+    alternate_homes: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +91,7 @@ class ProviderDiagnostic:
         }
 
 
-_QUALIFIED_ON = "2026-08-30"
+_QUALIFIED_ON = "2026-12-03"
 
 
 def _qualification(
@@ -135,10 +137,11 @@ ADAPTER_SPECS = (
         documented_source="~/.local/share/amazon-q/data.sqlite3",
         qualification=_qualification(
             "amazon-q",
-            "conversation state (unversioned)",
+            "CLI 1.19.7 / conversation state (unversioned)",
             "SQLite conversations and serialized state",
             "https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a",
-            "Persistent conversations only; token counters unavailable.",
+            "Persistent conversations only; token counters unavailable; successor Kiro "
+            "CLI not read.",
         ),
     ),
     AdapterSpec(
@@ -167,7 +170,7 @@ ADAPTER_SPECS = (
             "codex",
             "rollout schema (unversioned)",
             "session rollout JSONL",
-            "https://github.com/openai/codex/tree/0a12b855a0b21068108a8a3b311d492712737e0f",
+            "https://github.com/openai/codex/tree/fcff6f6317b59220fa4a928b10c8f75cc706960d",
             "Local rollout metadata only; provider internals may evolve.",
         ),
     ),
@@ -180,10 +183,11 @@ ADAPTER_SPECS = (
         token_semantics="conversation-aggregate",
         qualification=_qualification(
             "copilot",
-            "CLI 1.0.80 / event schema v1",
+            "CLI 1.0.119 / event schema v1",
             "session event JSONL",
-            "https://github.com/github/copilot-cli/tree/v1.0.80",
-            "Shutdown aggregates only; no per-turn token attribution.",
+            "https://github.com/github/copilot-cli/tree/v1.0.119",
+            "Shutdown aggregates only; no per-turn token attribution; split-journal "
+            "archives not followed.",
         ),
     ),
     AdapterSpec(
@@ -211,9 +215,9 @@ ADAPTER_SPECS = (
         token_semantics="context-snapshot",
         qualification=_qualification(
             "crush",
-            "CLI 0.91.2",
+            "CLI 0.105.0",
             "project registry and additive SQLite migrations",
-            "https://github.com/charmbracelet/crush/tree/v0.91.2",
+            "https://github.com/charmbracelet/crush/tree/v0.105.0",
             "Latest context snapshot only; no additive per-call usage.",
         ),
     ),
@@ -225,10 +229,11 @@ ADAPTER_SPECS = (
         documented_source="~/.cursor/",
         qualification=_qualification(
             "cursor",
-            "Composer 2",
+            "CLI 2026.12.02-8b70b6c",
             "transcript JSONL and chat SQLite",
             "https://web.archive.org/web/20260815113223id_/https://cursor.com/docs/cli/overview",
-            "No per-message timing or tokens; model attribution is incomplete.",
+            "No per-message timing or tokens; model attribution is incomplete; "
+            "subagent stores excluded.",
         ),
     ),
     AdapterSpec(
@@ -242,7 +247,7 @@ ADAPTER_SPECS = (
             "gemini",
             "session history (unversioned)",
             "active history JSON and JSONL",
-            "https://github.com/google-gemini/gemini-cli/tree/0bd1d439751478771c45d3d0895a6a9760554bf4",
+            "https://github.com/google-gemini/gemini-cli/tree/6b254d01e029c1e5bef86cd321f8abdd762e577f",
             "Nested agents excluded; hashed projects are not reversed.",
         ),
     ),
@@ -255,10 +260,10 @@ ADAPTER_SPECS = (
         token_semantics="additive",
         qualification=_qualification(
             "goose",
-            "CLI 1.47.0 / schema v16",
+            "CLI 1.61.1 / schema v18",
             "SQLite sessions and usage ledger",
-            "https://github.com/aaif-goose/goose/tree/v1.47.0",
-            "Schema v16 only; no legacy JSONL, subagents, reasoning, or latency.",
+            "https://github.com/aaif-goose/goose/tree/v1.61.1",
+            "Schemas v16-v18; no legacy JSONL, subagents, reasoning, or latency.",
         ),
     ),
     AdapterSpec(
@@ -272,7 +277,7 @@ ADAPTER_SPECS = (
             "grok",
             "session schema (unversioned)",
             "summary, updates, and events JSONL",
-            "https://github.com/xai-org/grok-build/tree/bc7f02eddd3d84085849dc19ed216f11c23b0571",
+            "https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8",
             "No costs, subagent relationships, rewinds, or manual compactions.",
         ),
     ),
@@ -288,10 +293,9 @@ ADAPTER_SPECS = (
             "claude",
             "transcript schema (unversioned), synthetic subagent and usage fixtures",
             "project session and subagent JSONL",
-            "https://github.com/anthropics/claude-code/tree/f1af9b1f4b1fd4c776135381606edada82ef638e",
+            "https://github.com/anthropics/claude-code/tree/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50",
             "Sessions, subagents, thinking, advisor iterations, and cache-write "
             "durations; no context windows, effort, or latency.",
-            qualified_on="2026-10-10",
         ),
     ),
     AdapterSpec(
@@ -305,8 +309,9 @@ ADAPTER_SPECS = (
             "cline",
             "SDK session schema (unversioned)",
             "SQLite session index and message JSON",
-            "https://github.com/cline/cline/tree/48d63852745460ff0fa3dfcc0457bbe2493841de",
-            "No costs or arbitrary task metadata; artifacts must remain present.",
+            "https://github.com/cline/cline/tree/2a0f0485807a95c181bf8077da5689101f8b3cb1",
+            "No costs or arbitrary task metadata; imported sessions excluded; "
+            "artifacts must remain present.",
         ),
     ),
     AdapterSpec(
@@ -318,9 +323,9 @@ ADAPTER_SPECS = (
         token_semantics="additive",
         qualification=_qualification(
             "kilo",
-            "CLI 7.5.5",
+            "CLI 7.8.40",
             "SQLite session, message, and part tables",
-            "https://github.com/Kilo-Org/kilocode/tree/v7.5.5",
+            "https://github.com/Kilo-Org/kilocode/tree/v7.8.40",
             "CLI store only; no legacy IDE tasks, cloud sessions, or subagents.",
         ),
     ),
@@ -328,32 +333,38 @@ ADAPTER_SPECS = (
         "kimi",
         KimiAdapter,
         ".kimi",
-        ("sessions/*/*/wire.jsonl",),
-        documented_source="~/.kimi/sessions/",
+        ("sessions/*/*/wire.jsonl", "sessions/*/session_*/state.json"),
+        documented_source="~/.kimi/sessions/ and ~/.kimi-code/sessions/",
+        alternate_homes=((".kimi-code", "KIMI_CODE_HOME"),),
         token_semantics="additive",
         qualification=_qualification(
             "kimi",
-            "Wire v1",
-            "wire event JSONL",
-            "https://github.com/MoonshotAI/kimi-cli/tree/cbc15c076d17f70fec9f89c90c0502e68657f505",
-            "Selected model unavailable; hashed work directories are not reversed.",
+            "Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1",
+            "session state JSON and wire event JSONL",
+            "https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58",
+            "Legacy selected model unavailable; imported sessions excluded; hashed "
+            "work directories are not reversed.",
         ),
     ),
     AdapterSpec(
         "mistral-vibe",
         MistralVibeAdapter,
         ".vibe",
-        ("logs/session/*/meta.json",),
+        (
+            "logs/session/*/meta.json",
+            "logs/session/unified/*/meta.json",
+            "logs/session/unified/*/listing-summary.json",
+            "logs/session/unified/*/CURRENT",
+        ),
         documented_source="~/.vibe/logs/session/",
         token_semantics="conversation-aggregate",
         qualification=_qualification(
             "mistral-vibe",
-            "CLI 2.25.0",
+            "CLI 3.2.1 and 2.25.0 layouts",
             "session meta JSON and messages JSONL",
-            "https://github.com/mistralai/mistral-vibe/tree/v2.25.0",
+            "https://github.com/mistralai/mistral-vibe/tree/v3.2.1",
             "Assistant-message call counts with session-aggregate tokens; no timing "
             "or historical model attribution.",
-            qualified_on="2026-09-08",
         ),
     ),
     AdapterSpec(
@@ -365,11 +376,10 @@ ADAPTER_SPECS = (
         token_semantics="additive",
         qualification=_qualification(
             "opencode",
-            "CLI 1.18.23 / SQLite v2",
+            "CLI 2.4.4 session_v2 and CLI 1.18.23 tables",
             "SQLite session plus current message/part or projection records",
-            "https://github.com/anomalyco/opencode/tree/v1.18.23",
-            "No pre-v2 JSON, child sessions, context windows, or costs.",
-            qualified_on="2026-08-31",
+            "https://github.com/anomalyco/opencode/tree/v2.4.4",
+            "No pre-v2 JSON, event-only usage, context windows, or costs.",
         ),
     ),
     AdapterSpec(
@@ -383,7 +393,7 @@ ADAPTER_SPECS = (
             "openhands",
             "CLI 1.16.0",
             "SDK base state and event JSON",
-            "https://github.com/OpenHands/OpenHands/tree/v1.16.0",
+            "https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0",
             "Local SDK persistence only; no cloud conversations or delegates.",
         ),
     ),
@@ -396,9 +406,9 @@ ADAPTER_SPECS = (
         token_semantics="additive",
         qualification=_qualification(
             "pi",
-            "session schema v3",
+            "Pi 1.8.0 / session schema v3",
             "branched session JSONL",
-            "https://github.com/earendil-works/pi/tree/853a80d26c90a14c1886f0ebb8ffaae133ca2185",
+            "https://github.com/earendil-works/pi/tree/867444aa64f64a5dd69efe74a620530fa5fd37ea",
             "All branches counted; no branch graph, context windows, or durations.",
         ),
     ),
@@ -426,9 +436,9 @@ ADAPTER_SPECS = (
         token_semantics="additive",
         qualification=_qualification(
             "qwen",
-            "CLI 0.22.2",
+            "CLI 0.29.3",
             "active-branch chat JSONL",
-            "https://github.com/QwenLM/qwen-code/tree/v0.22.2",
+            "https://github.com/QwenLM/qwen-code/tree/v0.29.3",
             "Archived and sidechain sessions excluded; cache writes unavailable.",
         ),
     ),
@@ -445,10 +455,29 @@ def resolve_adapter_spec(name: str) -> AdapterSpec | None:
 
 def default_source_path(spec: AdapterSpec, home: Path | None = None) -> Path:
     """Return the provider's local source path without requiring it to exist."""
-    path = Path(spec.default_home).expanduser()
+    return _source_path(spec.default_home, home)
+
+
+def _source_path(source: str, home: Path | None) -> Path:
+    path = Path(source).expanduser()
     if not path.is_absolute():
         path = (home or Path.home()) / path
     return path.resolve()
+
+
+def default_source_paths(
+    spec: AdapterSpec, home: Path | None = None
+) -> tuple[Path, ...]:
+    """Return all default local stores, honoring overrides only for the local home."""
+    paths = [default_source_path(spec, home)]
+    for directory, variable in spec.alternate_homes:
+        override = os.environ.get(variable, "") if home is None else ""
+        paths.append(
+            Path(override).expanduser().resolve()
+            if override.strip()
+            else _source_path(directory, home)
+        )
+    return tuple(dict.fromkeys(paths))
 
 
 def has_provider_data(spec: AdapterSpec, path: Path) -> bool:
@@ -459,14 +488,21 @@ def has_provider_data(spec: AdapterSpec, path: Path) -> bool:
     )
 
 
-def diagnose_provider(spec: AdapterSpec, path: Path) -> ProviderDiagnostic:
+def diagnose_provider(
+    spec: AdapterSpec, path: Path | None = None
+) -> ProviderDiagnostic:
     """Check a detected store without persisting or exposing provider data."""
     status: CompatibilityStatus
-    if not has_provider_data(spec, path):
+    sources = [
+        ("local", source)
+        for source in ((path,) if path is not None else default_source_paths(spec))
+        if has_provider_data(spec, source)
+    ]
+    if not sources:
         status = "no-data"
     else:
         try:
-            snapshot = spec.adapter_type().collect([("local", path)], [])
+            snapshot = spec.adapter_type().collect(sources, [])
         except UnsupportedProviderFormat:
             status = "unsupported-schema"
         except Exception:  # Provider stores are untrusted; diagnostics stay bounded.

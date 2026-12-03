@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from cli_consumption.adapters._kimi_code import collect_kimi_code
 from cli_consumption.adapters._shared import (
     ProviderInputBudget,
     add_tokens,
@@ -21,7 +22,7 @@ from cli_consumption.models import Snapshot, empty_tokens
 
 
 class KimiAdapter:
-    """Read metadata from Kimi Code CLI wire event logs."""
+    """Read metadata from both generations of Kimi wire event logs."""
 
     name = "kimi"
 
@@ -31,20 +32,25 @@ class KimiAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        del project_mappings
         selected: dict[str, tuple[str, list[dict[str, Any]], int]] = {}
+        states: list[tuple[str, Path]] = []
         duplicates = malformed = 0
         for machine, home in sources:
             files = budget.sorted_paths((home / "sessions").glob("*/*/wire.jsonl"))
-            if not files:
+            code_states = budget.sorted_paths(
+                (home / "sessions").glob("*/session_*/state.json")
+            )
+            if not files and not code_states:
                 raise ValueError(
                     f"Missing Kimi Code CLI sessions under: {home / 'sessions'}"
                 )
+            states.extend((machine, path) for path in code_states)
             for path in files:
                 records, invalid = _read_wire(path, budget)
                 malformed += invalid
                 external_id = path.parent.name
-                if not label(external_id):
+                # Reserve code: for the flat Kimi Code store.
+                if not label(external_id) or external_id.startswith("code:"):
                     malformed += 1
                     continue
                 candidate = (machine, records, path.stat().st_mtime_ns)
@@ -61,6 +67,7 @@ class KimiAdapter:
         )
         for external_id, (machine, records, _) in sorted(selected.items()):
             _normalize(snapshot, machine, external_id, records)
+        collect_kimi_code(snapshot, states, project_mappings or [], budget)
         return snapshot
 
 
@@ -168,6 +175,7 @@ def _normalize(
                         "id": f"{conversation_id}:context:{index}",
                         "conversation_id": conversation_id,
                         "turn_id": active["id"] if active else None,
+                        "sequence": index,
                         "timestamp": iso(event_time),
                         "input_tokens": max(0, context_tokens),
                         "context_window_tokens": max_context,

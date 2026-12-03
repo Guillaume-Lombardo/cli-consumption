@@ -140,10 +140,15 @@ class GrokAdapter:
                 continue
             if isinstance(meta, dict):
                 timestamp = _timestamp_ms(meta.get("turnStartMs")) or timestamp
-            if timestamp is not None:
+            method = envelope.get("method")
+            if timestamp is not None and not (
+                method == "_x.ai/session/update"
+                and update_type == "turn_completed"
+                and update.get("stop_reason") == "interrupted"
+            ):
                 timestamps.append(timestamp)
 
-            if envelope.get("method") == "session/update":
+            if method == "session/update":
                 if update_type != "user_message_chunk":
                     active_user_key = None
                     continue
@@ -189,7 +194,7 @@ class GrokAdapter:
                 turns[user_key] = _turn(conversation_id, user_key, timestamp)
                 continue
 
-            if envelope.get("method") != "_x.ai/session/update":
+            if method != "_x.ai/session/update":
                 continue
             prompt_id = _label(update.get("prompt_id"), 512)
             if update_type == "turn_completed" and prompt_id is not None:
@@ -200,8 +205,10 @@ class GrokAdapter:
 
         if not turns:
             self._turns_from_events(turns, turn_order, events, conversation_id)
-        self._apply_terminals(turns, turn_order, terminals)
-        self._apply_event_metadata(snapshot, conversation_id, turns, turn_order, events)
+        interrupted = self._apply_terminals(turns, turn_order, terminals)
+        self._apply_event_metadata(
+            snapshot, conversation_id, turns, turn_order, events, interrupted
+        )
 
         summary_started = _timestamp(source.summary.get("created_at"))
         summary_ended = _timestamp(source.summary.get("last_active_at")) or _timestamp(
@@ -212,9 +219,6 @@ class GrokAdapter:
         if summary_ended is not None:
             timestamps.append(summary_ended)
         ended_at = max(timestamps, default=None)
-        if active is not None:
-            _finish_turn(turns[active], ended_at)
-
         current_model = _label(source.summary.get("current_model_id"), 255)
         reasoning_effort = _bounded_label(source.summary.get("reasoning_effort"), 64)
         totals = empty_tokens()
@@ -222,6 +226,13 @@ class GrokAdapter:
         model_sequence = 0
         for key in turn_order:
             turn = turns[key]
+            if key in interrupted:
+                # The markers written on reopen carry no actual stop time.
+                turn["status"] = "aborted"
+                turn["ended_at"] = None
+                turn["duration_ms"] = None
+            elif key == active:
+                _finish_turn(turn, ended_at)
             terminal = terminals.get(key)
             usage = terminal[1].get("usage") if terminal else None
             model_usage = usage.get("modelUsage") if isinstance(usage, dict) else None
@@ -353,7 +364,8 @@ class GrokAdapter:
         turns: dict[str, dict[str, Any]],
         order: list[str],
         terminals: dict[str, tuple[datetime | None, dict[str, Any]]],
-    ) -> None:
+    ) -> set[str]:
+        interrupted: set[str] = set()
         unmatched = iter(
             terminal for key, terminal in terminals.items() if key not in turns
         )
@@ -365,11 +377,17 @@ class GrokAdapter:
                 continue
             timestamp, update = terminal
             reason = update.get("stop_reason")
+            if reason == "interrupted":
+                interrupted.add(key)
+                continue
             turns[key]["ended_at"] = _iso(timestamp) or turns[key]["ended_at"]
+            if not isinstance(reason, str):
+                continue
             if reason in COMPLETED_REASONS:
                 turns[key]["status"] = "completed"
             elif reason in ABORTED_REASONS:
                 turns[key]["status"] = "aborted"
+        return interrupted
 
     def _apply_event_metadata(
         self,
@@ -378,6 +396,7 @@ class GrokAdapter:
         turns: dict[str, dict[str, Any]],
         order: list[str],
         events: list[dict[str, Any]],
+        interrupted: set[str],
     ) -> None:
         active_index = -1
         active: dict[str, Any] | None = None
@@ -428,6 +447,9 @@ class GrokAdapter:
                 continue
             if event_type == "turn_ended" and active is not None:
                 outcome = event.get("outcome")
+                if outcome == "interrupted":
+                    interrupted.add(order[active_index])
+                    continue
                 if active["status"] == "in-progress":
                     active["status"] = (
                         "completed" if outcome == "completed" else "aborted"

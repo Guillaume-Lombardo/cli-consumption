@@ -35,25 +35,14 @@ def test_every_provider_has_verifiable_synthetic_qualification_provenance() -> N
 
 
 def test_qualification_age_boundary_is_deterministic() -> None:
-    assert qualification_problems(as_of=date(2026, 11, 28)) == ()
-    problems = qualification_problems(as_of=date(2026, 11, 29))
+    assert qualification_problems(as_of=date(2027, 3, 3)) == ()
+    problems = qualification_problems(as_of=date(2027, 3, 4))
     assert {problem.provider for problem in problems} == {
-        spec.name
-        for spec in ADAPTER_SPECS
-        if spec.name not in {"claude", "mistral-vibe", "opencode"}
+        spec.name for spec in ADAPTER_SPECS
     }
     assert {problem.reason for problem in problems} == {
         "qualification is 91 days old (maximum 90)"
     }
-    problems = qualification_problems(as_of=date(2026, 11, 30))
-    assert len(problems) == len(ADAPTER_SPECS) - 2
-    assert (
-        next(problem.reason for problem in problems if problem.provider == "opencode")
-        == "qualification is 91 days old (maximum 90)"
-    )
-    assert not any(
-        problem.provider in {"claude", "mistral-vibe"} for problem in problems
-    )
 
 
 def test_qualification_check_rejects_missing_metadata() -> None:
@@ -85,11 +74,11 @@ def test_qualification_check_rejects_invalid_future_dates_and_negative_age() -> 
 
 
 def test_qualification_command_reports_only_static_registry_metadata(capsys) -> None:
-    assert main(["--as-of", "2026-11-28"]) == 0
+    assert main(["--as-of", "2027-03-03"]) == 0
     output = capsys.readouterr().out
-    assert output == ("All 21 provider qualifications are current as of 2026-11-28.\n")
+    assert output == ("All 21 provider qualifications are current as of 2027-03-03.\n")
 
-    assert main(["--as-of", "2026-11-29"]) == 1
+    assert main(["--as-of", "2027-03-04"]) == 1
     output = capsys.readouterr().out
     assert "aider: qualification is 91 days old" in output
     assert "/home/" not in output

@@ -285,6 +285,26 @@ def read_bounded_bytes(
     return payload
 
 
+def iter_bounded_prefix_bytes(
+    path: Path, size: int, budget: ProviderInputBudget, *, maximum: int
+) -> Iterator[bytes]:
+    if size <= 0:
+        return
+    if size > maximum:
+        raise ProviderDataLimitError("provider_file_too_large")
+    if size > budget.remaining_file_bytes():
+        raise ProviderDataLimitError("provider_read_limit_exceeded")
+    with _open_provider_file(path) as handle:
+        remaining = size
+        while remaining > 0:
+            block = handle.read1(min(remaining, 64 * 1024))
+            if not block:
+                break
+            budget.file_data(len(block))
+            remaining -= len(block)
+            yield block
+
+
 def iter_bounded_jsonl_bytes(
     path: Path,
     budget: ProviderInputBudget | None = None,
@@ -428,16 +448,30 @@ def _verify_sqlite_files(
 
 
 def ensure_provider_sqlite_fields(
-    connection: sqlite3.Connection, fields: Iterable[tuple[str, str]]
+    connection: sqlite3.Connection,
+    fields: Iterable[tuple[str, str]],
+    *,
+    where_equals: tuple[str, object] | None = None,
 ) -> None:
     identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    # The equality filter comes first so SQLite skips other rows before it reads
+    # and casts their payloads, even when the filter column is not indexed (SQLite
+    # evaluates WHERE terms left to right on a full scan; keep this order).
+    predicate = ""
+    parameters: tuple[object, ...] = (MAX_PROVIDER_SQLITE_FIELD_BYTES,)
+    if where_equals is not None:
+        column, value = where_equals
+        if not identifier.fullmatch(column):
+            raise ValueError("invalid_sqlite_field_check")
+        predicate = f'"{column}" = ? AND '
+        parameters = (value, MAX_PROVIDER_SQLITE_FIELD_BYTES)
     for table, field in fields:
         if not identifier.fullmatch(table) or not identifier.fullmatch(field):
             raise ValueError("invalid_sqlite_field_check")
         oversized = connection.execute(
             f'SELECT 1 FROM "{table}" '
-            f'WHERE length(CAST("{field}" AS BLOB)) > ? LIMIT 1',
-            (MAX_PROVIDER_SQLITE_FIELD_BYTES,),
+            f'WHERE {predicate}length(CAST("{field}" AS BLOB)) > ? LIMIT 1',
+            parameters,
         ).fetchone()
         if oversized is not None:
             raise ProviderDataLimitError("provider_sqlite_field_too_large")

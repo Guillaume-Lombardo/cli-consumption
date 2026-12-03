@@ -1281,6 +1281,22 @@ def quick_command(
         raise typer.Exit(code=2)
 
 
+def _local_sqlite_path(database: str) -> Path | None:
+    """Return the file behind a plain path or SQLite URL, ``None`` otherwise."""
+    if "://" not in database:
+        return Path(database).expanduser()
+    from sqlalchemy.engine import make_url
+
+    url = make_url(database)
+    name = url.database or ""
+    if url.get_backend_name() != "sqlite" or name in {"", ":memory:"}:
+        return None
+    if url.query.get("uri") == "true":
+        # URI filenames create nothing in ``mode=ro``; leave them to SQLite.
+        return None
+    return Path(name).expanduser()
+
+
 @contextmanager
 def _usage_database(
     database: str, *, json_output: bool, require_existing: bool = False
@@ -1300,12 +1316,9 @@ def _usage_database(
     database_errors = (SQLAlchemyError, SchemaCompatibilityError, OSError, ValueError)
     try:
         # An unknown ``~user`` home raises RuntimeError naming the local path.
-        missing = (
-            require_existing
-            and "://" not in database
-            and not Path(database).expanduser().is_file()
-        )
-    except (RuntimeError, OSError, ValueError):
+        local = _local_sqlite_path(database) if require_existing else None
+        missing = local is not None and not local.is_file()
+    except (RuntimeError, OSError, ValueError, SQLAlchemyError):
         _abort_report("database_unavailable", json_output=json_output)
     if missing:
         _abort_report("database_not_found", json_output=json_output)

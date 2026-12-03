@@ -181,6 +181,22 @@ def test_report_without_database_suggests_quick_without_paths(
     _assert_private(text.output + payload.output, missing)
 
 
+def test_report_refuses_a_missing_sqlite_url_without_creating_it(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / f"{CANARY}-missing" / "usage.sqlite"
+    missing.parent.mkdir()
+    url = f"sqlite:///{missing}"
+
+    text = runner.invoke(app, ["report", "--database", url])
+    payload = runner.invoke(app, ["report", "--database", url, "--json"])
+
+    assert text.exit_code == payload.exit_code == 2
+    assert json.loads(payload.stdout) == {"error": {"code": "database_not_found"}}
+    assert not missing.exists()
+    _assert_private(text.output + payload.output, missing)
+
+
 def test_report_unreadable_database_uses_a_generic_code(tmp_path: Path) -> None:
     corrupt = tmp_path / f"{CANARY}.sqlite"
     corrupt.write_bytes(b"not a database " + CANARY.encode())

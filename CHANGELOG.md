@@ -6,6 +6,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Collection accepts transcripts with out-of-order turn timestamps and leaves
+  inconsistent turn ends and durations unknown.
+
 ## [0.5.0] - 2026-12-03
 
 ### Added

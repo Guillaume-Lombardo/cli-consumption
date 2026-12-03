@@ -281,7 +281,8 @@ subagent transcripts from `<session-id>/subagents/**/agent-<id>.jsonl` or legacy
 `--source`. It extracts turns, models, token usage, tool names, and compaction
 timestamps while discarding prompts, responses, tool inputs/results, paths, branches,
 and arbitrary metadata. Streaming fragments are deduplicated by request or message
-identifier.
+identifier. When a turn's end precedes its start in a transcript with out-of-order
+timestamps, the turn retains its start and leaves its end and duration unset.
 
 Each subagent becomes its own conversation, `<session-id>:agent:<agent-id>`, linked to
 its parent session by a subagent relationship. The adjacent `agent-<id>.meta.json` is

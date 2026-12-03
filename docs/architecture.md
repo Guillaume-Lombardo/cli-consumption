@@ -298,16 +298,18 @@ keeps every cache-write total. The column is stored for cost estimation but is n
 part of reporting datasets, the dashboard, or CSV exports.
 
 Snapshot schema 3 adds an optional model-call `dedup_key`: a lowercase SHA-256 digest
-that identifies one provider response replicated in several conversations, such as a
-resumed or forked Claude Code session. Earlier schemas must omit it and are upgraded
-with a null key. Ingestion stores every copy unchanged. Reporting, the terminal report,
-dashboards, and CSV exports count one call per key, kept by the earliest timestamp and
-then by conversation and call identifiers in binary order, through a window function
-shared by SQLite and PostgreSQL. Replica tokens are subtracted from the stored
-conversation, turn, and subagent counters of their owners, so totals do not depend on
-collection order, source machine, or whether the original transcript still exists.
-Null keys are always counted. Snapshot extraction transfers all stored copies so the
-receiving collector makes the same choice. The key is internal and is not exported.
+that identifies one provider response replicated in several conversations or calls,
+such as a resumed or forked Claude Code session, or a forked or re-emitted Codex token
+count. Earlier schemas must omit it and are upgraded with a null key. Ingestion stores
+every copy unchanged. Reporting, the terminal report, dashboards, and CSV exports count
+one call per key, kept by the earliest timestamp, then by conversation identifier, call
+sequence, and call identifier, through a window function shared by SQLite and
+PostgreSQL. Replica tokens are subtracted from the stored conversation and turn counters
+that hold them, and a subagent counter loses the responses its child conversation
+inherited from another conversation, so totals do not depend on collection order, source
+machine, or whether the original transcript still exists. Null keys are always counted.
+Snapshot extraction transfers all stored copies so the receiving collector makes the
+same choice. The key is internal and is not exported.
 Revision `0009` adds the nullable indexed column; see
 [ADR 0010](decisions/0010-replicated-model-call-deduplication.md).
 

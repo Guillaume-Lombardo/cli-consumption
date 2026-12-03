@@ -29,6 +29,12 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Snapshot schema 3 and database revision `0009` add an internal per-call digest of
   the response identifiers; existing rows are counted as before until an unchanged
   session is collected again. Upgrade the collector before clients.
+- Codex usage copied by a forked session, or re-emitted after a rate-limit update or a
+  compaction, is counted once in reports, dashboards, and CSV exports. Compaction
+  context estimates are no longer counted as tokens. The Codex normalization version
+  becomes 2, so the next collection renormalizes stored Codex sessions whose rollout
+  is still available with at least as many events; other rows are counted as before.
+  No schema change is needed.
 - Codex collection reads Zstandard-compressed session rollouts in both active and
   archived stores, with bounded decompression and deduplication across formats.
 - Copies with the same event count can refresh stored usage when they contain newer

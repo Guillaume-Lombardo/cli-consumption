@@ -119,6 +119,8 @@ async def test_collector_requires_token_and_ingests_snapshot(
 
         legacy = snapshot.to_dict()
         legacy.pop("schema_version")
+        for call in legacy["model_calls"]:
+            call.pop("dedup_key", None)
         response = await client.post(
             "/api/v1/snapshots",
             json=legacy,

@@ -527,7 +527,7 @@ class CodexAdapter:
             ),
             {},
         )
-        conversation_id = next(
+        session_id = next(
             (
                 candidate_id
                 for event in events
@@ -535,8 +535,9 @@ class CodexAdapter:
                 and isinstance((payload := event.get("payload")), dict)
                 and (candidate_id := _safe_dimension(payload.get("id"), 512))
             ),
-            f"content-{digest}",
+            None,
         )
+        conversation_id = session_id or f"content-{digest}"
         record_id = f"codex:{conversation_id}"
         project, project_source = infer_project(metadata, mappings)
         timestamps = [
@@ -564,6 +565,9 @@ class CodexAdapter:
             "context_window_tokens": None,
         }
         settings_by_turn: dict[str, dict[str, str | int | None]] = {}
+        # Cumulative usage of the previous token count and the key it received.
+        previous_usage: tuple[int | None, ...] | None = None
+        previous_key: str | None = None
 
         for event in events:
             timestamp = parse_timestamp(event.get("timestamp"))
@@ -701,6 +705,21 @@ class CodexAdapter:
                 usage = info.get("last_token_usage") if isinstance(info, dict) else None
                 if not isinstance(usage, dict):
                     continue
+                cumulative = _cumulative_usage(info.get("total_token_usage"))
+                if cumulative is None:
+                    dedup_key = None
+                elif cumulative == previous_usage:
+                    # A token count that does not advance the cumulative usage
+                    # re-emits the previous call (rate-limit update, compaction).
+                    dedup_key = previous_key
+                elif active_turn_id:
+                    dedup_key = _dedup_key(("turn", active_turn_id), cumulative)
+                elif session_id:
+                    dedup_key = _dedup_key(("conversation", session_id), cumulative)
+                else:
+                    # A content-derived identifier never anchors a key.
+                    dedup_key = None
+                previous_usage, previous_key = cumulative, dedup_key
                 call_sequence += 1
                 tokens = _usage_tokens(usage)
                 _accumulate_tokens(totals, tokens)
@@ -717,6 +736,7 @@ class CodexAdapter:
                         "timestamp": _iso(timestamp),
                         "model": active_model or "unknown",
                         **tokens,
+                        "dedup_key": dedup_key,
                     }
                 )
                 context_window = _positive_integer_or_none(
@@ -804,6 +824,57 @@ class CodexAdapter:
                 **totals,
             }
         )
+
+
+CUMULATIVE_USAGE_FIELDS = (
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_write_input_tokens",
+    "output_tokens",
+    "reasoning_output_tokens",
+    "total_tokens",
+)
+
+
+def _cumulative_usage(value: object) -> tuple[int | None, ...] | None:
+    """Return the thread's cumulative usage counters reported by a token count.
+
+    Codex adds each response's usage to ``total_token_usage``, so the counters
+    identify the response that first reached them within its thread lineage. An
+    absent counter takes Codex's serialization default, zero, since a copy may
+    write a field its source omitted. Without a valid total there is no usage.
+    """
+    if not isinstance(value, dict):
+        return None
+    *counters, total = CUMULATIVE_USAGE_FIELDS
+    total_tokens = _counter_or_none(value.get(total))
+    if total_tokens is None:
+        return None
+    return (
+        *(_counter_or_none(value.get(field, 0)) for field in counters),
+        total_tokens,
+    )
+
+
+def _counter_or_none(value: object) -> int | None:
+    """Return a token counter only when it is a non-negative integral value."""
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    parsed = _integer_or_none(value)
+    return parsed if parsed is not None and parsed >= 0 else None
+
+
+def _dedup_key(anchor: tuple[str, str], cumulative: tuple[int | None, ...]) -> str:
+    """Digest one Codex response for reporting-time deduplication (ADR 0010).
+
+    Copied rollout history keeps its turn identifiers and cumulative usage, so
+    every copy of a response shares the key while no raw identifier is emitted.
+    ``anchor`` is the turn that produced the response, or the conversation when
+    the rollout does not identify the turn.
+    """
+    # JSON keeps the encoding unambiguous whatever characters the identifiers hold.
+    payload = json.dumps(["codex", *anchor, *cumulative], ensure_ascii=True)
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def _usage_tokens(usage: dict[str, Any]) -> dict[str, int]:

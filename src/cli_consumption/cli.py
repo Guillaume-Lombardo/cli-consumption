@@ -1306,8 +1306,10 @@ def _local_sqlite_path(database: str) -> Path | None:
     name = url.database or ""
     if "uri" in url.query or name.startswith("file:"):
         raise _UnsupportedDatabaseUrl
-    # The driver opens this name as given, relative to the working directory.
-    return Path(name) if name not in {"", ":memory:"} else None
+    if name in {"", ":memory:"}:
+        return None
+    # pysqlite opens ``os.path.abspath(name)``: literal ``~``, lexical ``..``.
+    return Path(os.path.abspath(name))
 
 
 @contextmanager

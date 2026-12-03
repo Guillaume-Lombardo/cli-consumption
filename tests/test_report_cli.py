@@ -241,6 +241,23 @@ def test_report_checks_the_file_sqlite_opens_for_a_url(
     assert json.loads(found.stdout)["totals"]["calls"] > 0
 
 
+def test_report_checks_the_lexically_normalized_path_like_the_driver(
+    database: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = database.parent / "workspace"
+    (workspace / "real" / "sub").mkdir(parents=True)
+    database.rename(workspace / "real" / "usage.sqlite")
+    (workspace / "link").symlink_to(workspace / "real" / "sub")
+    monkeypatch.chdir(workspace)
+
+    url = "sqlite:///link/../usage.sqlite"
+    result = runner.invoke(app, ["report", "-d", url, "--json"])
+
+    assert result.exit_code == 2
+    assert json.loads(result.stdout) == {"error": {"code": "database_not_found"}}
+    assert not (workspace / "usage.sqlite").exists()
+
+
 def test_malformed_driver_arguments_use_a_generic_code(
     database: Path, tmp_path: Path
 ) -> None:

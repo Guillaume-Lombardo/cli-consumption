@@ -694,6 +694,12 @@ def test_a_cumulative_usage_needs_a_total_and_defaults_absent_counters() -> None
     cumulative = codex_module._cumulative_usage
     assert cumulative({"cached_input_tokens": 0}) is None
     assert cumulative({"output_tokens": 3, "total_tokens": True}) is None
+    assert cumulative({"total_tokens": -1}) is None
+    assert cumulative({"total_tokens": 100.9}) is None
+    assert cumulative({"total_tokens": 100.0}) == cumulative({"total_tokens": 100})
+    assert cumulative({"output_tokens": 1.5, "total_tokens": 100}) != cumulative(
+        {"output_tokens": 1, "total_tokens": 100}
+    )
     assert cumulative(_usage(101)) == cumulative(
         {**_usage(101), "cache_write_input_tokens": 0}
     )

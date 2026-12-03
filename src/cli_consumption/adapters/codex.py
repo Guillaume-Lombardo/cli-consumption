@@ -842,13 +842,21 @@ def _cumulative_usage(value: object) -> tuple[int | None, ...] | None:
     if not isinstance(value, dict):
         return None
     *counters, total = CUMULATIVE_USAGE_FIELDS
-    total_tokens = _integer_or_none(value.get(total))
+    total_tokens = _counter_or_none(value.get(total))
     if total_tokens is None:
         return None
     return (
-        *(_integer_or_none(value.get(field, 0)) for field in counters),
+        *(_counter_or_none(value.get(field, 0)) for field in counters),
         total_tokens,
     )
+
+
+def _counter_or_none(value: object) -> int | None:
+    """Return a token counter only when it is a non-negative integral value."""
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    parsed = _integer_or_none(value)
+    return parsed if parsed is not None and parsed >= 0 else None
 
 
 def _dedup_key(anchor: tuple[str, str], cumulative: tuple[int | None, ...]) -> str:

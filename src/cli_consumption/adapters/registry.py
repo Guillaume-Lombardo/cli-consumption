@@ -180,6 +180,8 @@ ADAPTER_SPECS = (
             "Local rollout metadata from plain JSONL or one "
             "dictionary-free Zstandard frame.",
         ),
+        # 2: replicated-call keys for forks and re-emitted token counts (G1L-880).
+        normalization_version=2,
     ),
     AdapterSpec(
         "copilot",

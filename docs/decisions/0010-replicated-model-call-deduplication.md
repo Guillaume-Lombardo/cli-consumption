@@ -3,7 +3,8 @@
 ## Status
 
 Accepted on 2026-10-09 by the maintainer. Implemented by G1L-642 with snapshot schema 3
-and database revision `0009`. Extended to Codex by G1L-880 without a schema change.
+and database revision `0009`. Extended to Codex by G1L-880 with Codex normalization
+version 2 and no schema change.
 
 ## Context
 

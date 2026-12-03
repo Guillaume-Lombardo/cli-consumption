@@ -209,13 +209,18 @@ cascade when retention removes their ingestion run. New clients remain single-at
 with older servers; older clients can write to the new optional-header endpoint but do
 not receive retry guarantees.
 
-Subagent relationships have a provider-and-source-machine lifecycle. The first
+Scope-owned subagent relationships have a provider-and-source-machine lifecycle. The first
 snapshot representing a scope can create its graph. After that, the graph is replaced
 atomically only when at least one represented conversation is strictly more complete
 than its stored copy and none is less complete. This permits a genuinely newer empty
 graph to remove deleted relationships, while identical, graph-only, mixed stale/richer,
 and wholly older snapshots cannot regress the graph. An internal scope row serializes
 this decision across concurrent writers on SQLite and PostgreSQL; it is not exported.
+
+Claude Code relationships follow the stored copy of their child conversation.
+A newly written child replaces its own relationships atomically, and relationships
+of absent children are preserved. An identical copy from the stored machine can
+repair a missing relationship. See [ADR 0011](decisions/0011-child-owned-subagent-relationships.md).
 
 Workflow analytics use additive child tables: `work_items`, `context_samples`,
 `turn_settings`, and `compaction_events`. The snapshot schema validates every record,
@@ -382,17 +387,9 @@ property test compares batch sizes 1, 2, and 1,000 and a rerun with one collecti
 The residual difference is a transcript rewritten, rather than appended to, between
 the identity pass and its batch, because one collection reads each file only once.
 
-A batch never sees a complete provider/source-machine relationship graph, so Claude
-Code batches use merge semantics instead of graph replacement. In the ingestion
-transaction, a relationship is inserted when its child conversation is written, after
-deleting any relationship recorded for another copy of that child; it is inserted for
-an unchanged child only when the incoming copy has exactly the stored rank, comes from
-the same source machine, and no relationship exists yet. A strictly older copy can
-therefore never restore a relationship that graph replacement removed. Batches never delete a relationship, and the scope row is
-still locked to serialize writers on SQLite and PostgreSQL. Normal collection keeps
-replacing the whole graph under the freshness rules above. Codex batches instead pass
-an empty authoritative scope set and leave its SQLite graph untouched. No schema
-change is involved.
+Claude Code uses child ownership in both collection modes, so batches can
+replace each child's relationships independently. Codex batches pass an empty
+authoritative scope set and leave its stored graph untouched.
 
 ### Offline dashboard continuity gate
 

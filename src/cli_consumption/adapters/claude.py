@@ -80,8 +80,8 @@ class ClaudeAdapter:
         duplicate selection and replay filtering use. Every transcript sharing one
         of those identities, across all sources and project directories, lands in
         the same indivisible batch group, so each group is normalized exactly as a
-        single collection would normalize it. Relationships use merge semantics
-        because one batch never sees the whole provider/source-machine graph.
+        single collection would normalize it. Relationships are owned by their
+        child conversation, so a batch needs no whole provider/source-machine graph.
         """
         mappings = project_mappings or []
         for _, home in sources:
@@ -92,14 +92,11 @@ class ClaudeAdapter:
             _transcript_groups(sources),
             lambda items: self._collect_batch(items, mappings),
             candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
-            subagent_merge=True,
         ):
             yielded = True
             yield batch
         if not yielded:
-            yield CollectionBatch(
-                Snapshot(provider=self.name), frozenset(), subagent_merge=True
-            )
+            yield CollectionBatch(Snapshot(provider=self.name), frozenset())
 
     def _collect_batch(
         self, transcripts: list[_Transcript], mappings: list[tuple[str, str]]

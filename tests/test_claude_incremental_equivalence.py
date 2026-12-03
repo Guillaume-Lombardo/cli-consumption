@@ -97,7 +97,6 @@ def _ingest(database: Path, batches: list[Any]) -> None:
                 engine,
                 batch.snapshot,
                 authoritative_subagent_scopes=batch.authoritative_subagent_scopes,
-                subagent_merge=batch.subagent_merge,
             )
     finally:
         engine.dispose()

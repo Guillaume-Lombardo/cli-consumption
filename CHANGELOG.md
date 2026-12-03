@@ -8,6 +8,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Claude Code subagent relationships survive transcript cleanup and are recorded as
+  soon as their child conversations are collected, including in batches.
 - Collection accepts transcripts with out-of-order turn timestamps and leaves
   inconsistent turn ends and durations unknown.
 - Codex collection now also reads `archived_sessions/` in each Codex home, flat or

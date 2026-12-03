@@ -64,7 +64,6 @@ def iter_collection_batches(
     collect: Callable[[list[_Item]], Snapshot],
     *,
     candidates_per_batch: int,
-    subagent_merge: bool = False,
 ) -> Iterator[CollectionBatch]:
     """Pack ordered groups into bounded batches, splitting only on aggregate limits.
 
@@ -79,12 +78,12 @@ def iter_collection_batches(
         if not items:
             continue
         if pending and size + len(items) > candidates_per_batch:
-            yield from _collect_split(pending, collect, subagent_merge)
+            yield from _collect_split(pending, collect)
             pending, size = [], 0
         pending.append(items)
         size += len(items)
     if pending:
-        yield from _collect_split(pending, collect, subagent_merge)
+        yield from _collect_split(pending, collect)
 
 
 def iter_source_batches(
@@ -112,7 +111,6 @@ def iter_source_batches(
 def _collect_split(
     groups: list[list[_Item]],
     collect: Callable[[list[_Item]], Snapshot],
-    subagent_merge: bool,
 ) -> Iterator[CollectionBatch]:
     snapshot: Snapshot | None = None
     try:
@@ -121,8 +119,8 @@ def _collect_split(
         if len(groups) == 1 or not is_aggregate_limit(error):
             raise
     if snapshot is not None:
-        yield CollectionBatch(snapshot, frozenset(), subagent_merge=subagent_merge)
+        yield CollectionBatch(snapshot, frozenset())
         return
     midpoint = len(groups) // 2
-    yield from _collect_split(groups[:midpoint], collect, subagent_merge)
-    yield from _collect_split(groups[midpoint:], collect, subagent_merge)
+    yield from _collect_split(groups[:midpoint], collect)
+    yield from _collect_split(groups[midpoint:], collect)

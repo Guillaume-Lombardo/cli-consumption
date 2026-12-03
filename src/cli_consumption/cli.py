@@ -1333,7 +1333,6 @@ def _collect_incrementally(
                 engine,
                 snapshot,
                 authoritative_subagent_scopes=batch.authoritative_subagent_scopes,
-                subagent_merge=batch.subagent_merge,
             )
         except SnapshotValidationError as error:
             raise _snapshot_failure(snapshot.provider, error) from None
@@ -1391,7 +1390,6 @@ def _collect_incrementally(
                                     if batch.authoritative_subagent_scopes is not None
                                     else None
                                 ),
-                                "subagent_merge": batch.subagent_merge,
                             },
                             writer,
                             sort_keys=True,
@@ -1436,7 +1434,6 @@ def _collect_incrementally(
                                     if raw_scopes is not None
                                     else None
                                 ),
-                                subagent_merge=payload["subagent_merge"] is True,
                             ),
                         )
                 except CollectionFailure as error:

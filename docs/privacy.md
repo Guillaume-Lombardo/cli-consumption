@@ -165,9 +165,10 @@ logged, or emitted.
 Incremental Codex collection does not read or replace SQLite subagent relationships.
 Conversation batches explicitly suppress authoritative subagent-scope replacement, so
 a partial run, a stale copied source, or an interleaved writer cannot erase a previously
-validated graph. Incremental Claude Code collection stores the same metadata-only
-relationship fields as normal collection, but merges them per child conversation and
-never deletes one.
+validated graph. Both Claude Code collection modes store the same metadata-only
+relationship fields. The stored child conversation determines when they are replaced.
+When the provider removes a source transcript, its stored relationship remains
+available alongside the child's usage metadata.
 
 A normalized database selected for snapshot extraction is also untrusted. Extraction
 requires the exact current revision and physical layout without running migrations,

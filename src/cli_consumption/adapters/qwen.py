@@ -31,6 +31,7 @@ from cli_consumption.adapters._shared import (
     tokens as _tokens,
 )
 from cli_consumption.adapters.base import CollectionBatch
+from cli_consumption.copy_rank import ReadCandidateRank, rank_read_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 RECORD_TYPES = {"user", "assistant", "tool_result", "system"}
@@ -105,7 +106,13 @@ class QwenAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selected: dict[str, _Candidate] = {}
+        def normalize(snapshot: Snapshot, candidate: _Candidate) -> None:
+            records, _, _ = _read_records(candidate.path, budget)
+            active, invalid = _active_branch(records, candidate.external_id)
+            snapshot.malformed_records += invalid
+            self._normalize(snapshot, candidate, active, mappings)
+
+        selected: dict[str, tuple[ReadCandidateRank, _Candidate]] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
             records, invalid, digest = _read_records(path, budget)
@@ -122,23 +129,31 @@ class QwenAdapter:
                 digest=digest,
             )
             previous = selected.get(session_id)
-            if previous is None:
-                selected[session_id] = candidate
-                continue
-            duplicates += 1
-            if _rank(candidate) > _rank(previous):
-                selected[session_id] = candidate
+            if previous is not None:
+                duplicates += 1
+                if candidate.event_count < previous[1].event_count:
+                    continue
+            active, _ = _active_branch(records, session_id)
+            rank = rank_read_candidate(
+                candidate.event_count,
+                self.name,
+                self._normalize,
+                candidate,
+                active,
+                mappings,
+            )
+            if previous is None or rank > previous[0]:
+                selected[session_id] = (rank, candidate)
 
         snapshot = Snapshot(
             provider=self.name,
             duplicate_conversations=duplicates,
             malformed_records=malformed,
         )
-        for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            records, _, _ = _read_records(candidate.path, budget)
-            active, invalid = _active_branch(records, candidate.external_id)
-            snapshot.malformed_records += invalid
-            self._normalize(snapshot, candidate, active, mappings)
+        for _, candidate in sorted(
+            selected.values(), key=lambda copy: copy[1].external_id
+        ):
+            normalize(snapshot, candidate)
         return snapshot
 
     def _normalize(
@@ -499,10 +514,6 @@ def _project(
             if cwd == prefix or cwd.startswith(prefix + "/"):
                 return name, "mapping"
     return "outside-project", "none"
-
-
-def _rank(value: _Candidate) -> tuple[int, str]:
-    return value.event_count, value.digest
 
 
 def _finish_turn(turn: dict[str, Any], fallback: datetime | None) -> None:

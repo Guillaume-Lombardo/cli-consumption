@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import quote_from_bytes
 
 from sqlalchemy import (
@@ -16,8 +16,8 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    Select,
     String,
-    Table,
     Text,
     create_engine,
     delete,
@@ -26,13 +26,24 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    InstrumentedAttribute,
+    Mapped,
+    Session,
+    mapped_column,
+)
 from sqlalchemy.pool import NullPool
 
+from cli_consumption.copy_rank import (
+    COPY_EVIDENCE_FIELDS,
+    TERMINAL_TURN_STATES,
+    CopyRank,
+    copy_rank,
+    latest_turn_rank,
+)
 from cli_consumption.models import Snapshot, SnapshotPayload, SnapshotValidationError
 from cli_consumption.schema import upgrade_database
 from cli_consumption.timestamps import canonical_timestamp
@@ -75,6 +86,7 @@ class Conversation(Base):
     visible_output_tokens: Mapped[int] = mapped_column(BigInteger)
     unattributed_tokens: Mapped[int] = mapped_column(BigInteger)
     total_tokens: Mapped[int] = mapped_column(BigInteger)
+    normalization_version: Mapped[int | None] = mapped_column(Integer)
 
 
 class Turn(Base):
@@ -227,12 +239,13 @@ class Subagent(Base):
 
 
 class SubagentScope(Base):
-    """Internal scope state used to serialize relationship replacement."""
+    """Internal replay guard for graph replacement."""
 
     __tablename__ = "subagent_scopes"
 
     provider: Mapped[str] = mapped_column(String(64), primary_key=True)
     source_machine: Mapped[str] = mapped_column(String(255), primary_key=True)
+    # Retained for schema compatibility with previous writers.
     lock_version: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -302,7 +315,7 @@ SCHEMA_TABLES = {
 
 @dataclass(frozen=True, slots=True)
 class IngestionResult:
-    run_id: str
+    run_id: str | None
     received: int
     written: int
     skipped: int
@@ -405,6 +418,7 @@ def ingest_snapshot(
     snapshot: Snapshot,
     *,
     idempotency_key: str | None = None,
+    record_unchanged: bool = True,
     authoritative_subagent_scopes: frozenset[tuple[str, str]] | None = None,
 ) -> IngestionResult:
     """Idempotently store one snapshot.
@@ -415,6 +429,8 @@ def ingest_snapshot(
     scope-owned graph is replaced per provider/source machine under the freshness
     rules of ADR 0003; ``authoritative_subagent_scopes`` overrides which of those
     graphs the snapshot may replace and must be empty for child-owned providers.
+    A local no-op can omit the ingestion run. Idempotent uploads always need
+    a durable receipt.
     """
     snapshot = validate_snapshot(snapshot)
     child_owned = _subagents_owned_by_child(snapshot.provider)
@@ -440,7 +456,14 @@ def ingest_snapshot(
         else ([record] for record in snapshot.conversations)
     )
     skipped = 0
+    repaired_keys = False
     turns_by_conversation = _group(snapshot.turns)
+
+    def incoming_rank(record: dict[str, Any]) -> CopyRank:
+        return copy_rank(
+            record, latest_turn_rank(turns_by_conversation.get(record["id"], ()))
+        )
+
     calls_by_conversation = _group(snapshot.model_calls)
     tools_by_conversation = _group(snapshot.tool_calls)
     work_by_conversation = _group(snapshot.work_items)
@@ -451,8 +474,7 @@ def ingest_snapshot(
         (snapshot.provider, str(record["source_machine"]))
         for record in (*snapshot.conversations, *snapshot.subagents)
     }
-    # Child-owned relationships never replace a scope graph, but every represented
-    # scope is still locked so that writers of one machine are serialized.
+    # Child-owned relationships never replace a scope graph.
     subagent_scopes = (
         inferred_subagent_scopes
         if authoritative_subagent_scopes is None or child_owned
@@ -465,14 +487,12 @@ def ingest_snapshot(
     richer_subagent_scopes: set[tuple[str, str]] = set()
     try:
         with Session(engine) as session, session.begin():
-            if (
-                child_owned
-                and snapshot.conversations
-                and engine.dialect.name == "postgresql"
-            ):
-                # Copies from different machines can race even before the
-                # child's first row exists. Serialize those writers across scopes.
-                # The rank lookup must take its snapshot after the lock is acquired.
+            if engine.dialect.name == "sqlite":
+                # Acquire the writer lock before inspecting copy and graph freshness.
+                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            elif snapshot.conversations or subagent_scopes:
+                # The lock also covers graph-only snapshots and first inserts.
+                # Compare against a fresh view after acquiring it.
                 session.connection(
                     execution_options={"isolation_level": "READ COMMITTED"}
                 )
@@ -486,8 +506,8 @@ def ingest_snapshot(
                 )
             initial_subagent_scopes = {
                 scope
-                for scope in sorted(subagent_scopes)
-                if _lock_subagent_scope(session, *scope)
+                for scope in subagent_scopes
+                if session.get(SubagentScope, scope) is None
             }
             for copies in conversation_groups:
                 record = copies[0]
@@ -504,7 +524,7 @@ def ingest_snapshot(
                     record = max(
                         copies,
                         key=lambda copy: (
-                            _incoming_rank(copy),
+                            incoming_rank(copy),
                             existing is not None
                             and copy["source_machine"] == existing.source_machine,
                         ),
@@ -519,36 +539,45 @@ def ingest_snapshot(
                     raise SnapshotValidationError()
                 conversation_id = existing.id if existing is not None else source_id
                 scope = (snapshot.provider, str(record["source_machine"]))
-                incoming_rank = _incoming_rank(record)
-                existing_rank = (
-                    (existing.event_count, existing.content_hash)
-                    if existing is not None
-                    else None
-                )
-                if existing_rank is not None and existing_rank > incoming_rank:
-                    stale_subagent_scopes.add(scope)
-                elif existing_rank is not None and existing_rank < incoming_rank:
-                    richer_subagent_scopes.add(scope)
-                if existing_rank is not None and existing_rank >= incoming_rank:
+                candidate_rank = incoming_rank(record)
+                existing_rank = None
+                if existing is not None:
+                    existing_rank = copy_rank(
+                        {
+                            **{
+                                field: getattr(existing, field)
+                                for field in COPY_EVIDENCE_FIELDS
+                            },
+                            "content_hash": existing.content_hash,
+                        }
+                    )
+                    if existing_rank[0] == candidate_rank[0]:
+                        counts = session.execute(
+                            _latest_turn_counts_for(existing.id)
+                        ).one_or_none()
+                        existing_rank = (
+                            existing_rank[0],
+                            (counts[0], counts[1]) if counts is not None else (0, 0),
+                            existing.content_hash,
+                        )
+                # Equal-count usage updates cannot authorize replacing a whole graph.
+                if not child_owned and existing is not None:
+                    if existing.event_count > record["event_count"]:
+                        stale_subagent_scopes.add(scope)
+                    elif existing.event_count < record["event_count"]:
+                        richer_subagent_scopes.add(scope)
+                if existing_rank is not None and existing_rank >= candidate_rank:
                     skipped += 1
-                    if existing is not None and existing_rank == incoming_rank:
-                        # An identical copy carries the same calls; it may fill
-                        # replicated-call keys that an older release left null.
-                        _fill_missing_dedup_keys(
+                    if existing is not None and existing_rank == candidate_rank:
+                        repaired_keys |= _fill_missing_dedup_keys(
                             session,
                             existing.id,
                             calls_by_conversation.get(source_id, []),
                         )
-                    # Only an identical copy may repair a missing relationship; a
-                    # strictly older copy must not restore one that a richer copy
-                    # of its child removed.
-                    if (
-                        child_owned
-                        and existing is not None
-                        and existing_rank == incoming_rank
-                        and existing.source_machine == scope[1]
-                    ):
-                        child_copies[(scope[1], str(record["external_id"]))] = False
+                        # An equal-ranked copy can repair its missing relationship
+                        # only when it comes from the stored source machine.
+                        if child_owned and existing.source_machine == scope[1]:
+                            child_copies[(scope[1], str(record["external_id"]))] = False
                     continue
                 session.execute(
                     delete(ModelCall).where(
@@ -615,7 +644,9 @@ def ingest_snapshot(
                 if child_owned:
                     child_copies[(scope[1], str(record["external_id"]))] = True
             if child_owned:
-                _replace_child_owned_subagents(session, snapshot, child_copies)
+                graph_changed = _replace_child_owned_subagents(
+                    session, snapshot, child_copies
+                )
             else:
                 inferred_authoritative_scopes = initial_subagent_scopes | (
                     richer_subagent_scopes - stale_subagent_scopes
@@ -625,17 +656,34 @@ def ingest_snapshot(
                     if authoritative_subagent_scopes is None
                     else authoritative_subagent_scopes
                 )
+                graph_changed = False
                 for provider, source_machine in authoritative_scopes:
-                    session.execute(
-                        delete(Subagent).where(
-                            Subagent.provider == provider,
-                            Subagent.source_machine == source_machine,
-                        )
+                    scope_filter = (
+                        Subagent.provider == provider,
+                        Subagent.source_machine == source_machine,
                     )
+                    if session.scalar(select(1).where(*scope_filter).limit(1)):
+                        deleted = session.connection().execute(
+                            delete(Subagent).where(*scope_filter)
+                        )
+                        graph_changed |= deleted.rowcount > 0
                 for subagent in snapshot.subagents:
                     scope = (snapshot.provider, str(subagent["source_machine"]))
                     if scope in authoritative_scopes:
                         session.add(Subagent(**subagent))
+                        graph_changed = True
+            if not (
+                record_unchanged
+                or idempotency_key is not None
+                or written
+                or repaired_keys
+                or graph_changed
+            ):
+                return IngestionResult(None, len(snapshot.conversations), 0, skipped)
+            session.add_all(
+                SubagentScope(provider=provider, source_machine=machine, lock_version=0)
+                for provider, machine in sorted(initial_subagent_scopes)
+            )
             session.add(
                 IngestionRun(
                     id=run_id,
@@ -666,16 +714,16 @@ def ingest_snapshot(
 
 def _fill_missing_dedup_keys(
     session: Session, conversation_id: str, calls: list[dict[str, Any]]
-) -> None:
+) -> bool:
     """Set null keys of stored calls from an identical copy, never changing a key.
 
-    The same rank (event count and content hash) can still yield different calls,
+    Equal conversation ranks can still yield different calls,
     for example when Claude Code sidechain replays are filtered only once the parent
     session is collected. Keys are therefore filled only when every stored call
     matches the incoming call with the same ID on every normalized column.
     """
     if not any(call.get("dedup_key") is not None for call in calls):
-        return
+        return False
     columns = [
         column
         for column in ModelCall.__table__.columns
@@ -693,8 +741,9 @@ def _fill_missing_dedup_keys(
     if len(stored) != len(incoming) or any(
         incoming.get(row.id) != tuple(row[1:]) for row in stored
     ):
-        return
+        return False
     keys = {str(call["id"]): call.get("dedup_key") for call in calls}
+    changed = False
     for row in stored:
         key = keys[row.id]
         if row.dedup_key is None and key is not None:
@@ -703,6 +752,8 @@ def _fill_missing_dedup_keys(
                 .where(ModelCall.id == row.id, ModelCall.dedup_key.is_(None))
                 .values(dedup_key=key)
             )
+            changed = True
+    return changed
 
 
 def _subagents_owned_by_child(provider: str) -> bool:
@@ -713,14 +764,26 @@ def _subagents_owned_by_child(provider: str) -> bool:
     return spec is not None and spec.subagent_ownership == "child"
 
 
-def _incoming_rank(record: dict[str, Any]) -> tuple[int, str]:
-    return int(record["event_count"]), str(record["content_hash"])
+def _latest_turn_counts_for(
+    conversation_id: str | InstrumentedAttribute[str],
+) -> Select[tuple[int, int]]:
+    return (
+        select(
+            func.count().filter(Turn.status.in_(TERMINAL_TURN_STATES)),
+            func.count(Turn.ended_at),
+        )
+        .where(Turn.conversation_id == conversation_id)
+        .group_by(Turn.started_at)
+        .order_by(Turn.started_at.desc().nulls_last())
+        .limit(1)
+    )
 
 
 def _stored_child(
     session: Session, provider: str, external_id: str
 ) -> Conversation | None:
     """Find the stored owner even if older snapshots used a different row ID."""
+    latest_turn_counts = _latest_turn_counts_for(Conversation.id)
     return session.scalar(
         select(Conversation)
         .where(
@@ -728,7 +791,16 @@ def _stored_child(
             Conversation.external_id == external_id,
         )
         .order_by(
-            Conversation.event_count.desc(),
+            *(
+                getattr(Conversation, field).desc().nulls_last()
+                for field in COPY_EVIDENCE_FIELDS
+            ),
+            *(
+                func.coalesce(
+                    latest_turn_counts.with_only_columns(count).scalar_subquery(), 0
+                ).desc()
+                for count in latest_turn_counts.selected_columns
+            ),
             Conversation.content_hash.desc(),
             Conversation.id,
         )
@@ -745,7 +817,7 @@ def _replace_child_owned_subagents(
     session: Session,
     snapshot: Snapshot,
     child_copies: dict[tuple[str, str], bool],
-) -> None:
+) -> bool:
     """Make each relationship follow the stored copy of its child conversation.
 
     A written child replaces every relationship recorded for any previous copy of
@@ -784,12 +856,15 @@ def _replace_child_owned_subagents(
                 )
             )
         )
+    added = False
     for subagent in snapshot.subagents:
         child = str(subagent["child_thread_id"])
         written = child_copies.get((str(subagent["source_machine"]), child))
         if written is None or (not written and child in related_children):
             continue
         session.add(Subagent(**subagent))
+        added = True
+    return added or bool(written_children)
 
 
 def _canonical_idempotency_key(value: str) -> str:
@@ -817,37 +892,6 @@ def _replayed_ingestion(engine: Engine, idempotency_key: str) -> IngestionResult
             run.conversations_written,
             run.conversations_skipped,
         )
-
-
-def _lock_subagent_scope(session: Session, provider: str, source_machine: str) -> bool:
-    """Create or serialize one graph scope, returning whether it was newly created."""
-    table = cast(Table, SubagentScope.__table__)
-    values = {
-        "provider": provider,
-        "source_machine": source_machine,
-        "lock_version": 0,
-    }
-    dialect = session.get_bind().dialect.name
-    if dialect == "sqlite":
-        statement = sqlite_insert(table)
-    elif dialect == "postgresql":
-        statement = postgresql_insert(table)
-    else:  # pragma: no cover - guarded by the supported database backends
-        raise RuntimeError("Unsupported database backend")
-    created = session.scalar(
-        statement.values(**values)
-        .on_conflict_do_nothing(index_elements=["provider", "source_machine"])
-        .returning(table.c.provider)
-    )
-    session.execute(
-        update(SubagentScope)
-        .where(
-            SubagentScope.provider == provider,
-            SubagentScope.source_machine == source_machine,
-        )
-        .values(lock_version=SubagentScope.lock_version + 1)
-    )
-    return created is not None
 
 
 def validate_snapshot(snapshot: Snapshot) -> Snapshot:

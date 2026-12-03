@@ -38,6 +38,7 @@ from cli_consumption.adapters._shared import (
     mapping as _mapping,
 )
 from cli_consumption.adapters.base import CollectionBatch
+from cli_consumption.copy_rank import prefer_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -126,7 +127,12 @@ class ContinueAdapter:
                 selected[candidate.external_id] = candidate
                 continue
             duplicates += 1
-            if _rank(candidate) > _rank(previous):
+            if prefer_candidate(
+                candidate,
+                previous,
+                lambda snapshot, value: self._normalize(snapshot, value, mappings),
+                self.name,
+            ):
                 selected[candidate.external_id] = candidate
 
         snapshot = Snapshot(
@@ -336,10 +342,6 @@ def _read_session(
         ),
         malformed,
     )
-
-
-def _rank(value: _Session) -> tuple[int, str]:
-    return value.event_count, value.digest
 
 
 def _message_model(item: dict[str, Any]) -> str | None:

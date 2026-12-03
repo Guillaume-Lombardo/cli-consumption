@@ -22,7 +22,10 @@ class SchemaCompatibilityError(RuntimeError):
 # Stable signed-bigint advisory-lock namespace for ``b"cli-cons"``.
 POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
-CURRENT_DATABASE_REVISION = "0009"
+CURRENT_DATABASE_REVISION = "0010"
+COLUMNS_ADDED_IN_0010: dict[str, frozenset[str]] = {
+    "conversations": frozenset({"normalization_version"}),
+}
 # Columns added after revision 0007. Published layouts up to 0007 lack them.
 COLUMNS_ADDED_IN_0008: dict[str, frozenset[str]] = {
     "model_calls": frozenset({"cache_write_1h_input_tokens"}),
@@ -39,7 +42,12 @@ INDEXES_ADDED_IN_0009: dict[str, frozenset[str]] = {
 COLUMNS_ADDED_AFTER_0007: dict[str, frozenset[str]] = {
     table_name: COLUMNS_ADDED_IN_0008.get(table_name, frozenset())
     | COLUMNS_ADDED_IN_0009.get(table_name, frozenset())
-    for table_name in COLUMNS_ADDED_IN_0008.keys() | COLUMNS_ADDED_IN_0009.keys()
+    | COLUMNS_ADDED_IN_0010.get(table_name, frozenset())
+    for table_name in (
+        COLUMNS_ADDED_IN_0008.keys()
+        | COLUMNS_ADDED_IN_0009.keys()
+        | COLUMNS_ADDED_IN_0010.keys()
+    )
 }
 
 
@@ -63,6 +71,7 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
             "compactions",
             "event_count",
             "content_hash",
+            "normalization_version",
             "input_tokens",
             "cached_input_tokens",
             "cache_write_input_tokens",
@@ -589,8 +598,16 @@ def _matches_revision_0008_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES),
-        COLUMNS_ADDED_IN_0009,
+        COLUMNS_ADDED_IN_0009 | COLUMNS_ADDED_IN_0010,
         INDEXES_ADDED_IN_0009,
+    )
+
+
+def _matches_revision_0009_layout(connection: Connection) -> bool:
+    from cli_consumption.storage import SCHEMA_TABLES
+
+    return _matches_declared_layout(
+        connection, frozenset(SCHEMA_TABLES), COLUMNS_ADDED_IN_0010
     )
 
 
@@ -664,6 +681,8 @@ def upgrade_database(engine: Engine) -> None:
                 _preflight_unversioned(connection)
                 if _matches_current_head_layout(connection):
                     adopt_revision = expected_heads[0]
+                elif _matches_revision_0009_layout(connection):
+                    adopt_revision = "0009"
                 elif _matches_revision_0008_layout(connection):
                     adopt_revision = "0008"
                 elif _matches_revision_0007_layout(connection):
@@ -675,8 +694,8 @@ def upgrade_database(engine: Engine) -> None:
                 elif _matches_revision_0004_layout(connection):
                     adopt_revision = "0004"
                 elif _has_columns_added_after_0007(connection):
-                    # Only the 0008 or head layout may carry columns added after
-                    # 0007; replaying older migrations over them could not succeed.
+                    # Reject partial new layouts rather than replaying migrations
+                    # that would collide with already-present columns.
                     _reject_unpublished_schema()
             elif any(head not in known_revisions for head in current_heads):
                 raise SchemaCompatibilityError(

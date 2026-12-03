@@ -48,7 +48,7 @@ async def test_collector_requires_token_and_ingests_snapshot(
         assert (await client.get("/health")).status_code == 200
         health = (await client.get("/health")).json()
         assert health["snapshot_schema_min"] == 1
-        assert health["snapshot_schema_max"] == 3
+        assert health["snapshot_schema_max"] == 4
         readiness = await client.get("/ready")
         assert readiness.status_code == 200
         assert readiness.json() == {"status": "ready"}
@@ -74,6 +74,28 @@ async def test_collector_requires_token_and_ingests_snapshot(
         )
         assert read_table(engine, "work_items")[0]["kind"] == "command"
         assert read_table(engine, "context_samples")[0]["input_tokens"] == 100
+
+        previous = snapshot.to_dict()
+        previous["schema_version"] = 3
+        current = snapshot.to_dict()
+        current["conversations"][0]["normalization_version"] = 1
+        headers = {"Authorization": "Bearer test-token"}
+
+        response = await client.post("/api/v1/snapshots", json=current, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["written"] == 1
+        assert read_table(engine, "conversations")[0]["normalization_version"] == 1
+
+        response = await client.post(
+            "/api/v1/snapshots", json=previous, headers=headers
+        )
+        assert response.status_code == 200
+        assert response.json()["written"] == 0
+
+        current["conversations"][0]["normalization_version"] = "privacy canary version"
+        response = await client.post("/api/v1/snapshots", json=current, headers=headers)
+        assert response.status_code == 422
+        assert response.json() == {"detail": "invalid_snapshot"}
 
         invalid = snapshot.to_dict()
         invalid["conversations"][0]["prompt"] = "privacy canary"
@@ -129,7 +151,7 @@ async def test_collector_requires_token_and_ingests_snapshot(
         assert response.json() == {"detail": "invalid_snapshot"}
 
         unsupported = snapshot.to_dict()
-        unsupported["schema_version"] = 4
+        unsupported["schema_version"] = 5
         response = await client.post(
             "/api/v1/snapshots",
             json=unsupported,

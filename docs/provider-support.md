@@ -525,7 +525,11 @@ sessions, the adapter reads assistant model references and usage from
 schema reports as unsupported. Child sessions are counted as independent conversations.
 Message text, reasoning, tool inputs and results, commands and output, paths, titles,
 errors, costs, and arbitrary metadata are discarded. Model labels combine OpenCode's
-provider and model identifiers.
+provider and model identifiers. When a finished assistant message has no explicit
+completion time, its provider-recorded update timestamp can supply it. Copies from
+separate databases use the same event count and normalized usage order as ingestion.
+Within an upgraded database, the 2.x session projection remains authoritative for
+migrated sessions.
 
 OpenCode reports uncached input, cache reads, cache writes, visible output, and
 reasoning separately. Normalized input and output totals include their respective

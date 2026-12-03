@@ -492,3 +492,28 @@ def test_privacy_canary_is_absent_and_ingestion_is_idempotent(
         assert CANARY not in dashboard.read_text()
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shorter_oversize_copy_does_not_preempt_winner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+) -> None:
+    shorter, longer = tmp_path / "shorter", tmp_path / "longer"
+    session(shorter)
+    path = session(longer)
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    events = [
+        events[0],
+        *(
+            _event(str(index), "session.title_changed", "2026-08-27T10:00:13Z", {})
+            for index in range(len(events))
+        ),
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in events))
+    sources = [("shorter", shorter), ("longer", longer)]
+    if reverse:
+        sources.reverse()
+    monkeypatch.setattr("cli_consumption.models.MAX_SNAPSHOT_RECORDS", 1)
+    actual = CopilotAdapter().collect(sources)
+    assert actual.duplicate_conversations == 1
+    assert actual.conversations[0]["source_machine"] == "longer"

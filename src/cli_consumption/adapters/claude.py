@@ -37,6 +37,7 @@ from cli_consumption.adapters._shared import (
     counter as _counter,
 )
 from cli_consumption.adapters.base import CollectionBatch
+from cli_consumption.copy_rank import snapshot_copy_rank
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -144,27 +145,43 @@ class ClaudeAdapter:
         has_legacy_agents = any(item.parent is None for item in agents)
         parent_messages: dict[str, set[str]] = {}
 
-        def choose(key: str, rank: tuple[int, str]) -> bool:
-            nonlocal duplicates, retained_records
+        def could_win(key: str, event_count: int) -> bool:
+            nonlocal duplicates
             previous = selected.get(key)
             if previous is None:
                 return True
             duplicates += 1
-            if rank <= previous[0]:
-                return False
-            retained_records -= sum(
-                len(getattr(previous[1], name)) for name in _RECORD_COLLECTIONS
-            ) + int(previous[2] is not None)
-            for name in _RECORD_COLLECTIONS:
-                getattr(previous[1], name).clear()
-            del selected[key]
+            return event_count >= previous[0][0]
+
+        def choose(key: str, records: Snapshot, *, edge_count: int = 0) -> bool:
+            nonlocal retained_records
+            previous = selected.get(key)
+            if previous is not None:
+                if snapshot_copy_rank(records) <= snapshot_copy_rank(previous[1]):
+                    return False
+                retained_records -= sum(
+                    len(getattr(previous[1], name)) for name in _RECORD_COLLECTIONS
+                ) + int(previous[2] is not None)
+                for name in _RECORD_COLLECTIONS:
+                    getattr(previous[1], name).clear()
+            retained_records += (
+                sum(len(getattr(records, name)) for name in _RECORD_COLLECTIONS)
+                + edge_count
+            )
+            if retained_records > models.MAX_SNAPSHOT_RECORDS:
+                raise models.SnapshotValidationError("snapshot_too_large")
             return True
 
         for item in sessions:
             events, content_hash, session_id, invalid = _load_events(item.path, budget)
             malformed += invalid
             rank = (len(events), content_hash)
-            if not choose(session_id, rank):
+            if not could_win(session_id, rank[0]):
+                del events
+                continue
+            records = Snapshot(provider=self.name)
+            self._read(records, item.machine, events, rank, session_id, mappings)
+            if not choose(session_id, records):
                 del events
                 continue
             if session_id in parents or has_legacy_agents:
@@ -175,15 +192,7 @@ class ClaudeAdapter:
                 parent_messages[session_id] = identifiers
                 retained_message_ids += len(identifiers)
                 del identifiers
-            records = Snapshot(
-                provider=self.name,
-                _record_limit=models.MAX_SNAPSHOT_RECORDS - retained_records,
-            )
-            self._read(records, item.machine, events, rank, session_id, mappings)
             del events
-            retained_records += sum(
-                len(getattr(records, name)) for name in _RECORD_COLLECTIONS
-            )
             selected[session_id] = (rank, records, None)
 
         for item in agents:
@@ -203,14 +212,11 @@ class ClaudeAdapter:
                 del events
                 continue
             rank = (len(events), content_hash)
-            if not choose(external_id, rank):
+            if not could_win(external_id, rank[0]):
                 del events
                 continue
             replayed = parent_messages.get(session_id, set())
-            records = Snapshot(
-                provider=self.name,
-                _record_limit=models.MAX_SNAPSHOT_RECORDS - retained_records - 1,
-            )
+            records = Snapshot(provider=self.name)
             self._read(
                 records,
                 item.machine,
@@ -221,6 +227,8 @@ class ClaudeAdapter:
                 sidechain=True,
             )
             del events
+            if not choose(external_id, records, edge_count=1):
+                continue
             edge = _subagent_edge(
                 self.name,
                 item.machine,
@@ -228,9 +236,6 @@ class ClaudeAdapter:
                 external_id,
                 records,
                 _agent_role(item.path, budget),
-            )
-            retained_records += 1 + sum(
-                len(getattr(records, name)) for name in _RECORD_COLLECTIONS
             )
             selected[external_id] = (rank, records, edge)
         return selected, duplicates, malformed

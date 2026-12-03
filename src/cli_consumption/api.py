@@ -606,6 +606,8 @@ def create_app(
             if idempotency_key is not None
             else ingest_snapshot(engine, snapshot)
         )
+        if result.run_id is None:
+            raise RuntimeError("Remote ingestion did not record a run")
         return {
             "run_id": result.run_id,
             "received": result.received,

@@ -22,6 +22,7 @@ from cli_consumption.adapters._shared import (
     timestamp,
     tokens,
 )
+from cli_consumption.copy_rank import prefer_candidate
 from cli_consumption.models import MAX_INTEGER, Snapshot, empty_tokens
 
 
@@ -49,6 +50,7 @@ class MistralVibeAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
+        mappings = project_mappings or []
         selected: dict[str, _Candidate] = {}
         duplicates = malformed = 0
         for machine, home in sources:
@@ -78,7 +80,12 @@ class MistralVibeAdapter:
                     selected[candidate.external_id] = candidate
                     continue
                 duplicates += 1
-                if _rank(candidate) > _rank(previous):
+                if prefer_candidate(
+                    candidate,
+                    previous,
+                    lambda snapshot, value: self._normalize(snapshot, value, mappings),
+                    self.name,
+                ):
                     selected[candidate.external_id] = candidate
 
         snapshot = Snapshot(
@@ -87,7 +94,7 @@ class MistralVibeAdapter:
             malformed_records=malformed,
         )
         for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            self._normalize(snapshot, candidate, project_mappings or [])
+            self._normalize(snapshot, candidate, mappings)
         return snapshot
 
     def _normalize(
@@ -551,8 +558,3 @@ def _duration(started_at: datetime | None, ended_at: datetime | None) -> float |
     if started_at is None or ended_at is None:
         return None
     return max(0.0, (ended_at - started_at).total_seconds())
-
-
-def _rank(candidate: _Candidate) -> tuple[int, str, str]:
-    ended_at = timestamp(candidate.metadata.get("end_time"))
-    return candidate.event_count, iso(ended_at) or "", candidate.digest

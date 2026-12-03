@@ -61,8 +61,11 @@ statuses, malformed timestamps, inconsistent token compositions, out-of-range
 counters, unconstrained analytics labels, broken relationships, snapshots above
 250,000 records, and snapshot API requests above 32 MiB before opening a transaction. Errors
 use generic codes and do not echo rejected values. The supported snapshot schema range
-(1 to 2) is advertised by the collector capabilities endpoint so an incompatible client
-can stop before upload. Schema 2 adds only the optional cache-write duration counter.
+(1 to 4) is advertised by the collector capabilities endpoint so an incompatible client
+can stop before upload. Schema 2 adds the optional cache-write duration counter.
+Schema 4 adds the adapter normalization version per conversation, a bounded integer
+sent in snapshots and stored in SQL for replacement decisions. Reports, CSV, and
+dashboards omit it.
 
 Signed offline snapshot files contain exactly one or more instances of that existing
 snapshot schema plus a fixed format name and version. Their Ed25519 signature protects

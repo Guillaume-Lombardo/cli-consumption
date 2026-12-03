@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier, Event
 from time import monotonic
@@ -16,11 +14,10 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.schema import CreateSchema, DropSchema
-from storage_helpers import read_table
+from storage_helpers import postgresql_engine, read_table
 from test_claude_adapter import _agent_events, _write_jsonl, transcript
 
 import cli_consumption.adapters.claude as claude_module
@@ -556,38 +553,13 @@ def test_concurrent_sqlite_relationships_follow_richest_child(
         engine.dispose()
 
 
-@contextmanager
-def _postgresql_engine() -> Iterator[Engine]:
-    database_url = os.environ.get("TEST_POSTGRESQL_URL")
-    if database_url is None:
-        pytest.skip("TEST_POSTGRESQL_URL is not configured")
-    schema_name = f"cli_consumption_test_{uuid.uuid4().hex}"
-    admin_engine = create_database_engine(database_url)
-    engine = None
-    try:
-        with admin_engine.begin() as connection:
-            connection.execute(CreateSchema(schema_name))
-        engine = create_engine(
-            make_url(database_url).update_query_dict(
-                {"options": f"-csearch_path={schema_name}"}
-            )
-        )
-        yield engine
-    finally:
-        if engine is not None:
-            engine.dispose()
-        with admin_engine.begin() as connection:
-            connection.execute(DropSchema(schema_name, cascade=True, if_exists=True))
-        admin_engine.dispose()
-
-
 def test_concurrent_postgresql_relationships_follow_richest_child() -> None:
-    with _postgresql_engine() as engine:
+    with postgresql_engine() as engine:
         _assert_concurrent_relationships_follow_richest_child(engine, rounds=10)
 
 
 def test_postgresql_waiter_reads_child_committed_while_waiting() -> None:
-    with _postgresql_engine() as engine:
+    with postgresql_engine() as engine:
         initialize_database(engine)
         configured = engine.execution_options(isolation_level="REPEATABLE READ")
         holder_locked = Event()

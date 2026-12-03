@@ -64,6 +64,13 @@ def test_runtime_check_rejects_stale_contents(monkeypatch, tmp_path: Path) -> No
             b'"previewModeEncryptionKey":"second"}}',
         ),
         (
+            "runtime/apps/web/.next/server/preview-props.json",
+            b'{"previewModeId":"first","previewModeSigningKey":"first",'
+            b'"previewModeEncryptionKey":"first"}',
+            b'{"previewModeId":"second","previewModeSigningKey":"second",'
+            b'"previewModeEncryptionKey":"second"}',
+        ),
+        (
             "runtime/apps/web/.next/server/server-reference-manifest.json",
             b'{"node":{},"edge":{},"encryptionKey":"first"}',
             b'{"node":{},"edge":{},"encryptionKey":"second"}',

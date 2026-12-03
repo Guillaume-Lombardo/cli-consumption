@@ -557,18 +557,246 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 64.044944,
+        "cacheRatePercent": 33.993929,
         "cacheReadTokens": 57000,
         "cacheWriteTokens": 3500,
-        "calls": 8,
+        "calls": 9,
         "conversations": 6,
-        "inputTokens": 89000,
-        "outputTokens": 3500,
+        "inputTokens": 167677,
+        "outputTokens": 3600,
         "reasoningTokens": 300,
-        "totalTokens": 92505,
+        "totalTokens": 171282,
         "turns": 8
       },
       "name": "all-activity"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "local",
+            "modelCalls": 0,
+            "models": [
+              "claude-a"
+            ],
+            "output_tokens": 0,
+            "project": "parity",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:30:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "local",
+            "modelCalls": 0,
+            "models": [
+              "claude-a"
+            ],
+            "output_tokens": 0,
+            "project": "parity",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:30:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 2,
+            "skipped": 0,
+            "written": 2
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 2,
+            "skipped": 1,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "shareSafe": false
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "input_tokens": 10,
+            "model": "claude-a",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T23:30:00.000000+00:00",
+            "total_tokens": 10,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 10,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "input_tokens": 3,
+            "model": "claude-a",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 3,
+            "turnKey": 2,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 3,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "input_tokens": 7,
+            "model": "claude-a",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T23:30:00.000000+00:00",
+            "total_tokens": 7,
+            "turnKey": 1,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 7,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [
+          {
+            "childConversationKey": 1,
+            "conversationKey": 0,
+            "createdAtMs": null,
+            "machine": "local",
+            "provider": "claude",
+            "role": "worker",
+            "status": "in-progress",
+            "tokens": 10,
+            "updatedAtMs": null
+          }
+        ],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:30:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "durationMs": null,
+            "endedAt": null,
+            "input_tokens": 0,
+            "key": 1,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:30:00.000000+00:00",
+            "status": "in-progress",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "durationMs": 3000,
+            "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 2,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:30:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 0.0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "calls": 3,
+        "conversations": 2,
+        "inputTokens": 20,
+        "outputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 20,
+        "turns": 3
+      },
+      "name": "total-parity"
     },
     {
       "dashboardFilter": {
@@ -893,15 +1121,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 71.14094,
+        "cacheRatePercent": 70.291777,
         "cacheReadTokens": 53000,
         "cacheWriteTokens": 3000,
         "calls": 5,
         "conversations": 3,
-        "inputTokens": 74500,
-        "outputTokens": 3000,
+        "inputTokens": 75400,
+        "outputTokens": 3100,
         "reasoningTokens": 100,
-        "totalTokens": 77505,
+        "totalTokens": 78505,
         "turns": 4
       },
       "name": "utc-window"
@@ -1109,15 +1337,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 72.093023,
+        "cacheRatePercent": 70.615034,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 1,
-        "inputTokens": 43000,
-        "outputTokens": 1500,
+        "inputTokens": 43900,
+        "outputTokens": 1600,
         "reasoningTokens": 100,
-        "totalTokens": 44505,
+        "totalTokens": 45505,
         "turns": 2
       },
       "name": "intraday-window-provider"
@@ -1384,15 +1612,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 76.388889,
+        "cacheRatePercent": 75.445816,
         "cacheReadTokens": 55000,
         "cacheWriteTokens": 3500,
         "calls": 5,
         "conversations": 2,
-        "inputTokens": 72000,
-        "outputTokens": 2800,
+        "inputTokens": 72900,
+        "outputTokens": 2900,
         "reasoningTokens": 300,
-        "totalTokens": 74805,
+        "totalTokens": 75805,
         "turns": 4
       },
       "name": "until-only-window"
@@ -1632,15 +1860,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 72.093023,
+        "cacheRatePercent": 25.667139,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
-        "calls": 2,
+        "calls": 3,
         "conversations": 1,
-        "inputTokens": 43000,
+        "inputTokens": 120777,
         "outputTokens": 1500,
         "reasoningTokens": 100,
-        "totalTokens": 44505,
+        "totalTokens": 122282,
         "turns": 1
       },
       "name": "model-filter"
@@ -2349,15 +2577,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 64.044944,
+        "cacheRatePercent": 33.993929,
         "cacheReadTokens": 57000,
         "cacheWriteTokens": 3500,
-        "calls": 8,
+        "calls": 9,
         "conversations": 6,
-        "inputTokens": 89000,
-        "outputTokens": 3500,
+        "inputTokens": 167677,
+        "outputTokens": 3600,
         "reasoningTokens": 300,
-        "totalTokens": 92505,
+        "totalTokens": 171282,
         "turns": 8
       },
       "name": "share-safe"
@@ -2555,15 +2783,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 72.093023,
+        "cacheRatePercent": 70.615034,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 1,
-        "inputTokens": 43000,
-        "outputTokens": 1500,
+        "inputTokens": 43900,
+        "outputTokens": 1600,
         "reasoningTokens": 100,
-        "totalTokens": 44505,
+        "totalTokens": 45505,
         "turns": 2
       },
       "name": "share-safe-intraday-window-provider"
@@ -2751,15 +2979,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": null,
-        "cacheReadTokens": 0,
+        "cacheRatePercent": 5.263158,
+        "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
-        "calls": 0,
-        "conversations": 1,
-        "inputTokens": 0,
-        "outputTokens": 0,
+        "calls": 2,
+        "conversations": 3,
+        "inputTokens": 380,
+        "outputTokens": 20,
         "reasoningTokens": 0,
-        "totalTokens": 0,
+        "totalTokens": 400,
         "turns": 1
       },
       "name": "dateless-untimed"
@@ -2841,15 +3069,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": null,
-        "cacheReadTokens": 0,
+        "cacheRatePercent": 25.0,
+        "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
-        "calls": 0,
-        "conversations": 0,
-        "inputTokens": 0,
-        "outputTokens": 0,
+        "calls": 1,
+        "conversations": 1,
+        "inputTokens": 80,
+        "outputTokens": 20,
         "reasoningTokens": 0,
-        "totalTokens": 0,
+        "totalTokens": 100,
         "turns": 0
       },
       "name": "dateless-untimed-provider"
@@ -3037,15 +3265,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": null,
-        "cacheReadTokens": 0,
+        "cacheRatePercent": 5.263158,
+        "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
-        "calls": 0,
-        "conversations": 1,
-        "inputTokens": 0,
-        "outputTokens": 0,
+        "calls": 2,
+        "conversations": 3,
+        "inputTokens": 380,
+        "outputTokens": 20,
         "reasoningTokens": 0,
-        "totalTokens": 0,
+        "totalTokens": 400,
         "turns": 1
       },
       "name": "dateless-untimed-share-safe"
@@ -3220,15 +3448,15 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 5.263158,
+        "cacheRatePercent": 4.651163,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
-        "calls": 2,
+        "calls": 3,
         "conversations": 3,
-        "inputTokens": 380,
+        "inputTokens": 430,
         "outputTokens": 20,
         "reasoningTokens": 0,
-        "totalTokens": 400,
+        "totalTokens": 450,
         "turns": 1
       },
       "name": "all-dateless"

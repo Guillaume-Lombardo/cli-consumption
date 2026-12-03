@@ -22,6 +22,7 @@ export interface DashboardRange {
   start: Date | null;
   end: Date;
   previous: { start: Date; end: Date } | null;
+  allHistory?: boolean;
 }
 
 export interface DashboardFilters {
@@ -136,7 +137,7 @@ export function createDashboardCalculations(input: unknown) {
     data.subagents.forEach((subagent) => {
       addEpoch(subagent.createdAtMs);
     });
-    if (!dates.length) return null;
+    if (!dates.length && period !== "all" && period !== "custom") return null;
 
     const exportStart = validDate(data.meta.exportWindow?.since)
       ? new Date(data.meta.exportWindow.since)
@@ -145,10 +146,14 @@ export function createDashboardCalculations(input: unknown) {
       ? new Date(data.meta.exportWindow.until)
       : null;
     const exportEnd = exclusiveEnd ? new Date(exclusiveEnd.getTime() - 1) : null;
-    const latest = dates.reduce(
-      (maximum, value) => Math.max(maximum, value),
-      -Infinity,
-    );
+    const customStart =
+      period === "custom" && custom.from ? new Date(`${custom.from}T00:00:00Z`) : null;
+    const customEnd =
+      period === "custom" && custom.to ? new Date(`${custom.to}T23:59:59.999Z`) : null;
+    const latest = dates.length
+      ? dates.reduce((maximum, value) => Math.max(maximum, value), -Infinity)
+      : (customEnd ?? exportEnd ?? customStart ?? exportStart)?.getTime();
+    if (latest === undefined) return null;
     let maximum = new Date(latest);
     maximum.setUTCHours(23, 59, 59, 999);
     if (exportEnd && exportEnd < maximum) maximum = exportEnd;
@@ -157,8 +162,8 @@ export function createDashboardCalculations(input: unknown) {
     let start = period === "all" ? exportStart : null;
     let end = maximum;
     if (period === "custom") {
-      start = custom.from ? new Date(`${custom.from}T00:00:00Z`) : exportStart;
-      end = custom.to ? new Date(`${custom.to}T23:59:59.999Z`) : maximum;
+      start = customStart ?? exportStart;
+      end = customEnd ?? maximum;
     } else if (period !== "all") {
       start = new Date(maximum);
       start.setUTCDate(start.getUTCDate() - Number(period) + 1);
@@ -166,7 +171,14 @@ export function createDashboardCalculations(input: unknown) {
     }
     if (exportStart && (!start || start < exportStart)) start = exportStart;
     if (exportEnd && end > exportEnd) end = exportEnd;
-    if (!start) return { start: null, end, previous: null };
+    if (!start) {
+      return {
+        start: null,
+        end,
+        previous: null,
+        allHistory: period === "all" && !exportEnd,
+      };
+    }
 
     const width = end.getTime() - start.getTime();
     const previous = {
@@ -235,6 +247,15 @@ export function createDashboardCalculations(input: unknown) {
         (!filters.model || conversation.models.includes(filters.model)),
     );
     const keys = new Set(base.map((conversation) => conversation.key));
+    const allHistory = !range || range.allHistory;
+    const callInRange = (call: DashboardModelCall) => {
+      const conversation = conversationByKey[call.conversationKey];
+      const semantics = conversation?.tokenSemantics;
+      if (semantics === "conversation-aggregate" || semantics === "context-snapshot") {
+        return conversation !== undefined && conversationInRange(conversation, range);
+      }
+      return validDate(call.timestamp) && inRange(call.timestamp, range);
+    };
     let calls = data.modelCalls.filter((call) => {
       if (
         !keys.has(call.conversationKey) ||
@@ -242,15 +263,15 @@ export function createDashboardCalculations(input: unknown) {
       ) {
         return false;
       }
-      const conversation = conversationByKey[call.conversationKey];
-      const semantics = conversation?.tokenSemantics;
-      if (semantics === "conversation-aggregate" || semantics === "context-snapshot") {
-        return conversation !== undefined && conversationInRange(conversation, range);
-      }
-      return validDate(call.timestamp) && inRange(call.timestamp, range);
+      return allHistory || callInRange(call);
     });
     const modelTurns = filters.model
-      ? new Set(calls.map((call) => call.turnKey).filter((key) => key !== null))
+      ? new Set(
+          calls
+            .filter(callInRange)
+            .map((call) => call.turnKey)
+            .filter((key) => key !== null),
+        )
       : null;
     const turns = data.turns.filter(
       (turn) =>
@@ -262,6 +283,7 @@ export function createDashboardCalculations(input: unknown) {
     calls = calls.filter((call) => {
       const semantics = conversationByKey[call.conversationKey]?.tokenSemantics;
       return (
+        allHistory ||
         semantics === "conversation-aggregate" ||
         semantics === "context-snapshot" ||
         call.turnKey === null ||
@@ -387,22 +409,14 @@ export function createDashboardCalculations(input: unknown) {
     return peak;
   }
 
-  /** Select token calls that are complete and additive or valid aggregate snapshots. */
+  /** Select measured tokens from the calls in the slice, including open turns. */
   function semanticTokenCalls(slice: DashboardSlice) {
-    const closedKeys = new Set(
-      slice.turns
-        .filter((turn) => turn.status === "completed" || turn.status === "aborted")
-        .map((turn) => turn.key),
-    );
     return slice.calls.filter((call) => {
       const semantics = conversationByKey[call.conversationKey]?.tokenSemantics;
-      if (semantics === "unavailable") return false;
-      if (semantics === "conversation-aggregate" || semantics === "context-snapshot") {
-        return true;
-      }
       return (
-        semantics === "additive" &&
-        (call.turnKey === null || closedKeys.has(call.turnKey))
+        semantics === "conversation-aggregate" ||
+        semantics === "context-snapshot" ||
+        semantics === "additive"
       );
     });
   }

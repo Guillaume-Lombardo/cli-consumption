@@ -351,6 +351,78 @@ def seed_report_database(engine: Engine, *, hostile_project: bool = False) -> No
         ingest_snapshot(engine, snapshot)
 
 
+def seed_total_parity_database(engine: Engine) -> None:
+    """Include a copied response and a renormalized subagent with an open turn."""
+    build = _Builder()
+    stamp = "2026-08-03T23:30:00+00:00"
+    parent, child = (
+        build.conversation(
+            "claude",
+            name,
+            project="parity",
+            machine="local",
+            models=["claude-a"],
+            started_at=stamp,
+            ended_at=stamp,
+        )
+        for name in ("a-parent", "b-child")
+    )
+    closed = build.turn("claude", parent, "closed", started_at=stamp)
+    opened = build.turn("claude", child, "open", started_at=stamp, status="in-progress")
+    undated_call_turn = build.turn("claude", child, "undated-call", started_at=stamp)
+    snapshot = build.snapshot("claude")
+    snapshot.turns[-1]["duration_ms"] = 3_000
+    for conversation, turn in ((parent, closed), (child, opened)):
+        build.call(
+            "claude",
+            conversation,
+            turn_id=turn,
+            timestamp=stamp,
+            model="claude-a",
+            usage=tokens(10),
+        )
+        snapshot.model_calls[-1]["dedup_key"] = "a" * 64
+    build.call(
+        "claude",
+        child,
+        turn_id=undated_call_turn,
+        timestamp=None,
+        model="claude-a",
+        usage=tokens(3),
+    )
+    build.call(
+        "claude",
+        child,
+        turn_id=opened,
+        timestamp=stamp,
+        model="claude-a",
+        usage=tokens(1),
+    )
+    snapshot.subagents.append(
+        {
+            "id": "claude:subagent",
+            "provider": "claude",
+            "source_machine": "local",
+            "parent_thread_id": snapshot.conversations[0]["external_id"],
+            "child_thread_id": snapshot.conversations[1]["external_id"],
+            "status": "in-progress",
+            "created_at_ms": None,
+            "updated_at_ms": None,
+            "agent_role": "worker",
+            "tokens_used": 13,
+        }
+    )
+    ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+    snapshot.conversations[1]["normalization_version"] = 1
+    snapshot.model_calls[-1].update(tokens(7))
+    snapshot.subagents[0]["tokens_used"] = 20
+    ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+    with engine.begin() as connection:
+        connection.execute(
+            update(IngestionRun).values(ingested_at=FIXED_INGESTION_TIME)
+        )
+
+
 def dateless_untimed_snapshots(*, with_dated: bool = True) -> list[Snapshot]:
     """Untimed counters in conversations without any timestamp."""
     build = _Builder()
@@ -501,6 +573,9 @@ FIXED_INGESTION_TIME = "2026-09-01T00:00:00.000000+00:00"
 
 def seed_crosscheck_database(engine: Engine, name: str) -> None:
     """Seed one named database with deterministic ingestion-run timestamps."""
+    if name == "total-parity":
+        seed_total_parity_database(engine)
+        return
     snapshots = {
         "main": report_snapshots,
         "dateless-untimed": dateless_untimed_snapshots,
@@ -526,6 +601,7 @@ CROSSCHECK_CASES: tuple[
     tuple[str, str, str | None, str | None, ReportFilters, dict[str, str], bool], ...
 ] = (
     ("all-activity", "main", None, None, ReportFilters(), {}, False),
+    ("total-parity", "total-parity", None, None, ReportFilters(), {}, False),
     (
         "utc-window",
         "main",

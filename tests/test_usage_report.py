@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import os
 import uuid
@@ -8,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from report_fixtures import (
     CANARY,
@@ -16,12 +18,20 @@ from report_fixtures import (
     render_crosscheck_fixture,
     report_snapshots,
     seed_report_database,
+    seed_total_parity_database,
 )
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
+from typer.testing import CliRunner
 
-from cli_consumption.dashboard import _dashboard_context, _dashboard_snapshot
+from cli_consumption import cli
+from cli_consumption.api import create_app
+from cli_consumption.dashboard import (
+    _dashboard_context,
+    _dashboard_snapshot,
+    build_dashboard_dataset,
+)
 from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import (
     IngestionRun,
@@ -92,6 +102,87 @@ def test_crosscheck_fixture_matches_current_aggregation(tmp_path: Path) -> None:
         assert PATH_CANARY not in serialized
 
 
+@pytest.mark.anyio
+async def test_all_history_totals_match_every_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "parity.sqlite"
+    engine = create_database_engine(database)
+    seed_total_parity_database(engine)
+    runner = CliRunner()
+
+    def invoke(*args: str) -> dict[str, Any]:
+        result = runner.invoke(cli.app, [*args, "--database", str(database), "--json"])
+        assert result.exit_code == 0, result.output
+        return json.loads(result.stdout)
+
+    expected = (3, 20)
+    output = tmp_path / "exports"
+    invoke("export", "--csv", "--output", str(output))
+    with (output / "model_calls.csv").open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert (len(rows), sum(int(row["total_tokens"]) for row in rows)) == expected
+    assert all("dedup_key" not in row for row in rows)
+
+    def report_totals(payload: dict[str, Any]) -> tuple[int, int]:
+        totals = payload["totals"]
+        return totals["calls"], totals["tokens"]["total"]
+
+    for view in ReportView:
+        assert report_totals(invoke("report", view.value, "--by", "model")) == expected
+    filtered = invoke("report", "--model", "claude-a", "--by", "model")
+    assert report_totals(filtered) == expected
+    assert filtered["totals"]["turns"] == 2
+    assert (
+        sum(entry["turns"] for row in filtered["rows"] for entry in row["breakdown"])
+        == 2
+    )
+
+    # Exercise quick's report on the same database with no local sources.
+    monkeypatch.setattr(cli, "_collection_inputs", lambda *_args: ([], []))
+    assert report_totals(invoke("quick")["report"]) == expected
+
+    dashboard = build_dashboard_dataset(engine)
+    html = (output / "dashboard.html").read_text(encoding="utf-8")
+    embedded = html.split("globalThis.__CLI_CONSUMPTION_DATASET__=", 1)[1]
+    assert json.JSONDecoder().raw_decode(embedded)[0] == dashboard
+    fixture = json.loads(CROSSCHECK_FIXTURE.read_text(encoding="utf-8"))
+    parity_case = next(
+        case for case in fixture["cases"] if case["name"] == "total-parity"
+    )
+    assert dashboard["modelCalls"] == parity_case["dataset"]["modelCalls"]
+    assert len(dashboard["subagents"]) == 1
+    assert (
+        parity_case["expected"]["calls"],
+        parity_case["expected"]["totalTokens"],
+    ) == expected
+
+    credential = "parity-reader"
+    app = create_app(engine, read_token=credential)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://collector.test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/reporting/dashboard",
+            json={
+                "version": 1,
+                "profile": "detailed",
+                "window": {"since": None, "until": None},
+                "filters": {},
+            },
+            headers={"Authorization": f"Bearer {credential}"},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert {key: payload[key] for key in dashboard} == dashboard
+    assert CANARY not in response.text
+    assert (
+        "dedup_key" not in response.text
+        and "normalization_version" not in response.text
+    )
+    engine.dispose()
+
+
 def test_daily_report_attributes_semantics_without_inventing_zeroes(
     engine: Engine,
 ) -> None:
@@ -116,11 +207,11 @@ def test_daily_report_attributes_semantics_without_inventing_zeroes(
         6_000,
     )
     assert first.cache_rate == pytest.approx(4_000 / 5_500)
-    # The in-progress turn's call counts as a call but not as tokens.
+    # Open turns contribute the counters their calls already recorded.
     second = rows["2026-08-04"]
     assert (second.calls, second.turns, second.conversations) == (2, 1, 0)
     assert second.tokens is not None
-    assert second.tokens.total == 3_505
+    assert second.tokens.total == 4_505
     assert rows["2026-08-12"].flags == ("conversation-aggregate",)
     assert rows["2026-08-20"].flags == ("context-snapshot",)
     unavailable = rows["2026-08-21"]
@@ -129,12 +220,12 @@ def test_daily_report_attributes_semantics_without_inventing_zeroes(
     assert unavailable.flags == ("tokens-unavailable",)
     assert (unavailable.calls, unavailable.turns) == (1, 1)
     undated = rows[None]
-    assert (undated.conversations, undated.turns, undated.calls) == (1, 1, 0)
+    assert (undated.conversations, undated.turns, undated.calls) == (1, 1, 1)
 
     totals = report.totals
     assert totals.tokens is not None
-    assert totals.tokens.total == 92_505
-    assert (totals.conversations, totals.turns, totals.calls) == (6, 8, 8)
+    assert totals.tokens.total == 171_282
+    assert (totals.conversations, totals.turns, totals.calls) == (6, 8, 9)
     assert totals.flags == (
         "conversation-aggregate",
         "context-snapshot",
@@ -154,7 +245,7 @@ def test_timezone_moves_period_boundaries_and_plain_dates(engine: Engine) -> Non
     assert "2026-08-03" not in paris
     paris_day = paris["2026-08-04"]
     assert paris_day.tokens is not None
-    assert paris_day.tokens.total == 6_000 + 3_505
+    assert paris_day.tokens.total == 6_000 + 4_505
 
     window = parse_report_window("2026-08-04", "2026-08-04", "Europe/Paris")
     assert window.since == datetime(2026, 8, 3, 22, tzinfo=UTC)
@@ -178,7 +269,7 @@ def test_weekly_and_monthly_periods(
 
     assert [row.period for row in report.rows] == periods
     assert report.totals.tokens is not None
-    assert report.totals.tokens.total == 92_505
+    assert report.totals.tokens.total == 171_282
 
 
 def test_window_selects_only_in_window_activity(engine: Engine) -> None:
@@ -193,7 +284,7 @@ def test_window_selects_only_in_window_activity(engine: Engine) -> None:
     # A conversation started before the window is attributed to its first period.
     assert report.rows[0].metrics.conversations == 1
     assert report.totals.tokens is not None
-    assert report.totals.tokens.total == 3_505 + 41_000 + 24_300
+    assert report.totals.tokens.total == 4_505 + 41_000 + 24_300
 
 
 def test_session_view_hides_identifiers_and_orders_sessions(engine: Engine) -> None:
@@ -529,7 +620,7 @@ def _seeded(tmp_path: Path, name: str) -> Engine:
     return engine
 
 
-def test_dateless_untimed_counters_follow_the_dashboard_range(tmp_path: Path) -> None:
+def test_all_history_keeps_dateless_counters(tmp_path: Path) -> None:
     dated = _seeded(tmp_path, "dateless-untimed")
     dateless = _seeded(tmp_path, "all-dateless")
     try:
@@ -539,13 +630,10 @@ def test_dateless_untimed_counters_follow_the_dashboard_range(tmp_path: Path) ->
         dated.dispose()
         dateless.dispose()
 
-    # Ingestion runs and the dated conversation give the dashboard a range, so
-    # dateless conversation-aggregate and context-snapshot counters are excluded.
-    assert (with_range.conversations, with_range.calls) == (1, 0)
-    assert with_range.tokens is not None and with_range.tokens.total == 0
-    # Without any timestamp, the dashboard has no range and keeps every counter.
-    assert (without_range.conversations, without_range.calls) == (3, 2)
-    assert without_range.tokens is not None and without_range.tokens.total == 400
+    assert (with_range.conversations, with_range.calls) == (3, 2)
+    assert with_range.tokens is not None and with_range.tokens.total == 400
+    assert (without_range.conversations, without_range.calls) == (3, 3)
+    assert without_range.tokens is not None and without_range.tokens.total == 450
 
 
 def test_share_safe_selects_on_utc_days_like_the_dashboard(tmp_path: Path) -> None:

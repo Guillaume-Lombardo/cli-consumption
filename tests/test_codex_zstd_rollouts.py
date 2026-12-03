@@ -6,6 +6,7 @@ from hashlib import shake_256
 from pathlib import Path
 
 import pytest
+from click.utils import strip_ansi
 from typer.testing import CliRunner
 
 from cli_consumption.adapters import _codex_zstd, _shared, codex
@@ -69,8 +70,9 @@ def test_invalid_frame_is_discarded_and_reported_without_sensitive_details(
         ],
     )
     assert result.exit_code == 2
-    assert "--strict refused" in result.output
-    assert CANARY not in result.output
+    output = strip_ansi(result.output)
+    assert "--strict refused" in output
+    assert CANARY not in output
 
 
 def test_malformed_json_in_a_valid_frame_uses_normal_rollout_diagnostics(

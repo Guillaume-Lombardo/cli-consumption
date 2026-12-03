@@ -7,7 +7,6 @@ import pytest
 from storage_helpers import read_table
 from typer.testing import CliRunner
 
-from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.adapters.kimi import KimiAdapter
 from cli_consumption.cli import app
@@ -373,8 +372,9 @@ def test_kimi_code_checks_wire_version_and_rejects_symlinked_state(
     target = tmp_path / "outside.json"
     state.rename(target)
     state.symlink_to(target)
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        KimiAdapter().collect([("desktop", tmp_path)])
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert snapshot.malformed_records == 1
+    assert not snapshot.conversations
 
 
 def test_kimi_code_picks_the_more_complete_copy_and_ingests_it_idempotently(

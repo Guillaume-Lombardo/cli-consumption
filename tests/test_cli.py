@@ -14,10 +14,14 @@ import typer
 import uvicorn
 from click.utils import strip_ansi
 from storage_helpers import read_table
+from test_aider_adapter import analytics
 from typer.testing import CliRunner
 
 import cli_consumption.cli as cli_module
-from cli_consumption.adapters._shared import ProviderDataLimitError
+from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSONL_LINE_BYTES,
+    ProviderDataLimitError,
+)
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.adapters.registry import AdapterSpec
 from cli_consumption.cli import app
@@ -126,7 +130,7 @@ def test_collect_classifies_privacy_safe_errors_in_human_and_json_output(
 
     spec = AdapterSpec("synthetic", FailingAdapter, ".synthetic", ("marker",))
     monkeypatch.setattr(cli_module, "resolve_adapter_spec", lambda _: spec)
-    monkeypatch.setattr(cli_module, "has_provider_data", lambda *_: True)
+    monkeypatch.setattr(cli_module, "has_provider_data", lambda *_, **__: True)
     arguments = [
         "collect",
         "--provider",
@@ -1937,6 +1941,49 @@ def test_incremental_strict_staging_has_a_cumulative_byte_limit(
     assert not database.exists()
 
 
+@pytest.mark.parametrize("provider", ["aider", "grok"])
+@pytest.mark.parametrize("all_providers", [False, True])
+def test_collect_refuses_dangling_file_markers_and_keeps_other_sources(
+    tmp_path: Path, provider: str, all_providers: bool
+) -> None:
+    good = tmp_path / "good"
+    if provider == "aider":
+        regular = analytics(good)
+    else:
+        regular = good / "sessions" / "workspace" / "session" / "summary.json"
+        regular.parent.mkdir(parents=True)
+        regular.write_bytes(b'{"info":{"id":"grok-1"}}')
+    bad = tmp_path / "PRIVATE_PATH_CANARY"
+    marker = bad / regular.relative_to(good)
+    marker.parent.mkdir(parents=True)
+    marker.symlink_to(tmp_path / "missing")
+    # Inspecting another provider's nested marker must not abort detection.
+    (good / ".crush").symlink_to(".crush", target_is_directory=True)
+    result = runner.invoke(
+        app,
+        [
+            "collect",
+            "--provider",
+            "all" if all_providers else provider,
+            "--source",
+            f"bad={bad}",
+            "--source",
+            f"good={good}",
+            "--database",
+            str(tmp_path / "usage.sqlite"),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0
+    ingestion = next(
+        row
+        for row in json.loads(result.stdout)["ingestions"]
+        if row["provider"] == provider
+    )
+    assert (ingestion["written"], ingestion["malformed"]) == (1, 1)
+    assert "PRIVATE_PATH_CANARY" not in result.output
+
+
 def test_incremental_late_limit_failure_reports_committed_batches_privately(
     tmp_path: Path,
     rollout_factory,
@@ -1944,8 +1991,8 @@ def test_incremental_late_limit_failure_reports_committed_batches_privately(
 ) -> None:
     home = tmp_path / "codex"
     rollout_factory(home, "conversation-a")
-    target = home / "sessions" / "conversation-z.jsonl"
-    target.symlink_to(home / "PRIVATE_PATH_CANARY")
+    target = home / "sessions" / "conversation-z-PRIVATE_PATH_CANARY.jsonl"
+    target.write_bytes(b"x" * (MAX_PROVIDER_JSONL_LINE_BYTES + 1))
     database = tmp_path / "partial.sqlite"
     monkeypatch.setattr(
         "cli_consumption.adapters.codex.INCREMENTAL_CANDIDATES_PER_BATCH", 1
@@ -1977,6 +2024,48 @@ def test_incremental_late_limit_failure_reports_committed_batches_privately(
     engine = create_database_engine(database)
     assert len(read_table(engine, "conversations")) == 1
     engine.dispose()
+
+
+def test_collect_skips_an_inaccessible_parent_during_file_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "grok"
+    sessions = home / "sessions" / "workspace"
+    hidden = sessions / "PRIVATE_PATH_CANARY"
+    visible = sessions / "visible"
+    for session in (hidden, visible):
+        session.mkdir(parents=True)
+        (session / "summary.json").write_bytes(b'{"info":{"id":"grok-1"}}')
+
+    original = Path.lstat
+
+    def deny_hidden_file(path: Path):
+        if path == hidden / "summary.json":
+            raise PermissionError(f"Cannot search {hidden}")
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", deny_hidden_file)
+    result = runner.invoke(
+        app,
+        [
+            "collect",
+            "--provider",
+            "all",
+            "--source",
+            f"machine={home}",
+            "--database",
+            str(tmp_path / "usage.sqlite"),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0
+    grok = next(
+        row
+        for row in json.loads(result.stdout)["ingestions"]
+        if row["provider"] == "grok"
+    )
+    assert (grok["written"], grok["malformed"]) == (1, 0)
+    assert "PRIVATE_PATH_CANARY" not in result.output
 
 
 def test_incremental_collection_preserves_existing_subagent_scope(

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     digest_records,
     ensure_provider_sqlite_fields,
@@ -16,6 +17,7 @@ from cli_consumption.adapters._shared import (
     new_turn,
     open_provider_sqlite,
     project,
+    provider_file_present,
     timestamp,
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
@@ -37,9 +39,13 @@ class AmazonQAdapter:
         duplicates = malformed = 0
         for machine, home in sources:
             database = budget.candidate(home / "data.sqlite3")
-            if not database.is_file():
+            if not provider_file_present(database):
                 raise ValueError(f"Missing Amazon Q Developer CLI database: {database}")
-            rows, invalid = _read_database(database, budget)
+            try:
+                rows, invalid = _read_database(database, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             for directory, state in rows:
                 external_id = label(state.get("conversation_id"))

@@ -22,6 +22,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Align all-history terminal, dashboard, and model-call CSV totals, including tokens
   already recorded in open turns and calls with no timestamp.
 
+- Skip non-regular provider files, including FIFOs and direct symlinks, so regular
+  files can still be collected.
 - Recollect available transcripts to refresh stored usage when an adapter's
   normalization changes. This applies the Qwen reasoning and Claude replicated-call
   fixes to existing databases while keeping history for expired transcripts.

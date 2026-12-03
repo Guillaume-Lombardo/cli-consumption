@@ -14,7 +14,9 @@ from cli_consumption.adapters._shared import (
     SAFE_BASIC_LABEL as SAFE_LABEL,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
+    glob_provider_files,
     iter_bounded_jsonl_bytes,
     read_json,
 )
@@ -54,7 +56,9 @@ class GrokAdapter:
             sessions = home / "sessions"
             if not sessions.is_dir():
                 raise ValueError(f"Missing Grok Build sessions directory: {sessions}")
-            for path in budget.sorted_paths(sessions.glob("*/*/summary.json")):
+            for path in budget.sorted_paths(
+                glob_provider_files(sessions, "*/*/summary.json")
+            ):
                 summary = _read_object(path, budget)
                 if summary is None:
                     malformed += 1
@@ -488,7 +492,7 @@ def _finish_turn(turn: dict[str, Any], timestamp: datetime | None) -> None:
 def _read_object(path: Path, budget: ProviderInputBudget) -> dict[str, Any] | None:
     try:
         value = read_json(path, budget)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, ProviderFileTypeError, json.JSONDecodeError, UnicodeDecodeError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -514,8 +518,10 @@ def _read_jsonl(
                 records.append(record)
             else:
                 malformed += 1
+    except ProviderFileTypeError:
+        malformed += 1
     except OSError:
-        return records, malformed, digest.hexdigest()
+        pass
     return records, malformed, digest.hexdigest()
 
 

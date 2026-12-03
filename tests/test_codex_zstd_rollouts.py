@@ -337,7 +337,11 @@ def test_fifo_substituted_at_open_is_refused_without_blocking(
     with pytest.raises(
         ProviderDataLimitError, match=r"^provider_file_type_not_allowed$"
     ):
-        CodexAdapter().collect([("test", tmp_path)])
+        list(
+            iter_rollout_zstd_lines(path, ProviderInputBudget())
+            if suffix.endswith(".zst")
+            else _shared.iter_bounded_jsonl_bytes(path)
+        )
 
 
 @pytest.mark.parametrize("suffix", [".jsonl", ".jsonl.zst"])
@@ -350,8 +354,12 @@ def test_a_symlinked_rollout_is_refused(tmp_path: Path, suffix: str) -> None:
 
     adapter = CodexAdapter()
     sources = [("test", tmp_path)]
-    code = r"^provider_file_symlink_not_allowed$"
-    with pytest.raises(ProviderDataLimitError, match=code):
-        adapter.collect(sources)
-    with pytest.raises(ProviderDataLimitError, match=code):
-        list(adapter.collect_incrementally(sources))
+    (sessions / "good.jsonl").write_bytes(META)
+    snapshots = [
+        adapter.collect(sources),
+        *(batch.snapshot for batch in adapter.collect_incrementally(sources)),
+    ]
+    for snapshot in snapshots:
+        assert snapshot.malformed_records == 1
+        assert [row["external_id"] for row in snapshot.conversations] == ["recoverable"]
+        assert CANARY not in json.dumps(snapshot.to_dict())

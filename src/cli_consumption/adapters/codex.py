@@ -28,9 +28,11 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters._shared import (
     ProviderFileDisappearedError,
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
     open_provider_sqlite,
+    provider_file_present,
 )
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.copy_rank import snapshot_copy_rank
@@ -344,9 +346,12 @@ class CodexAdapter:
         )
         snapshot = _merge_rollouts(self.name, selected, duplicates, discovery_malformed)
         for machine, codex_home in sources:
-            snapshot.subagents.extend(
-                self._read_subagents(codex_home / "state_5.sqlite", machine, budget)
-            )
+            try:
+                snapshot.subagents.extend(
+                    self._read_subagents(codex_home / "state_5.sqlite", machine, budget)
+                )
+            except ProviderFileTypeError:
+                snapshot.malformed_records += 1
         return snapshot
 
     def collect_incrementally(
@@ -386,7 +391,7 @@ class CodexAdapter:
         source_machine: str,
         budget: ProviderInputBudget,
     ) -> list[dict[str, Any]]:
-        if not budget.candidate(state_path).is_file():
+        if not provider_file_present(budget.candidate(state_path)):
             return []
         manager = open_provider_sqlite(state_path, budget)
         connection = manager.__enter__()
@@ -467,7 +472,7 @@ class CodexAdapter:
                 budget.item()
             try:
                 rollout = _load_candidate(candidate, budget, plain_reads)
-            except InvalidCompressedRollout:
+            except (InvalidCompressedRollout, ProviderFileTypeError):
                 malformed += 1
                 continue
             if rollout is None:

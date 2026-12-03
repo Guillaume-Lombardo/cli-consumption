@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
+    glob_provider_files,
     iter_bounded_jsonl_bytes,
     open_provider_sqlite,
 )
@@ -77,7 +79,13 @@ class CursorAdapter:
             if projects.is_dir():
                 pattern = "*/agent-transcripts/*/*.jsonl"
                 for path in budget.sorted_paths(projects.glob(pattern)):
-                    candidate, invalid = _read_transcript(path, machine, metas, budget)
+                    try:
+                        candidate, invalid = _read_transcript(
+                            path, machine, metas, budget
+                        )
+                    except ProviderFileTypeError:
+                        malformed += 1
+                        continue
                     malformed += invalid
                     if candidate is None:
                         continue
@@ -327,7 +335,7 @@ def _read_metas(
         return {}, 0
     result: dict[str, _Meta] = {}
     malformed = 0
-    for path in budget.sorted_paths(chats.glob("*/*/store.db")):
+    for path in budget.sorted_paths(glob_provider_files(chats, "*/*/store.db")):
         meta, invalid = _read_meta(path, budget)
         malformed += invalid
         if meta is None:
@@ -354,7 +362,7 @@ def _read_meta(path: Path, budget: ProviderInputBudget) -> tuple[_Meta | None, i
             ).fetchone()
         finally:
             manager.__exit__(None, None, None)
-    except (OSError, sqlite3.DatabaseError):
+    except (OSError, ProviderFileTypeError, sqlite3.DatabaseError):
         return None, 1
     if row is None or not isinstance(row[0], str):
         return None, 1

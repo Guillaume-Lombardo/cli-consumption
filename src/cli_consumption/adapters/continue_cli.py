@@ -22,6 +22,7 @@ from cli_consumption.adapters._shared import (
     SAFE_BASIC_LABEL as SAFE_LABEL,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     read_bounded_bytes,
 )
@@ -118,7 +119,11 @@ class ContinueAdapter:
         for machine, path in candidates:
             if path.name == "sessions.json":
                 continue
-            candidate, invalid = _read_session(path, machine, budget)
+            try:
+                candidate, invalid = _read_session(path, machine, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             if candidate is None:
                 continue

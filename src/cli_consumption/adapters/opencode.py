@@ -12,9 +12,11 @@ from typing import Any
 
 from cli_consumption.adapters._shared import (
     MAX_PROVIDER_SQLITE_FIELD_BYTES,
+    ProviderFileTypeError,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
     open_provider_sqlite,
+    provider_file_present,
 )
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
@@ -98,9 +100,13 @@ class OpenCodeAdapter:
         duplicates = malformed = 0
         for machine, home in sources:
             database = budget.candidate(home / "opencode.db")
-            if not database.is_file():
+            if not provider_file_present(database):
                 raise ValueError(f"Missing OpenCode database: {database}")
-            conversations, invalid = _read_database(database, machine, budget)
+            try:
+                conversations, invalid = _read_database(database, machine, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             for candidate in conversations:
                 previous = selected.get(candidate.external_id)

@@ -234,6 +234,45 @@ winning records remain between files. Candidate construction shares the remainin
 snapshot record capacity, and replacing a duplicate releases its previous records.
 Individual file, line, and aggregate actual-read limits still apply.
 
+Codex reports each response in an `event_msg` `token_count` whose
+`info.last_token_usage` is that response's usage and whose `info.total_token_usage`
+accumulates every response of the thread. At commits `2f761ae` and `b5f14a1`, three
+paths write a token count that is not new usage. A legacy `/fork`
+(`ForkPersistence::Copied`) copies the parent's rollout items, token counts and turn
+identifiers included, into the child rollout under new line timestamps, and seeds the
+child's cumulative usage from the last copied token count. Rate-limit updates
+(`update_rate_limits`) re-emit the current usage. Compactions
+(`recompute_token_usage`) re-emit the unchanged cumulative usage with a context-size
+estimate as `last_token_usage.total_tokens`. Paginated forks reference the parent
+through `session_meta.history_base` instead of copying it, and paginated subagents copy
+an inherited prefix that ends before `subagent_history_start_ordinal`.
+
+Every Codex model call therefore carries a `dedup_key`
+([ADR 0010](decisions/0010-replicated-model-call-deduplication.md)): a SHA-256 digest
+of `codex`, the turn identifier active when the cumulative usage first reached its
+value, and the six cumulative counters (`input_tokens`, `cached_input_tokens`,
+`cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`,
+`total_tokens`). A token count that repeats the previous cumulative usage of its
+rollout takes the key of the call it repeats, even across a turn boundary. Without a
+valid turn identifier the conversation identifier anchors the key, so such calls are
+deduplicated within their rollout only. A missing or entirely invalid
+`total_token_usage` leaves the key null and the call is always counted. Copies keep
+turn identifiers and cumulative usage, so a fork, a fork of a fork, and a compressed
+or plain copy share keys with the original. Content, line timestamps, `session_id`,
+`forked_from_id`, `subagent_history_start_ordinal`, `history_base`, and line `ordinal`
+are not used for the key. Stored calls are unchanged: reporting keeps the earliest
+copy, and a subagent's `tokens_used` loses only the responses its child conversation
+inherited from another conversation, because Codex's thread counter
+(`threads.tokens_used`, the last cumulative `total_tokens`) never includes a
+re-emission.
+
+On the codex-dev store (Codex CLI 0.172.0, checked on 2026-12-03 by field names and
+counters only), 1,905 rollouts (342 plain, 1,563 compressed) hold 200,746 token counts
+with usage, and 4,456 of them repeat the previous cumulative usage: 3,849 with the
+same last usage and 607 compaction estimates. All 249 forked rollouts are paginated
+subagents with `subagent_history_start_ordinal`; 200 copy the parent's `session_meta`
+on their second line, and none copies a token count. No rollout uses `history_base`.
+
 Codex additionally exposes provider-reported turn duration and TTFT, model context
 window samples, bounded reasoning/collaboration/service-tier labels, timestamped
 compactions, technical work-item categories and durations, and local thread-spawn

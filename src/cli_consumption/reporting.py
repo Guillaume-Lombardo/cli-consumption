@@ -292,6 +292,9 @@ def replicated_calls(
     ID, then call ID; untimed calls sort last. Ownership spans every stored call,
     independent of any report filter, so a copy is never counted even when its
     owner falls outside the selection. Calls with a null key are never replicas.
+
+    ``inherited`` marks the earliest copy of a key within a conversation that does
+    not own the key: the usage that conversation received from another one.
     """
     call = ModelCall.__table__
     shared = (
@@ -300,6 +303,12 @@ def replicated_calls(
         .group_by(call.c.dedup_key)
         .having(func.count() > 1)
     )
+    owner_order = (
+        case((call.c.timestamp.is_(None), 1), else_=0),
+        _binary_order(connection, call.c.timestamp),
+        _binary_order(connection, call.c.conversation_id),
+        _binary_order(connection, call.c.id),
+    )
     ranked = (
         select(
             call.c.id,
@@ -307,16 +316,17 @@ def replicated_calls(
             call.c.turn_id,
             *(call.c[column] for column in COUNTER_TOKEN_COLUMNS),
             func.row_number()
-            .over(
-                partition_by=call.c.dedup_key,
-                order_by=(
-                    case((call.c.timestamp.is_(None), 1), else_=0),
-                    _binary_order(connection, call.c.timestamp),
-                    _binary_order(connection, call.c.conversation_id),
-                    _binary_order(connection, call.c.id),
-                ),
-            )
+            .over(partition_by=call.c.dedup_key, order_by=owner_order)
             .label("copy_rank"),
+            func.first_value(call.c.conversation_id)
+            .over(partition_by=call.c.dedup_key, order_by=owner_order)
+            .label("owner_conversation_id"),
+            func.row_number()
+            .over(
+                partition_by=(call.c.dedup_key, call.c.conversation_id),
+                order_by=owner_order,
+            )
+            .label("conversation_copy_rank"),
         )
         .where(call.c.dedup_key.in_(shared))
         .subquery(f"{name}_ranked")
@@ -327,6 +337,10 @@ def replicated_calls(
             ranked.c.conversation_id,
             ranked.c.turn_id,
             *(ranked.c[column] for column in COUNTER_TOKEN_COLUMNS),
+            and_(
+                ranked.c.owner_conversation_id != ranked.c.conversation_id,
+                ranked.c.conversation_copy_rank == 1,
+            ).label("inherited"),
         )
         .where(ranked.c.copy_rank > 1)
         .subquery(name)
@@ -387,6 +401,9 @@ def _deduplicated_statement(
             .where(
                 child.c.provider == subagent.c.provider,
                 child.c.external_id == subagent.c.child_thread_id,
+                # A thread counter holds each response the child inherited from
+                # another conversation once, and never a re-emission of a call.
+                replicas.c.inherited,
             )
             .scalar_subquery()
         )

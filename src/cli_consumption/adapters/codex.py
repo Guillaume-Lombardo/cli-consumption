@@ -559,6 +559,9 @@ class CodexAdapter:
             "context_window_tokens": None,
         }
         settings_by_turn: dict[str, dict[str, str | int | None]] = {}
+        # Cumulative usage of the previous token count and the key it received.
+        previous_usage: tuple[int | None, ...] | None = None
+        previous_key: str | None = None
 
         for event in events:
             timestamp = parse_timestamp(event.get("timestamp"))
@@ -696,6 +699,21 @@ class CodexAdapter:
                 usage = info.get("last_token_usage") if isinstance(info, dict) else None
                 if not isinstance(usage, dict):
                     continue
+                cumulative = _cumulative_usage(info.get("total_token_usage"))
+                if cumulative is None:
+                    dedup_key = None
+                elif cumulative == previous_usage:
+                    # A token count that does not advance the cumulative usage
+                    # re-emits the previous call (rate-limit update, compaction).
+                    dedup_key = previous_key
+                else:
+                    dedup_key = _dedup_key(
+                        ("turn", active_turn_id)
+                        if active_turn_id
+                        else ("conversation", conversation_id),
+                        cumulative,
+                    )
+                previous_usage, previous_key = cumulative, dedup_key
                 call_sequence += 1
                 tokens = _usage_tokens(usage)
                 _accumulate_tokens(totals, tokens)
@@ -712,6 +730,7 @@ class CodexAdapter:
                         "timestamp": _iso(timestamp),
                         "model": active_model or "unknown",
                         **tokens,
+                        "dedup_key": dedup_key,
                     }
                 )
                 context_window = _positive_integer_or_none(
@@ -799,6 +818,43 @@ class CodexAdapter:
                 **totals,
             }
         )
+
+
+CUMULATIVE_USAGE_FIELDS = (
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_write_input_tokens",
+    "output_tokens",
+    "reasoning_output_tokens",
+    "total_tokens",
+)
+
+
+def _cumulative_usage(value: object) -> tuple[int | None, ...] | None:
+    """Return the thread's cumulative usage counters reported by a token count.
+
+    Codex adds each response's usage to ``total_token_usage``, so the counters
+    identify the response that first reached them within its thread lineage.
+    """
+    if not isinstance(value, dict):
+        return None
+    counters = tuple(
+        _integer_or_none(value.get(field)) for field in CUMULATIVE_USAGE_FIELDS
+    )
+    return None if all(counter is None for counter in counters) else counters
+
+
+def _dedup_key(anchor: tuple[str, str], cumulative: tuple[int | None, ...]) -> str:
+    """Digest one Codex response for reporting-time deduplication (ADR 0010).
+
+    Copied rollout history keeps its turn identifiers and cumulative usage, so
+    every copy of a response shares the key while no raw identifier is emitted.
+    ``anchor`` is the turn that produced the response, or the conversation when
+    the rollout does not identify the turn.
+    """
+    # JSON keeps the encoding unambiguous whatever characters the identifiers hold.
+    payload = json.dumps(["codex", *anchor, *cumulative], ensure_ascii=True)
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def _usage_tokens(usage: dict[str, Any]) -> dict[str, int]:

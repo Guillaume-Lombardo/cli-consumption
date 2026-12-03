@@ -3,7 +3,7 @@
 ## Status
 
 Accepted on 2026-10-09 by the maintainer. Implemented by G1L-642 with snapshot schema 3
-and database revision `0009`.
+and database revision `0009`. Extended to Codex by G1L-880 without a schema change.
 
 ## Context
 
@@ -34,6 +34,10 @@ ownership between conversations after the fact would break idempotent replacemen
   than from stored conversation counters whenever the provider can replicate calls.
 - Claude Code sidechain replays that repeat a parent message identifier are dropped by
   the adapter before storage, because they are never independent usage.
+- A subagent's provider counter loses, for each key its child conversation holds but
+  does not own, the tokens of the child's earliest copy of that key: the usage the
+  child inherited from another conversation. Copies of a key the child owns are
+  re-emissions, which a cumulative provider counter never includes.
 
 ## Consequences
 
@@ -58,3 +62,13 @@ longer serve as the authoritative total for replicating providers.
   replacing the conversation, and never changes an existing key.
 - Snapshot extraction transfers every stored copy with its key, so a central collector
   applies the same choice.
+- Codex keys each token count from the turn identifier active when the thread's
+  cumulative usage (`total_token_usage`) first reached its value, plus the six
+  cumulative counters. Legacy forks copy token counts with their turn identifiers and
+  new line timestamps, and seed the child's cumulative usage; rate-limit updates and
+  compactions re-emit the unchanged cumulative usage. A token count repeating the
+  previous cumulative usage of its rollout takes the key of the call it repeats.
+  Without a turn identifier the conversation identifier anchors the key; without
+  cumulative counters the key is null. Within one rollout the original precedes its
+  re-emissions, and a parent's response precedes its forked copies, so the earliest
+  copy is the response itself.

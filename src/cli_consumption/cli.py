@@ -911,7 +911,7 @@ def export_command(
         bool,
         typer.Option(
             "--csv/--no-csv",
-            help="Also write detailed normalized SQL tables as CSV files.",
+            help="Also write CSV tables with all rows of each selected conversation.",
         ),
     ] = False,
     share_safe: Annotated[

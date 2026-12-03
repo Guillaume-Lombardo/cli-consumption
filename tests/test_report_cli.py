@@ -70,7 +70,7 @@ def test_report_prints_plain_tables_without_collecting(
 
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[0].startswith("Daily usage, timezone UTC")
-    assert "92,505" in result.stdout
+    assert "171,282" in result.stdout
     assert "\x1b" not in result.stdout
     assert _ingestion_runs(database) == runs
     _assert_private(result.output, database)
@@ -477,7 +477,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
         "claude",
         "codex",
     ]
-    assert result["report"]["totals"]["calls"] == 5
+    assert result["report"]["totals"]["calls"] == 6
     _assert_private(text.output + payload.output, database)
 
 

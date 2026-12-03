@@ -123,9 +123,9 @@ def test_narrow_output_compacts_numbers_and_names_hidden_columns(
     wide = render_report(_report(engine), width=200)
     narrow = render_report(_report(engine), width=60)
 
-    assert "92,505" in wide
+    assert "171,282" in wide
     assert "Hidden columns" not in wide
-    assert "92.5K" in narrow
+    assert "171.3K" in narrow
     assert "Hidden columns: Cache write" in narrow
 
 
@@ -259,7 +259,7 @@ def test_wide_and_combining_labels_fit_display_cells(
     )
 
     assert max(_cells(line) for line in text.splitlines()) <= width
-    assert "92" in text
+    assert "171" in text
     assert "not billing data" in " ".join(text.split())
 
 

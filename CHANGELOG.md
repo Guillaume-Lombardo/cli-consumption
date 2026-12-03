@@ -6,6 +6,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
 ### Added
 
 - The `kimi` provider now collects Kimi Code 2.x model calls, tokens, turns, tools,
@@ -32,6 +34,21 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   appear as separate conversations.
 - Grok turns closed as interrupted on session reopen are marked aborted without an
   inflated duration.
+- Claude Code collection now includes subagent transcripts under
+  `<session>/subagents/` and legacy `agent-*.jsonl` files as separate conversations
+  linked to their parent session. Their tokens were previously ignored, and a legacy
+  agent file could replace its parent session during duplicate selection. Sidechain
+  replays of parent responses are not counted twice.
+- Claude Code collection now counts reasoning tokens from
+  `output_tokens_details.thinking_tokens` as a bounded subset of output, records each
+  advisor sub-inference from `usage.iterations` as its own model call under the
+  advisor model, and keeps the provider-reported one-hour cache-write share. Advisor
+  tokens were previously ignored. Already stored conversations are recounted only when
+  a more complete copy of their transcript is collected.
+- Claude Code and Codex collection now reads each provider file once instead of twice,
+  so the aggregate 512 MiB read limit applies to the actual store size and the
+  selected copy is no longer parsed a second time. Only the normalized records of the
+  most complete copy of each conversation are retained between files.
 
 ### Changed
 
@@ -69,24 +86,6 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from the Tailwind build toolchain. Rebuild the bundled dashboard runtime.
 - Refresh vulnerable urllib3 and virtualenv development dependencies in the Python
   lockfile.
-
-### Fixed
-
-- Claude Code collection now includes subagent transcripts under
-  `<session>/subagents/` and legacy `agent-*.jsonl` files as separate conversations
-  linked to their parent session. Their tokens were previously ignored, and a legacy
-  agent file could replace its parent session during duplicate selection. Sidechain
-  replays of parent responses are not counted twice.
-- Claude Code collection now counts reasoning tokens from
-  `output_tokens_details.thinking_tokens` as a bounded subset of output, records each
-  advisor sub-inference from `usage.iterations` as its own model call under the
-  advisor model, and keeps the provider-reported one-hour cache-write share. Advisor
-  tokens were previously ignored. Already stored conversations are recounted only when
-  a more complete copy of their transcript is collected.
-- Claude Code and Codex collection now reads each provider file once instead of twice,
-  so the aggregate 512 MiB read limit applies to the actual store size and the
-  selected copy is no longer parsed a second time. Only the normalized records of the
-  most complete copy of each conversation are retained between files.
 
 ## [0.4.5] - 2026-09-11
 
@@ -291,7 +290,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Refreshed the provider guide for the first minor release ([#26]).
 
-[Unreleased]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.4.5...v0.5.0
 [0.4.5]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.4.2...v0.4.3

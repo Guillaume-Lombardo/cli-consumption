@@ -289,9 +289,10 @@ def replicated_calls(
     """Select model calls that copy an earlier call with the same ``dedup_key``.
 
     The owner of a key is its earliest call by timestamp, then stable conversation
-    ID, then call ID; untimed calls sort last. Ownership spans every stored call,
-    independent of any report filter, so a copy is never counted even when its
-    owner falls outside the selection. Calls with a null key are never replicas.
+    ID, then call sequence, then call ID; untimed calls sort last. Ownership spans
+    every stored call, independent of any report filter, so a copy is never counted
+    even when its owner falls outside the selection. Calls with a null key are
+    never replicas.
 
     ``inherited`` marks the earliest copy of a key within a conversation that does
     not own the key: the usage that conversation received from another one.
@@ -307,6 +308,8 @@ def replicated_calls(
         case((call.c.timestamp.is_(None), 1), else_=0),
         _binary_order(connection, call.c.timestamp),
         _binary_order(connection, call.c.conversation_id),
+        # Copies within a conversation keep their order at an equal timestamp.
+        call.c.sequence,
         _binary_order(connection, call.c.id),
     )
     ranked = (

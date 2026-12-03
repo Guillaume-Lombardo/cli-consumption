@@ -27,8 +27,8 @@ ownership between conversations after the fact would break idempotent replacemen
 - Ingestion stores every observed copy unchanged, so it stays idempotent and
   independent of order.
 - Reporting, exports, and dashboards count one call per non-null `dedup_key`: the
-  earliest by timestamp, then by stable conversation identifier, using a window
-  function that works on SQLite and PostgreSQL. Calls with a null key are always
+  earliest by timestamp, then by stable conversation identifier and call sequence,
+  using a window function that works on SQLite and PostgreSQL. Calls with a null key are always
   counted.
 - Token totals shown for a conversation derive from its owned model calls rather
   than from stored conversation counters whenever the provider can replicate calls.
@@ -68,7 +68,8 @@ longer serve as the authoritative total for replicating providers.
   new line timestamps, and seed the child's cumulative usage; rate-limit updates and
   compactions re-emit the unchanged cumulative usage. A token count repeating the
   previous cumulative usage of its rollout takes the key of the call it repeats.
-  Without a turn identifier the conversation identifier anchors the key; without
-  cumulative counters the key is null. Within one rollout the original precedes its
+  Without a turn identifier the session identifier anchors the key; without it, or
+  without a valid cumulative `total_tokens`, the key is null. Absent counters count
+  as zero, Codex's serialization default. Within one rollout the original precedes its
   re-emissions, and a parent's response precedes its forked copies, so the earliest
   copy is the response itself.

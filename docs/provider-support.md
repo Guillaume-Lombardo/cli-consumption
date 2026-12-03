@@ -254,9 +254,13 @@ value, and the six cumulative counters (`input_tokens`, `cached_input_tokens`,
 `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`,
 `total_tokens`). A token count that repeats the previous cumulative usage of its
 rollout takes the key of the call it repeats, even across a turn boundary. Without a
-valid turn identifier the conversation identifier anchors the key, so such calls are
-deduplicated within their rollout only. A missing or entirely invalid
-`total_token_usage` leaves the key null and the call is always counted. Copies keep
+valid turn identifier the `session_meta.id` anchors the key, so such calls are
+deduplicated within their rollout only; a rollout without that identifier leaves the
+key null. An absent counter counts as Codex's serialization default, zero, because a
+copy may write `cache_write_input_tokens` where its source omitted it. A missing or
+invalid cumulative `total_tokens` leaves the key null and the call is always counted.
+Within one conversation, copies at the same timestamp keep their rollout order, so a
+re-emission never owns its response. Copies keep
 turn identifiers and cumulative usage, so a fork, a fork of a fork, and a compressed
 or plain copy share keys with the original. Content, line timestamps, `session_id`,
 `forked_from_id`, `subagent_history_start_ordinal`, `history_base`, and line `ordinal`
@@ -272,6 +276,14 @@ with usage, and 4,456 of them repeat the previous cumulative usage: 3,849 with t
 same last usage and 607 compaction estimates. All 249 forked rollouts are paginated
 subagents with `subagent_history_start_ordinal`; 200 copy the parent's `session_meta`
 on their second line, and none copies a token count. No rollout uses `history_base`.
+
+Known limits: a paginated fork seeds its cumulative usage from the parent without
+copying the token count that set it, so a rate-limit update before the fork's first
+response would be counted as a new call; detecting it needs the parent's rollout,
+which a single rollout does not reference by usage. No such fork exists on the
+surveyed store. Ownership follows line timestamps, so clock skew between machines that
+places a forked copy before its original still counts the response once, but exempts
+the child's inherited copy from the subagent counter subtraction.
 
 Codex additionally exposes provider-reported turn duration and TTFT, model context
 window samples, bounded reasoning/collaboration/service-tier labels, timestamped

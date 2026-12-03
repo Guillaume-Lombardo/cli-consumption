@@ -597,8 +597,8 @@ def test_malformed_adversarial_and_unidentified_token_counts(
                 "info": {
                     "total_token_usage": {
                         "input_tokens": "1",
-                        "output_tokens": 3,
-                        "total_tokens": True,
+                        "output_tokens": True,
+                        "total_tokens": 3,
                     },
                     "last_token_usage": _usage(9),
                 },
@@ -688,3 +688,66 @@ def test_keys_never_reach_reports_exports_or_dashboards(tmp_path: Path) -> None:
     assert report["totals"]["tokens"]["total"] == dashboard_total
     assert dashboard_total == _expected(SCENARIOS["all"][1])
     assert report["totals"]["calls"] == len(SCENARIOS["all"][1])
+
+
+def test_a_cumulative_usage_needs_a_total_and_defaults_absent_counters() -> None:
+    cumulative = codex_module._cumulative_usage
+    assert cumulative({"cached_input_tokens": 0}) is None
+    assert cumulative({"output_tokens": 3, "total_tokens": True}) is None
+    assert cumulative(_usage(101)) == cumulative(
+        {**_usage(101), "cache_write_input_tokens": 0}
+    )
+
+
+def test_a_fork_that_writes_omitted_counters_shares_keys(
+    tmp_path: Path, database
+) -> None:
+    home = tmp_path / "codex"
+    lineage = _lineage()
+    child = lineage["child"]
+    # A newer release serializes the counter its source rollout omitted.
+    child.events = json.loads(json.dumps(child.events))
+    for event in child.events:
+        if event["payload"].get("type") == "token_count":
+            event["payload"]["info"]["total_token_usage"][
+                "cache_write_input_tokens"
+            ] = 0
+    _write(home, lineage["parent"])
+    _write(home, child, compressed=True)
+    with database() as engine:
+        ingest_snapshot(engine, CodexAdapter().collect([("laptop", home)]))
+        _assert_counted_once(engine, ("r1", "r2", "r3"))
+
+
+def test_a_re_emission_at_the_same_instant_never_owns_its_response(
+    tmp_path: Path, database
+) -> None:
+    home = tmp_path / "codex"
+    # Ten calls, so call identifiers no longer sort as their sequence.
+    rollout = Rollout("parent").turn("turn-1", *("r1",) * 9, compact=True)
+    counts = [
+        event
+        for event in rollout.events
+        if event["payload"].get("type") == "token_count"
+    ]
+    counts[-1]["timestamp"] = counts[-2]["timestamp"]
+    _write(home, rollout)
+    with database() as engine:
+        ingest_snapshot(engine, CodexAdapter().collect([("laptop", home)]))
+        _assert_counted_once(engine, ("r1",) * 9)
+
+
+def test_a_rollout_without_an_identifier_never_anchors_a_key(tmp_path: Path) -> None:
+    home = tmp_path / "codex"
+    rollout = Rollout("parent")
+    del rollout.events[0]["payload"]["id"]
+    rollout.response("r1")
+    rollout.turn("turn-1", "r2")
+    _write(home, rollout)
+    calls = sorted(
+        CodexAdapter().collect([("laptop", home)]).model_calls,
+        key=lambda call: call["sequence"],
+    )
+    assert calls[0]["conversation_id"].startswith("codex:content-")
+    assert calls[0]["dedup_key"] is None
+    assert calls[1]["dedup_key"] is not None

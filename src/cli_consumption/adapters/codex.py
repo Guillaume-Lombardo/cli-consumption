@@ -522,7 +522,7 @@ class CodexAdapter:
             ),
             {},
         )
-        conversation_id = next(
+        session_id = next(
             (
                 candidate_id
                 for event in events
@@ -530,8 +530,9 @@ class CodexAdapter:
                 and isinstance((payload := event.get("payload")), dict)
                 and (candidate_id := _safe_dimension(payload.get("id"), 512))
             ),
-            f"content-{digest}",
+            None,
         )
+        conversation_id = session_id or f"content-{digest}"
         record_id = f"codex:{conversation_id}"
         project, project_source = infer_project(metadata, mappings)
         timestamps = [
@@ -706,13 +707,13 @@ class CodexAdapter:
                     # A token count that does not advance the cumulative usage
                     # re-emits the previous call (rate-limit update, compaction).
                     dedup_key = previous_key
+                elif active_turn_id:
+                    dedup_key = _dedup_key(("turn", active_turn_id), cumulative)
+                elif session_id:
+                    dedup_key = _dedup_key(("conversation", session_id), cumulative)
                 else:
-                    dedup_key = _dedup_key(
-                        ("turn", active_turn_id)
-                        if active_turn_id
-                        else ("conversation", conversation_id),
-                        cumulative,
-                    )
+                    # A content-derived identifier never anchors a key.
+                    dedup_key = None
                 previous_usage, previous_key = cumulative, dedup_key
                 call_sequence += 1
                 tokens = _usage_tokens(usage)
@@ -834,14 +835,20 @@ def _cumulative_usage(value: object) -> tuple[int | None, ...] | None:
     """Return the thread's cumulative usage counters reported by a token count.
 
     Codex adds each response's usage to ``total_token_usage``, so the counters
-    identify the response that first reached them within its thread lineage.
+    identify the response that first reached them within its thread lineage. An
+    absent counter takes Codex's serialization default, zero, since a copy may
+    write a field its source omitted. Without a valid total there is no usage.
     """
     if not isinstance(value, dict):
         return None
-    counters = tuple(
-        _integer_or_none(value.get(field)) for field in CUMULATIVE_USAGE_FIELDS
+    *counters, total = CUMULATIVE_USAGE_FIELDS
+    total_tokens = _integer_or_none(value.get(total))
+    if total_tokens is None:
+        return None
+    return (
+        *(_integer_or_none(value.get(field, 0)) for field in counters),
+        total_tokens,
     )
-    return None if all(counter is None for counter in counters) else counters
 
 
 def _dedup_key(anchor: tuple[str, str], cumulative: tuple[int | None, ...]) -> str:

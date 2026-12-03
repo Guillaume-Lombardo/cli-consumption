@@ -16,6 +16,7 @@ jobs:
   typescript-workspace:
     name: TypeScript workspace
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +31,8 @@ jobs:
 
   persistent-dashboard:
     name: persistent dashboard
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
@@ -42,7 +44,24 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Read the locked Playwright version
+        id: playwright
+        run: |
+          version="$(npx --no playwright --version)"
+          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
+      - name: Cache Chromium binaries
+        id: chromium-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium system dependencies
+        if: steps.chromium-cache.outputs.cache-hit == 'true'
+        timeout-minutes: 5
+        run: npx --no playwright install-deps chromium
       - name: Install the pinned Chromium browser
+        if: steps.chromium-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
         run: npx playwright install --with-deps chromium
       - name: Build the authenticated dashboard
         run: npm run build:web:source
@@ -54,6 +73,7 @@ jobs:
   quality:
     name: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       TEST_POSTGRESQL_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/cli_consumption_test
     services:
@@ -91,7 +111,8 @@ jobs:
 
   offline-dashboard:
     name: offline dashboard
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,7 +122,24 @@ jobs:
           enable-cache: true
           python-version: "3.14"
       - run: uv sync --locked --all-groups --all-extras
+      - name: Read the locked Playwright version
+        id: playwright
+        run: |
+          version="$(uv run --no-sync playwright --version)"
+          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
+      - name: Cache Chromium binaries
+        id: chromium-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium system dependencies
+        if: steps.chromium-cache.outputs.cache-hit == 'true'
+        timeout-minutes: 5
+        run: uv run --no-sync playwright install-deps chromium
       - name: Install the pinned Chromium browser
+        if: steps.chromium-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
         run: uv run playwright install --with-deps chromium
       - name: Verify the generated dashboards offline
         env:
@@ -111,6 +149,7 @@ jobs:
   compatibility:
     name: compatibility
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     strategy:
@@ -131,6 +170,7 @@ jobs:
   minimum-server-stack:
     name: minimum-server-stack
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

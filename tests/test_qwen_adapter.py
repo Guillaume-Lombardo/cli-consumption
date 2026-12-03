@@ -10,10 +10,12 @@ from storage_helpers import read_table
 from cli_consumption.adapters.qwen import QwenAdapter
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.exporting import export_csv
+from cli_consumption.models import MAX_BIGINT
 from cli_consumption.storage import (
     TABLES,
     create_database_engine,
     ingest_snapshot,
+    validate_snapshot,
 )
 
 CANARY = "qwen privacy canary secret"
@@ -71,8 +73,7 @@ def session(home: Path, *, extra: bool = False) -> Path:
                 "cachedContentTokenCount": 40,
                 "candidatesTokenCount": 20,
                 "thoughtsTokenCount": 5,
-                "toolUsePromptTokenCount": 10,
-                "totalTokenCount": 130,
+                "totalTokenCount": 120,
             },
             message={
                 "role": "model",
@@ -210,11 +211,11 @@ def test_collects_active_branch_usage_tools_context_and_compactions(
     assert conversation["input_tokens"] == 123
     assert conversation["uncached_input_tokens"] == 83
     assert conversation["cached_input_tokens"] == 40
-    assert conversation["output_tokens"] == 30
+    assert conversation["output_tokens"] == 25
     assert conversation["reasoning_output_tokens"] == 5
-    assert conversation["visible_output_tokens"] == 25
-    assert conversation["total_tokens"] == 158
-    assert conversation["unattributed_tokens"] == 5
+    assert conversation["visible_output_tokens"] == 20
+    assert conversation["total_tokens"] == 148
+    assert conversation["unattributed_tokens"] == 0
     assert [turn["status"] for turn in snapshot.turns] == [
         "completed",
         "completed",
@@ -224,6 +225,117 @@ def test_collects_active_branch_usage_tools_context_and_compactions(
     assert snapshot.compaction_events[0]["turn_id"] == ("qwen:qwen-session-1:prompt-2")
     assert CANARY not in json.dumps(snapshot.to_dict())
     assert "discarded-model" not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        pytest.param(
+            {
+                "promptTokenCount": 100,
+                "cachedContentTokenCount": 40,
+                "candidatesTokenCount": 20,
+                "thoughtsTokenCount": 5,
+                "toolUsePromptTokenCount": 10,
+                "totalTokenCount": 135,
+            },
+            (100, 40, 20, 5, 135, 10),
+            id="gemini-separate-reasoning-and-tool-prompts",
+        ),
+        pytest.param(
+            {"promptTokenCount": 100, "candidatesTokenCount": 20},
+            (100, 0, 20, 0, 120, 0),
+            id="no-reasoning",
+        ),
+        pytest.param(
+            {"candidatesTokenCount": 9, "thoughtsTokenCount": 9},
+            (0, 0, 0, 9, 9, 0),
+            id="missing-total-and-all-reasoning",
+        ),
+        pytest.param(
+            {"thoughtsTokenCount": 9, "totalTokenCount": 30},
+            (0, 0, 0, 9, 30, 21),
+            id="partial-breakdown",
+        ),
+        pytest.param(
+            {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 20,
+                "thoughtsTokenCount": 5000,
+                "totalTokenCount": 120,
+            },
+            (100, 0, 0, 20, 120, 0),
+            id="reasoning-exceeds-inclusive-completion",
+        ),
+        pytest.param(
+            {
+                "promptTokenCount": 100,
+                "cachedContentTokenCount": 150,
+                "candidatesTokenCount": 20,
+                "thoughtsTokenCount": 5,
+                "totalTokenCount": 123,
+            },
+            (100, 100, 15, 5, 123, 3),
+            id="ambiguous-remainder-preserved",
+        ),
+        pytest.param(
+            {
+                "promptTokenCount": True,
+                "cachedContentTokenCount": float("inf"),
+                "candidatesTokenCount": -1,
+                "thoughtsTokenCount": {"secret": CANARY},
+                "toolUsePromptTokenCount": CANARY,
+                "totalTokenCount": float("nan"),
+            },
+            (0, 0, 0, 0, 0, 0),
+            id="malformed-counters",
+        ),
+        pytest.param(
+            {
+                "promptTokenCount": MAX_BIGINT - 10,
+                "candidatesTokenCount": MAX_BIGINT + 1,
+                "thoughtsTokenCount": MAX_BIGINT + 2,
+                "totalTokenCount": MAX_BIGINT + 3,
+            },
+            (MAX_BIGINT - 10, 0, 0, 10, MAX_BIGINT, 0),
+            id="oversized-counters",
+        ),
+    ],
+)
+def test_normalizes_usage_breakdowns(
+    tmp_path: Path, usage: dict[str, Any], expected: tuple[int, ...]
+) -> None:
+    path = tmp_path / "projects" / "project" / "chats" / "session.jsonl"
+    path.parent.mkdir(parents=True)
+    records = [
+        _record("user", None, "user", "2026-08-26T10:00:00Z"),
+        _record(
+            "assistant",
+            "user",
+            "assistant",
+            "2026-08-26T10:00:01Z",
+            usageMetadata=usage,
+        ),
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    snapshot = QwenAdapter().collect([("machine", tmp_path)])
+    validate_snapshot(snapshot)
+    input_tokens, cached, visible, reasoning, total, unattributed = expected
+    [conversation] = snapshot.conversations
+    [turn] = snapshot.turns
+    [model_call] = snapshot.model_calls
+    for row in (conversation, turn, model_call):
+        assert row["input_tokens"] == input_tokens
+        assert row["cached_input_tokens"] == cached
+        assert row["uncached_input_tokens"] == input_tokens - cached
+        assert row["cache_write_input_tokens"] == 0
+        assert row["visible_output_tokens"] == visible
+        assert row["reasoning_output_tokens"] == reasoning
+        assert row["output_tokens"] == visible + reasoning
+        assert row["total_tokens"] == total
+        assert row["unattributed_tokens"] == unattributed
+    assert CANARY not in json.dumps(snapshot.to_dict())
 
 
 def test_deduplicates_copies_and_rejects_malformed_records(tmp_path: Path) -> None:
@@ -280,10 +392,13 @@ def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) ->
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
         first = ingest_snapshot(engine, snapshot)
-        second = ingest_snapshot(engine, snapshot)
+        [batch] = QwenAdapter().collect_incrementally([("machine", home)])
+        second = ingest_snapshot(engine, batch.snapshot)
         assert (first.written, first.skipped) == (1, 0)
         assert (second.written, second.skipped) == (0, 1)
         rows = {name: read_table(engine, name) for name in TABLES}
+        assert rows["conversations"][0]["output_tokens"] == 25
+        assert rows["conversations"][0]["total_tokens"] == 148
         assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"
         paths = export_csv(engine, output)

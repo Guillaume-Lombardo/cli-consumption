@@ -187,13 +187,31 @@ def test_report_refuses_a_missing_sqlite_url_without_creating_it(
     missing = tmp_path / f"{CANARY}-missing" / "usage.sqlite"
     missing.parent.mkdir()
     monkeypatch.chdir(missing.parent)
+
+    for url in (f"sqlite:///{missing}", "sqlite:///usage.sqlite?timeout=1"):
+        text = runner.invoke(app, ["report", "--database", url])
+        payload = runner.invoke(app, ["report", "--database", url, "--json"])
+
+        assert text.exit_code == payload.exit_code == 2, url
+        assert json.loads(payload.stdout) == {"error": {"code": "database_not_found"}}
+        _assert_private(text.output + payload.output, missing)
+    assert list(missing.parent.iterdir()) == []
+
+
+def test_report_refuses_sqlite_uri_filenames_without_creating_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / f"{CANARY}-uri"
+    directory.mkdir()
+    monkeypatch.chdir(directory)
     urls = [
-        f"sqlite:///{missing}",
-        "sqlite:///usage.sqlite",
+        "sqlite:///file:usage\t2026.sqlite?uri=true&mode=rwc",
+        "sqlite:///file:usage%FF.sqlite?uri=true&mode=rwc",
         "sqlite:///file:usage.sqlite?uri=1",
-        f"sqlite:///file:{missing}?uri=true&mode=rwc",
-        f"sqlite:///file:{missing}?uri=true&mode=ro",
+        f"sqlite:///file:{directory}/usage.sqlite?uri=true&mode=ro",
         "sqlite:///usage.sqlite?uri=true",
+        "sqlite:///usage.sqlite?uri=false",
+        "sqlite:///file:usage.sqlite",
     ]
 
     for url in urls:
@@ -201,9 +219,12 @@ def test_report_refuses_a_missing_sqlite_url_without_creating_it(
         payload = runner.invoke(app, ["report", "--database", url, "--json"])
 
         assert text.exit_code == payload.exit_code == 2, url
-        assert json.loads(payload.stdout) == {"error": {"code": "database_not_found"}}
-        assert not missing.exists(), url
-        _assert_private(text.output + payload.output, missing)
+        assert json.loads(payload.stdout) == {
+            "error": {"code": "database_url_unsupported"}
+        }
+        assert "SQLite URI filenames are not supported" in text.stderr
+        _assert_private(text.output + payload.output, directory)
+    assert list(directory.iterdir()) == []
 
 
 def test_report_checks_the_file_sqlite_opens_for_a_url(
@@ -215,12 +236,28 @@ def test_report_checks_the_file_sqlite_opens_for_a_url(
     database.rename(literal_home / "usage.sqlite")
 
     found = runner.invoke(app, ["report", "-d", "sqlite:///~/usage.sqlite", "--json"])
-    uri = runner.invoke(app, ["report", "-d", "sqlite:///file:usage.sqlite?uri=1"])
 
     assert found.exit_code == 0
     assert json.loads(found.stdout)["totals"]["calls"] > 0
-    assert uri.exit_code == 2
-    assert not (database.parent / "usage.sqlite").exists()
+
+
+def test_malformed_driver_arguments_use_a_generic_code(
+    database: Path, tmp_path: Path
+) -> None:
+    created = tmp_path / f"{CANARY}-quick.sqlite"
+    commands = [
+        ["report", "-d", f"sqlite:///{database}?timeout=1&timeout=2"],
+        ["quick", "-d", f"sqlite:///{created}?timeout=1&timeout=2"],
+    ]
+
+    for arguments in commands:
+        text = runner.invoke(app, arguments)
+        payload = runner.invoke(app, [*arguments, "--json"])
+
+        assert text.exit_code == payload.exit_code == 2, arguments
+        assert json.loads(payload.stdout) == {"error": {"code": "database_unavailable"}}
+        assert "Traceback" not in text.output + payload.output
+        _assert_private(text.output + payload.output, database, created)
 
 
 def test_report_unreadable_database_uses_a_generic_code(tmp_path: Path) -> None:

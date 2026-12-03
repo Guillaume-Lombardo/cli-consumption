@@ -171,11 +171,11 @@ CSV can be replaced before a later table or dashboard fails.
 
 `report` reads an existing database and prints one table. It never collects provider
 data; run `collect` or `quick` first. A missing SQLite file, given as a path or a
-`sqlite:` URL (including `file:` URIs), is refused with `database_not_found` rather
-than created. Like `export`,
+`sqlite:///<path>` URL, is refused with `database_not_found` rather than created.
+SQLite URI filenames (a `uri` parameter or a `file:` name) are refused with
+`database_url_unsupported`. Like `export`,
 `report` upgrades a database written by an older release to the current schema
-before reading it; a current database opened read-only (file permissions or
-`?mode=ro&uri=true`) is only read.
+before reading it; a current database in a read-only file is only read.
 
 ```bash
 uv run cli-consumption report daily
@@ -289,9 +289,10 @@ meaning increments `schema_version`.
 
 Errors exit with status 2 and fixed codes, as `{"error":{"code":...}}` with `--json`:
 `database_not_found`, `database_unavailable`, `database_driver_missing`,
-`invalid_timezone`, `invalid_window`, `unknown_provider`, or `report_limit_exceeded`.
-Invalid database URLs, filesystem errors, failed migrations, and failed ingestion
-during `quick` all become `database_unavailable`. Errors never include paths, URLs,
+`database_url_unsupported`, `invalid_timezone`, `invalid_window`, `unknown_provider`,
+or `report_limit_exceeded`. Invalid database URLs or driver arguments, filesystem
+errors, failed migrations, and failed ingestion during `quick` all become
+`database_unavailable`. Errors never include paths, URLs,
 SQL statements, parameters, or rejected values. Bounds that leave the supported
 calendar after timezone conversion or day rounding are `invalid_window`.
 

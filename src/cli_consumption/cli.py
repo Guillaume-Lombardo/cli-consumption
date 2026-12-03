@@ -1077,6 +1077,10 @@ _REPORT_ERROR_MESSAGES = {
         "install cli-consumption[postgres]."
     ),
     "database_unavailable": "The usage database is unavailable.",
+    "database_url_unsupported": (
+        "SQLite URI filenames are not supported by report; pass a path or "
+        "sqlite:///<path> without uri parameters."
+    ),
     "invalid_timezone": "Unknown timezone; use an IANA name such as Europe/Paris.",
     "invalid_window": (
         "Invalid report window; use dates or timezone-aware timestamps with "
@@ -1281,29 +1285,29 @@ def quick_command(
         raise typer.Exit(code=2)
 
 
+class _UnsupportedDatabaseUrl(Exception):
+    """A SQLite URI filename, which ``report`` refuses."""
+
+
 def _local_sqlite_path(database: str) -> Path | None:
-    """Return the file SQLite would open (and could create), ``None`` otherwise."""
+    """Return the local SQLite file to read, ``None`` for other databases.
+
+    SQLite URI filenames (a ``uri`` parameter or a ``file:`` name) are refused:
+    URL parsers and SQLite resolve them differently, so the existence check could
+    miss the file SQLite would create.
+    """
     if "://" not in database:
         return Path(database).expanduser()
-    from urllib.parse import parse_qs, unquote, urlsplit
-
     from sqlalchemy.engine import make_url
 
     url = make_url(database)
     if url.get_backend_name() != "sqlite":
         return None
-    # Resolve the filename exactly as the SQLAlchemy driver passes it to SQLite.
-    (filename, *_), options = url.get_dialect()().create_connect_args(url)
-    if filename == ":memory:":
-        return None
-    if not options.get("uri") or not filename.startswith("file:"):
-        # SQLite treats a URI-mode name without the ``file:`` scheme as a path.
-        return Path(filename)
-    parts = urlsplit(filename)
-    if parse_qs(parts.query).get("mode", [""])[-1] == "memory":
-        return None
-    path = unquote(parts.path)
-    return Path(path) if path and path != ":memory:" else None
+    name = url.database or ""
+    if "uri" in url.query or name.startswith("file:"):
+        raise _UnsupportedDatabaseUrl
+    # The driver opens this name as given, relative to the working directory.
+    return Path(name) if name not in {"", ":memory:"} else None
 
 
 @contextmanager
@@ -1327,7 +1331,9 @@ def _usage_database(
         # An unknown ``~user`` home raises RuntimeError naming the local path.
         local = _local_sqlite_path(database) if require_existing else None
         missing = local is not None and not local.is_file()
-    except (RuntimeError, OSError, ValueError, SQLAlchemyError):
+    except _UnsupportedDatabaseUrl:
+        _abort_report("database_url_unsupported", json_output=json_output)
+    except Exception:  # any failure text may carry the URL or path
         _abort_report("database_unavailable", json_output=json_output)
     if missing:
         _abort_report("database_not_found", json_output=json_output)
@@ -1335,7 +1341,13 @@ def _usage_database(
         engine = create_database_engine(database)
     except (MissingOptionalDependencyError, ImportError):
         _abort_report("database_driver_missing", json_output=json_output)
-    except (*database_errors, RuntimeError):
+    except Exception:  # any failure text may carry the URL or path
+        _abort_report("database_unavailable", json_output=json_output)
+    try:
+        # Connect once here so malformed driver arguments fail behind fixed codes.
+        engine.connect().close()
+    except Exception:  # any failure text may carry the URL or path
+        engine.dispose()
         _abort_report("database_unavailable", json_output=json_output)
     try:
         yield engine

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import quote
+from urllib.parse import quote_from_bytes
 
 from sqlalchemy import (
     BigInteger,
@@ -325,13 +325,20 @@ def create_database_engine(
     """
     if existing_sqlite_file is not None:
         raw = str(database)
-        prefix = "file://" if existing_sqlite_file.startswith("/") else "file:"
-        target = f"{prefix}{quote(existing_sqlite_file)}?mode=rw"
-        engine = create_engine(
-            raw if "://" in raw else "sqlite://",
-            poolclass=NullPool,
-            creator=lambda: sqlite3.connect(target, uri=True, check_same_thread=False),
+        name = quote_from_bytes(os.fsencode(existing_sqlite_file))
+        target = (
+            f"file://{name}?mode=rw" if name.startswith("/") else f"file:{name}?mode=rw"
         )
+        engine = create_engine(raw if "://" in raw else "sqlite://", poolclass=NullPool)
+
+        @event.listens_for(engine, "do_connect")
+        def _open_without_creating(
+            _dialect: Any, _record: Any, cargs: list[Any], cparams: dict[str, Any]
+        ) -> None:
+            # Keep the parsed driver arguments; only the file name and URI mode change.
+            cargs[:] = [target]
+            cparams["uri"] = True
+
         _enable_sqlite_foreign_keys(engine)
         return engine
     url = normalize_database_url(database)

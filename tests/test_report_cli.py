@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from report_fixtures import CANARY, PATH_CANARY, seed_report_database
@@ -315,6 +316,44 @@ def test_malformed_driver_arguments_use_a_generic_code(
         assert json.loads(payload.stdout) == {"error": {"code": "database_unavailable"}}
         assert "Traceback" not in text.output + payload.output
         _assert_private(text.output + payload.output, database, created)
+
+
+def test_report_keeps_sqlite_url_arguments_when_opening(
+    database: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlite3 import dbapi2
+
+    seen: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    connect = dbapi2.connect
+
+    def recording(*args: Any, **kwargs: Any) -> dbapi2.Connection:
+        seen.append((args, kwargs))
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(dbapi2, "connect", recording)
+
+    result = runner.invoke(
+        app, ["report", "-d", f"sqlite:///{database}?timeout=7", "--json"]
+    )
+
+    assert result.exit_code == 0
+    assert seen
+    for args, kwargs in seen:
+        assert kwargs["timeout"] == 7.0
+        assert kwargs["uri"] is True
+        assert str(args[0]).endswith("?mode=rw")
+
+
+def test_report_opens_a_non_utf8_posix_path(database: Path, tmp_path: Path) -> None:
+    import os
+
+    target = tmp_path / os.fsdecode(b"usage\xff.sqlite")
+    database.rename(target)
+
+    result = runner.invoke(app, ["report", "-d", str(target), "--json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["totals"]["calls"] > 0
 
 
 def test_report_unreadable_database_uses_a_generic_code(tmp_path: Path) -> None:

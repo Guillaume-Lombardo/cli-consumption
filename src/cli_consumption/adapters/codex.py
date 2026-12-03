@@ -33,6 +33,7 @@ from cli_consumption.adapters._shared import (
     open_provider_sqlite,
 )
 from cli_consumption.adapters.base import CollectionBatch
+from cli_consumption.copy_rank import snapshot_copy_rank
 from cli_consumption.models import (
     TOKEN_FIELDS,
     Snapshot,
@@ -479,27 +480,31 @@ class CodexAdapter:
             malformed += invalid
             rank = (len(events), content_hash)
             previous = selected.get(conversation_id)
+            previous_size = 0
             if previous is not None:
                 duplicates += 1
-                if rank <= previous[0]:
+                if rank[0] < previous[0][0]:
                     del events
                     continue
-            if previous is not None:
-                retained_records -= sum(
+                previous_size = sum(
                     len(getattr(previous[1], name)) for name in _ROLLOUT_COLLECTIONS
                 )
-                for name in _ROLLOUT_COLLECTIONS:
-                    getattr(previous[1], name).clear()
-                previous = None
-            records = Snapshot(
-                provider=self.name,
-                _record_limit=models.MAX_SNAPSHOT_RECORDS - retained_records,
-            )
+            records = Snapshot(provider=self.name)
             self._read_rollout(records, machine, events, rank, mappings)
             del events
-            retained_records += sum(
-                len(getattr(records, name)) for name in _ROLLOUT_COLLECTIONS
+            if previous is not None and snapshot_copy_rank(
+                records
+            ) <= snapshot_copy_rank(previous[1]):
+                continue
+            retained_records += (
+                sum(len(getattr(records, name)) for name in _ROLLOUT_COLLECTIONS)
+                - previous_size
             )
+            if retained_records > models.MAX_SNAPSHOT_RECORDS:
+                raise models.SnapshotValidationError("snapshot_too_large")
+            if previous is not None:
+                for name in _ROLLOUT_COLLECTIONS:
+                    getattr(previous[1], name).clear()
             selected[conversation_id] = (rank, records)
         return [records for _, records in selected.values()], duplicates, malformed
 

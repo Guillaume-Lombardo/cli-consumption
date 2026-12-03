@@ -32,6 +32,7 @@ from cli_consumption.adapters._shared import (
     counter as _counter,
 )
 from cli_consumption.adapters.base import CollectionBatch
+from cli_consumption.copy_rank import ReadCandidateRank, rank_read_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -108,10 +109,17 @@ class GeminiAdapter:
         budget: ProviderInputBudget,
     ) -> Snapshot:
         del mappings  # Gemini stores only a one-way project hash.
-        selected: dict[str, _Candidate] = {}
+
+        def normalize(snapshot: Snapshot, candidate: _Candidate) -> None:
+            metadata, messages, _, _, _ = _read_session(candidate.path, budget)
+            self._normalize(snapshot, candidate, metadata, messages)
+
+        selected: dict[str, tuple[ReadCandidateRank, _Candidate]] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
-            metadata, _, invalid, event_count, digest = _read_session(path, budget)
+            metadata, messages, invalid, event_count, digest = _read_session(
+                path, budget
+            )
             malformed += invalid
             external_id = _label(metadata.get("sessionId"), 512)
             if external_id is None:
@@ -125,21 +133,30 @@ class GeminiAdapter:
                 digest=digest,
             )
             previous = selected.get(external_id)
-            if previous is None:
-                selected[external_id] = candidate
-                continue
-            duplicates += 1
-            if _rank(candidate) > _rank(previous):
-                selected[external_id] = candidate
+            if previous is not None:
+                duplicates += 1
+                if candidate.event_count < previous[1].event_count:
+                    continue
+            rank = rank_read_candidate(
+                candidate.event_count,
+                self.name,
+                self._normalize,
+                candidate,
+                metadata,
+                messages,
+            )
+            if previous is None or rank > previous[0]:
+                selected[external_id] = (rank, candidate)
 
         snapshot = Snapshot(
             provider=self.name,
             duplicate_conversations=duplicates,
             malformed_records=malformed,
         )
-        for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            metadata, messages, _, _, _ = _read_session(candidate.path, budget)
-            self._normalize(snapshot, candidate, metadata, messages)
+        for _, candidate in sorted(
+            selected.values(), key=lambda copy: copy[1].external_id
+        ):
+            normalize(snapshot, candidate)
         return snapshot
 
     def _normalize(
@@ -446,10 +463,6 @@ def _usage(value: object) -> dict[str, int]:
         "visible_output_tokens": visible,
         "unattributed_tokens": max(0, total - attributed),
     }
-
-
-def _rank(value: _Candidate) -> tuple[int, str]:
-    return value.event_count, value.digest
 
 
 def _finish_turn(turn: dict[str, Any], fallback: datetime | None) -> None:

@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import os
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.engine import Engine
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateSchema, DropSchema
 
-from cli_consumption.storage import TABLES, initialize_database
+from cli_consumption.storage import TABLES, create_database_engine, initialize_database
 
 
 def read_table(engine: Engine, table_name: str) -> list[dict[str, Any]]:
@@ -28,3 +34,28 @@ def read_table(engine: Engine, table_name: str) -> list[dict[str, Any]]:
             }
             for row in rows
         ]
+
+
+@contextmanager
+def postgresql_engine() -> Iterator[Engine]:
+    database_url = os.environ.get("TEST_POSTGRESQL_URL")
+    if database_url is None:
+        pytest.skip("TEST_POSTGRESQL_URL is not configured")
+    schema_name = f"cli_consumption_test_{uuid.uuid4().hex}"
+    admin_engine = create_database_engine(database_url)
+    engine = None
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(CreateSchema(schema_name))
+        engine = create_engine(
+            make_url(database_url).update_query_dict(
+                {"options": f"-csearch_path={schema_name}"}
+            )
+        )
+        yield engine
+    finally:
+        if engine is not None:
+            engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(DropSchema(schema_name, cascade=True, if_exists=True))
+        admin_engine.dispose()

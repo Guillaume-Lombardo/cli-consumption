@@ -19,6 +19,7 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
 )
+from cli_consumption.copy_rank import ReadCandidateRank, rank_read_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -42,7 +43,13 @@ class CopilotAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        selected: dict[str, _Candidate] = {}
+        mappings = project_mappings or []
+
+        def normalize(snapshot: Snapshot, candidate: _Candidate) -> None:
+            events, _, _, _ = _read_events(candidate.path, budget)
+            self._normalize(snapshot, candidate, events, mappings)
+
+        selected: dict[str, tuple[ReadCandidateRank, _Candidate]] = {}
         duplicates = malformed = 0
         for machine, home in sources:
             sessions = home / "session-state"
@@ -64,21 +71,30 @@ class CopilotAdapter:
                     digest=digest,
                 )
                 previous = selected.get(session_id)
-                if previous is None:
-                    selected[session_id] = candidate
-                else:
+                if previous is not None:
                     duplicates += 1
-                    if _rank(candidate) > _rank(previous):
-                        selected[session_id] = candidate
+                    if candidate.event_count < previous[1].event_count:
+                        continue
+                rank = rank_read_candidate(
+                    candidate.event_count,
+                    self.name,
+                    self._normalize,
+                    candidate,
+                    events,
+                    mappings,
+                )
+                if previous is None or rank > previous[0]:
+                    selected[session_id] = (rank, candidate)
 
         snapshot = Snapshot(
             provider=self.name,
             duplicate_conversations=duplicates,
             malformed_records=malformed,
         )
-        for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            events, _, _, _ = _read_events(candidate.path, budget)
-            self._normalize(snapshot, candidate, events, project_mappings or [])
+        for _, candidate in sorted(
+            selected.values(), key=lambda copy: copy[1].external_id
+        ):
+            normalize(snapshot, candidate)
         return snapshot
 
     def _normalize(
@@ -416,10 +432,6 @@ def _finish_turn(turn: dict[str, Any], fallback: datetime | None) -> None:
     start, end = _timestamp(turn["started_at"]), _timestamp(turn["ended_at"])
     if start and end:
         turn["duration_ms"] = max(0, int((end - start).total_seconds() * 1000))
-
-
-def _rank(candidate: _Candidate) -> tuple[int, str, str]:
-    return candidate.event_count, candidate.digest, str(candidate.path)
 
 
 def _label(value: Any, limit: int) -> str | None:

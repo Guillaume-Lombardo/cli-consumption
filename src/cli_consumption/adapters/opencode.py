@@ -38,6 +38,7 @@ from cli_consumption.adapters._shared import (
     sqlite_columns as _columns,
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
+from cli_consumption.copy_rank import prefer_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 _ESCAPED_MESSAGE_ID = re.compile(r"msg_(?:[A-Za-z0-9_.:/+-]|%[0-9A-Fa-f]{2})+")
@@ -76,6 +77,10 @@ class _Conversation:
     digest: str
     version_two: bool
 
+    @property
+    def event_count(self) -> int:
+        return len(self.messages)
+
 
 class OpenCodeAdapter:
     """Read metadata from OpenCode 1.x and 2.x SQLite stores."""
@@ -88,6 +93,7 @@ class OpenCodeAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
+        mappings = project_mappings or []
         selected: dict[str, _Conversation] = {}
         duplicates = malformed = 0
         for machine, home in sources:
@@ -102,7 +108,12 @@ class OpenCodeAdapter:
                     selected[candidate.external_id] = candidate
                     continue
                 duplicates += 1
-                if _rank(candidate) > _rank(previous):
+                if prefer_candidate(
+                    candidate,
+                    previous,
+                    lambda snapshot, value: self._normalize(snapshot, value, mappings),
+                    self.name,
+                ):
                     selected[candidate.external_id] = candidate
 
         snapshot = Snapshot(
@@ -113,7 +124,7 @@ class OpenCodeAdapter:
         for conversation in sorted(
             selected.values(), key=lambda item: item.external_id
         ):
-            self._normalize(snapshot, conversation, project_mappings or [])
+            self._normalize(snapshot, conversation, mappings)
         return snapshot
 
     def _normalize(
@@ -140,6 +151,16 @@ class OpenCodeAdapter:
             completed_at = _timestamp(
                 _mapping(message.data.get("time")).get("completed")
             )
+            finished = message.kind == "assistant" and _label(
+                message.data.get("finish"), 255
+            )
+            if (
+                finished
+                and completed_at is None
+                and message.updated_at is not None
+                and (timestamp is None or message.updated_at >= timestamp)
+            ):
+                completed_at = message.updated_at
             timestamps.extend((timestamp, completed_at))
             for part in message.parts:
                 timestamps.extend((part.created_at, part.updated_at))
@@ -190,10 +211,9 @@ class OpenCodeAdapter:
                     )
                     if isinstance(message.data.get("error"), dict):
                         turn["status"] = "aborted"
-                    elif (
-                        completed_at is not None
-                        or _label(message.data.get("finish"), 255)
-                    ) and turn["status"] != "aborted":
+                    elif (completed_at is not None or finished) and turn[
+                        "status"
+                    ] != "aborted":
                         turn["status"] = "completed"
 
             for part in message.parts:
@@ -319,7 +339,7 @@ class OpenCodeAdapter:
                 "model_calls": len(calls),
                 "tool_calls": len(tools),
                 "compactions": len(compactions),
-                "event_count": len(source.messages),
+                "event_count": source.event_count,
                 "content_hash": source.digest,
                 **totals,
             }
@@ -820,15 +840,6 @@ def _json_object(value: object) -> dict[str, Any] | None:
     except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
-
-
-def _rank(value: _Conversation) -> tuple[bool, int, datetime, str]:
-    return (
-        value.version_two,
-        sum(1 + len(message.parts) for message in value.messages),
-        value.updated_at or datetime.min.replace(tzinfo=UTC),
-        value.digest,
-    )
 
 
 def _has_numeric_token_counter(tokens: dict[str, Any]) -> bool:

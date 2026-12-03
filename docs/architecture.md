@@ -202,9 +202,28 @@ windows, unavailable databases, and limit failures use fixed codes without paths
 database values, or driver messages. The same exact-layout verifier runs against both
 SQLite and PostgreSQL even though local database-file extraction itself is SQLite-only.
 
-Conversation records use a provider-qualified stable ID. Repeated ingestion skips an
-identical or less complete record. A more complete copy atomically replaces the
-conversation and its child records.
+Conversation records use a provider-qualified stable ID. Ingestion compares copies in
+descending order by event count, canonical conversation end timestamp, model call
+count, tool call count, iteration count, compaction count, total tokens, input tokens,
+cached input tokens, cache-write input tokens, output tokens, reasoning output tokens,
+the number of terminal turns sharing the latest turn start, the number of those
+turns with a known end, and finally the existing content hash. Turns without a known
+start form the latest group only when all starts are unknown.
+A missing end timestamp sorts before a known one.
+A newer observed end can supersede larger counters, while an additional normalized
+model call can break a tie when both copies end at the same time. The comparison uses
+provider activity and usage metadata already present in the supported snapshot schemas and
+databases. The machine label, filesystem metadata, and collector clock do not establish
+freshness. When all rank fields match, the stored copy and its provenance are retained.
+The rank cannot distinguish parser generations that share the same source evidence.
+
+A winning copy atomically replaces the conversation and its child records. An identical
+recollection skips replacement and records the collection attempt in the existing run
+history. Recollection can fill missing replicated-call keys when the stored and incoming
+calls match on every normalized field other than the key. A retransmission with the same
+idempotency key also skips the run and scope bookkeeping. SQLite serializes writers, and PostgreSQL serializes the conversation
+comparison and write by provider so simultaneous copies from different machines
+cannot race even during the first insert.
 
 Remote idempotency receipts are internal, provider-neutral rows mapping a canonical
 client UUIDv4 to one completed ingestion run. Receipt insertion shares the ingestion
@@ -217,8 +236,8 @@ not receive retry guarantees.
 
 Scope-owned subagent relationships have a provider-and-source-machine lifecycle. The first
 snapshot representing a scope can create its graph. After that, the graph is replaced
-atomically only when at least one represented conversation is strictly more complete
-than its stored copy and none is less complete. This permits a genuinely newer empty
+atomically only when at least one represented conversation has more events
+than its stored copy and none has fewer. This permits a genuinely newer empty
 graph to remove deleted relationships, while identical, graph-only, mixed stale/richer,
 and wholly older snapshots cannot regress the graph. An internal scope row serializes
 this decision across concurrent writers on SQLite and PostgreSQL; it is not exported.
@@ -377,9 +396,9 @@ batch at a group boundary only when it exceeds the candidate, provider-read, or
 normalized-record limit. Any other limit, and a single group that still overflows,
 fails as before. Batches are formed per source; a directory listing is capped at
 1,000,000 entries and one command at 10,000 batches. An adapter opts in only when
-its in-memory duplicate ranking equals the storage rank (event count, then content
-hash), so duplicates split across batches converge on the same stored copy as a
-single collection.
+its in-memory duplicate selection uses the same rank as storage for independently
+batched conversation copies. Duplicates split across batches therefore converge on the
+same normalized usage as a single collection.
 
 `collect` first attempts the normal all-or-nothing collection. When an
 incremental-capable provider fails only on an aggregate limit, the command discards

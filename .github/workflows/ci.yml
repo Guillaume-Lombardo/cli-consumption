@@ -54,7 +54,10 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+          key: playwright-chromium-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Prefer the Ubuntu archive mirror
+        run: |
+          sudo sed -i -E '/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1$/priority:4/' /etc/apt/apt-mirrors.txt
       - name: Install Chromium system dependencies
         if: steps.chromium-cache.outputs.cache-hit == 'true'
         timeout-minutes: 5
@@ -132,7 +135,10 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+          key: playwright-chromium-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Prefer the Ubuntu archive mirror
+        run: |
+          sudo sed -i -E '/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1$/priority:4/' /etc/apt/apt-mirrors.txt
       - name: Install Chromium system dependencies
         if: steps.chromium-cache.outputs.cache-hit == 'true'
         timeout-minutes: 5

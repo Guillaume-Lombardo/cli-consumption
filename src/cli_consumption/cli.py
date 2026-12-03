@@ -276,7 +276,7 @@ def collect(
         results = []
         for snapshot in snapshots:
             try:
-                result = ingest_snapshot(engine, snapshot)
+                result = ingest_snapshot(engine, snapshot, record_unchanged=False)
             except SnapshotValidationError as error:
                 _abort_collection(
                     _snapshot_failure(snapshot.provider, error),
@@ -308,8 +308,9 @@ def collect(
         )
         return
     for snapshot, result in results:
+        run_label = f" {result.run_id}" if result.run_id is not None else ""
         typer.echo(
-            f"Ingestion {snapshot.provider} {result.run_id}: "
+            f"Ingestion {snapshot.provider}{run_label}: "
             f"{result.written} written, {result.skipped} unchanged, "
             f"{snapshot.malformed_records} malformed skipped."
         )
@@ -1818,6 +1819,7 @@ def _ingest_batch(
             engine,
             snapshot,
             authoritative_subagent_scopes=batch.authoritative_subagent_scopes,
+            record_unchanged=False,
         )
     except SnapshotValidationError as error:
         raise _snapshot_failure(snapshot.provider, error) from None
@@ -1965,6 +1967,7 @@ def _iter_planned_batches(
                     raise ProviderDataLimitError(
                         "provider_incremental_batch_limit_exceeded"
                     )
+                _stamp_normalization_version(batch.snapshot, spec)
                 yield batch
         except ProviderDataLimitError:
             raise CollectionFailure(
@@ -1996,7 +1999,9 @@ def _collect_adapter(
     switchable: bool = False,
 ) -> Snapshot:
     try:
-        return spec.adapter_type().collect(sources, mappings)
+        snapshot = spec.adapter_type().collect(sources, mappings)
+        _stamp_normalization_version(snapshot, spec)
+        return snapshot
     except (ProviderDataLimitError, SnapshotValidationError) as error:
         if switchable and is_aggregate_limit(error):
             raise _AggregateLimitExceeded from None
@@ -2019,6 +2024,11 @@ def _collect_adapter(
             "provider_collection_failed",
             f"Provider {spec.name!r} collection failed.",
         ) from None
+
+
+def _stamp_normalization_version(snapshot: Snapshot, spec: AdapterSpec) -> None:
+    for conversation in snapshot.conversations:
+        conversation["normalization_version"] = spec.normalization_version
 
 
 def _snapshot_failure(

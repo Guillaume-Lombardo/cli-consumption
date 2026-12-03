@@ -61,6 +61,7 @@ REPORT_TABLES = (
 # Stored columns that no reporting, dashboard, or CSV contract publishes yet. Only
 # snapshot extraction, which transfers stored rows between databases, selects them.
 UNREPORTED_COLUMNS: dict[str, frozenset[str]] = {
+    "conversations": frozenset({"normalization_version"}),
     "model_calls": frozenset({"cache_write_1h_input_tokens", "dedup_key"}),
 }
 # Additive token counters stored on conversations, turns, and model calls.

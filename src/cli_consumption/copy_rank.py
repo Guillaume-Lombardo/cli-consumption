@@ -8,6 +8,7 @@ from cli_consumption.timestamps import canonical_timestamp
 
 COPY_EVIDENCE_FIELDS = (
     "event_count",
+    "normalization_version",
     "ended_at",
     "model_calls",
     "tool_calls",
@@ -46,12 +47,14 @@ def latest_turn_rank(turns: Iterable[Mapping[str, Any]]) -> TurnRank:
 
 
 def copy_rank(record: Mapping[str, Any], turn_rank: TurnRank = (0, 0)) -> CopyRank:
-    """Prefer more events, then newer activity, then richer normalized usage."""
+    """Prefer more events, then newer normalization, activity, and usage."""
     ended_at = record["ended_at"]
+    ranked_values = {
+        "ended_at": canonical_timestamp(ended_at) if ended_at else "",
+        "normalization_version": record.get("normalization_version") or 0,
+    }
     evidence = tuple(
-        (canonical_timestamp(ended_at) if ended_at else "")
-        if field == "ended_at"
-        else record[field]
+        ranked_values[field] if field in ranked_values else record[field]
         for field in COPY_EVIDENCE_FIELDS
     )
     return (evidence, turn_rank, record["content_hash"])

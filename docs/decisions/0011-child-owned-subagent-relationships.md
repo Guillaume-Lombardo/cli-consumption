@@ -29,8 +29,8 @@ ingestion rules:
 The provider and external conversation ID identify the owner. Recollection keeps
 the stored row ID, including IDs carried by older snapshots.
 
-Conversation and relationship writes share a transaction. SQLite's existing
-scope write serializes writers. PostgreSQL takes a transaction advisory lock for
+Conversation and relationship writes share a transaction. SQLite acquires its
+writer lock with an immediate transaction. PostgreSQL takes a transaction advisory lock for
 the provider and compares conversations under read committed isolation after that
 lock is acquired. This also serializes first inserts
 of the same conversation from different machines, when no row exists to lock.

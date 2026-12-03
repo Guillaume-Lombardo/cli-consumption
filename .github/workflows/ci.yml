@@ -47,8 +47,8 @@ jobs:
       - name: Read the locked Playwright version
         id: playwright
         run: |
-          version="$(npx --no playwright --version)"
-          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
+          version="$(node -p 'require("playwright/package.json").version')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Cache Chromium binaries
         id: chromium-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0

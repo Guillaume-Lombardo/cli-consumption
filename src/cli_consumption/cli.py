@@ -1282,19 +1282,28 @@ def quick_command(
 
 
 def _local_sqlite_path(database: str) -> Path | None:
-    """Return the file behind a plain path or SQLite URL, ``None`` otherwise."""
+    """Return the file SQLite would open (and could create), ``None`` otherwise."""
     if "://" not in database:
         return Path(database).expanduser()
+    from urllib.parse import parse_qs, unquote, urlsplit
+
     from sqlalchemy.engine import make_url
 
     url = make_url(database)
-    name = url.database or ""
-    if url.get_backend_name() != "sqlite" or name in {"", ":memory:"}:
+    if url.get_backend_name() != "sqlite":
         return None
-    if url.query.get("uri") == "true":
-        # URI filenames create nothing in ``mode=ro``; leave them to SQLite.
+    # Resolve the filename exactly as the SQLAlchemy driver passes it to SQLite.
+    (filename, *_), options = url.get_dialect()().create_connect_args(url)
+    if filename == ":memory:":
         return None
-    return Path(name).expanduser()
+    if not options.get("uri"):
+        return Path(filename)
+    parts = urlsplit(filename)
+    mode = parse_qs(parts.query).get("mode", ["rwc"])[-1]
+    if parts.scheme != "file" or mode not in {"rw", "rwc"}:
+        return None
+    path = unquote(parts.path)
+    return Path(path) if path and path != ":memory:" else None
 
 
 @contextmanager

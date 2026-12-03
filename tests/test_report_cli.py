@@ -182,19 +182,43 @@ def test_report_without_database_suggests_quick_without_paths(
 
 
 def test_report_refuses_a_missing_sqlite_url_without_creating_it(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     missing = tmp_path / f"{CANARY}-missing" / "usage.sqlite"
     missing.parent.mkdir()
-    url = f"sqlite:///{missing}"
+    monkeypatch.chdir(missing.parent)
+    urls = [
+        f"sqlite:///{missing}",
+        "sqlite:///usage.sqlite",
+        "sqlite:///file:usage.sqlite?uri=1",
+        f"sqlite:///file:{missing}?uri=true&mode=rwc",
+    ]
 
-    text = runner.invoke(app, ["report", "--database", url])
-    payload = runner.invoke(app, ["report", "--database", url, "--json"])
+    for url in urls:
+        text = runner.invoke(app, ["report", "--database", url])
+        payload = runner.invoke(app, ["report", "--database", url, "--json"])
 
-    assert text.exit_code == payload.exit_code == 2
-    assert json.loads(payload.stdout) == {"error": {"code": "database_not_found"}}
-    assert not missing.exists()
-    _assert_private(text.output + payload.output, missing)
+        assert text.exit_code == payload.exit_code == 2, url
+        assert json.loads(payload.stdout) == {"error": {"code": "database_not_found"}}
+        assert not missing.exists(), url
+        _assert_private(text.output + payload.output, missing)
+
+
+def test_report_checks_the_file_sqlite_opens_for_a_url(
+    database: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(database.parent)
+    literal_home = database.parent / "~"
+    literal_home.mkdir()
+    database.rename(literal_home / "usage.sqlite")
+
+    found = runner.invoke(app, ["report", "-d", "sqlite:///~/usage.sqlite", "--json"])
+    uri = runner.invoke(app, ["report", "-d", "sqlite:///file:usage.sqlite?uri=1"])
+
+    assert found.exit_code == 0
+    assert json.loads(found.stdout)["totals"]["calls"] > 0
+    assert uri.exit_code == 2
+    assert not (database.parent / "usage.sqlite").exists()
 
 
 def test_report_unreadable_database_uses_a_generic_code(tmp_path: Path) -> None:

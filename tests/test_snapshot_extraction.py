@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Event
@@ -528,14 +530,49 @@ def test_wal_extraction_uses_one_snapshot_during_concurrent_ingestion(
     engine.dispose()
 
 
-def test_orphan_wal_without_shm_in_read_only_directory_fails_generically(
+def _running_as_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _block_shm_with_read_only_directory(target: Path) -> None:
+    target.chmod(0o444)
+    Path(f"{target}-wal").chmod(0o444)
+    target.parent.chmod(0o555)
+
+
+def _block_shm_with_dangling_symlink(target: Path) -> None:
+    # SQLite opens the shared-memory file with O_NOFOLLOW for both its read-write
+    # and read-only attempts, so a dangling link makes it unopenable even for root.
+    Path(f"{target}-shm").symlink_to(target.parent / "missing-shm")
+
+
+@pytest.mark.parametrize(
+    "block_shm",
+    [
+        pytest.param(
+            _block_shm_with_read_only_directory,
+            id="read-only-directory",
+            marks=pytest.mark.skipif(
+                _running_as_root(),
+                reason=(
+                    "root bypasses directory permissions, so SQLite can still "
+                    "create the shared-memory file; the unopenable-shm case "
+                    "covers the same failure path"
+                ),
+            ),
+        ),
+        pytest.param(_block_shm_with_dangling_symlink, id="unopenable-shm"),
+    ],
+)
+def test_orphan_wal_without_usable_shm_fails_generically(
     tmp_path: Path,
+    block_shm: Callable[[Path], None],
 ) -> None:
     source = tmp_path / "source.sqlite"
     engine = create_database_engine(source)
     initialize_database(engine)
     keeper = sqlite3.connect(source, isolation_level=None)
-    target_directory = tmp_path / "readonly"
+    target_directory = tmp_path / "target"
     target_directory.mkdir()
     target = target_directory / f"{CANARY}.sqlite"
     try:
@@ -547,11 +584,9 @@ def test_orphan_wal_without_shm_in_read_only_directory_fails_generically(
         source_wal = Path(f"{source}-wal")
         assert source_wal.is_file()
         shutil.copy2(source, target)
-        target_wal = Path(f"{target}-wal")
-        shutil.copy2(source_wal, target_wal)
-        target.chmod(0o444)
-        target_wal.chmod(0o444)
-        target_directory.chmod(0o555)
+        shutil.copy2(source_wal, Path(f"{target}-wal"))
+        block_shm(target)
+        entries_before = sorted(target_directory.iterdir())
 
         with pytest.raises(SnapshotExtractionError) as captured:
             extract_snapshots(target)
@@ -559,6 +594,7 @@ def test_orphan_wal_without_shm_in_read_only_directory_fails_generically(
         assert str(captured.value) == "database_unavailable"
         assert CANARY not in str(captured.value)
         assert not Path(f"{target}-shm").exists()
+        assert sorted(target_directory.iterdir()) == entries_before
     finally:
         target_directory.chmod(0o755)
         keeper.rollback()

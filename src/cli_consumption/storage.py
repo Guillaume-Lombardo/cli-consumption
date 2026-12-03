@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote
 
 from sqlalchemy import (
     BigInteger,
@@ -312,7 +314,26 @@ def normalize_database_url(value: str | Path) -> str:
     return f"sqlite:///{path}"
 
 
-def create_database_engine(database: str | Path) -> Engine:
+def create_database_engine(
+    database: str | Path, *, existing_sqlite_file: str | None = None
+) -> Engine:
+    """Create an engine; ``existing_sqlite_file`` opens that file without creating it.
+
+    The file is opened read-write through SQLite's ``mode=rw`` URI, which fails
+    with ``SQLITE_CANTOPEN`` instead of creating a missing file. ``database`` is
+    still parsed, so malformed SQLite URL arguments keep failing.
+    """
+    if existing_sqlite_file is not None:
+        raw = str(database)
+        prefix = "file://" if existing_sqlite_file.startswith("/") else "file:"
+        target = f"{prefix}{quote(existing_sqlite_file)}?mode=rw"
+        engine = create_engine(
+            raw if "://" in raw else "sqlite://",
+            poolclass=NullPool,
+            creator=lambda: sqlite3.connect(target, uri=True, check_same_thread=False),
+        )
+        _enable_sqlite_foreign_keys(engine)
+        return engine
     url = normalize_database_url(database)
     if url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url.removeprefix("postgresql://")
@@ -330,14 +351,16 @@ def create_database_engine(database: str | Path) -> Engine:
         else create_engine(url)
     )
     if url.startswith("sqlite:"):
-
-        @event.listens_for(engine, "connect")
-        def _enable_foreign_keys(dbapi_connection: Any, _: Any) -> None:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
+        _enable_sqlite_foreign_keys(engine)
     return engine
+
+
+def _enable_sqlite_foreign_keys(engine: Engine) -> None:
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_connection: Any, _: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 def create_postgresql_readiness_engine(

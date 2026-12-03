@@ -1289,15 +1289,14 @@ class _UnsupportedDatabaseUrl(Exception):
     """A SQLite URI filename, which ``report`` refuses."""
 
 
-def _local_sqlite_path(database: str) -> Path | None:
-    """Return the local SQLite file to read, ``None`` for other databases.
+def _existing_sqlite_file(database: str) -> str | None:
+    """Return the SQLite file ``report`` opens without creating, ``None`` otherwise.
 
     SQLite URI filenames (a ``uri`` parameter or a ``file:`` name) are refused:
-    URL parsers and SQLite resolve them differently, so the existence check could
-    miss the file SQLite would create.
+    their resolution differs between URL parsers and SQLite.
     """
     if "://" not in database:
-        return Path(database).expanduser()
+        return str(Path(database).expanduser())
     from sqlalchemy.engine import make_url
 
     url = make_url(database)
@@ -1306,10 +1305,7 @@ def _local_sqlite_path(database: str) -> Path | None:
     name = url.database or ""
     if "uri" in url.query or name.startswith("file:"):
         raise _UnsupportedDatabaseUrl
-    if name in {"", ":memory:"}:
-        return None
-    # pysqlite opens ``os.path.abspath(name)``: literal ``~``, lexical ``..``.
-    return Path(os.path.abspath(name))
+    return name if name not in {"", ":memory:"} else None
 
 
 @contextmanager
@@ -1318,12 +1314,13 @@ def _usage_database(
 ) -> Iterator[Engine]:
     """Open, use, and dispose a database behind a fixed-code error boundary.
 
-    Path expansion, the existence check, engine construction, migrations,
-    ingestion, and aggregation failures can carry URLs, paths, SQL statements, and
-    bound parameters in their text, so they are reduced to fixed codes and never
-    printed. ``require_existing`` refuses a missing local SQLite file instead of
-    creating it.
+    Path expansion, engine construction, migrations, ingestion, and aggregation
+    failures can carry URLs, paths, SQL statements, and bound parameters in their
+    text, so they are reduced to fixed codes and never printed.
+    ``require_existing`` opens a local SQLite file without ever creating it.
     """
+    import sqlite3
+
     from sqlalchemy.exc import SQLAlchemyError
 
     from cli_consumption.schema import SchemaCompatibilityError
@@ -1331,25 +1328,30 @@ def _usage_database(
     database_errors = (SQLAlchemyError, SchemaCompatibilityError, OSError, ValueError)
     try:
         # An unknown ``~user`` home raises RuntimeError naming the local path.
-        local = _local_sqlite_path(database) if require_existing else None
-        missing = local is not None and not local.is_file()
+        existing = _existing_sqlite_file(database) if require_existing else None
     except _UnsupportedDatabaseUrl:
         _abort_report("database_url_unsupported", json_output=json_output)
     except Exception:  # any failure text may carry the URL or path
         _abort_report("database_unavailable", json_output=json_output)
-    if missing:
-        _abort_report("database_not_found", json_output=json_output)
     try:
-        engine = create_database_engine(database)
+        engine = create_database_engine(database, existing_sqlite_file=existing)
     except (MissingOptionalDependencyError, ImportError):
         _abort_report("database_driver_missing", json_output=json_output)
     except Exception:  # any failure text may carry the URL or path
         _abort_report("database_unavailable", json_output=json_output)
     try:
-        # Connect once here so malformed driver arguments fail behind fixed codes.
+        # Connect once here so a missing file and malformed driver arguments
+        # fail behind fixed codes.
         engine.connect().close()
-    except Exception:  # any failure text may carry the URL or path
+    except Exception as error:  # any failure text may carry the URL or path
         engine.dispose()
+        cause = getattr(error, "orig", None)
+        if (
+            existing is not None
+            and isinstance(cause, sqlite3.OperationalError)
+            and cause.sqlite_errorcode == sqlite3.SQLITE_CANTOPEN
+        ):
+            _abort_report("database_not_found", json_output=json_output)
         _abort_report("database_unavailable", json_output=json_output)
     try:
         yield engine

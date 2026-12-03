@@ -170,12 +170,12 @@ CSV can be replaced before a later table or dashboard fails.
 ## Report usage in the terminal
 
 `report` reads an existing database and prints one table. It never collects provider
-data; run `collect` or `quick` first. A missing SQLite file, given as a path or a
-`sqlite:///<path>` URL, is refused with `database_not_found` rather than created.
-SQLite URI filenames (a `uri` parameter or a `file:` name) are refused with
-`database_url_unsupported`. Like `export`,
-`report` upgrades a database written by an older release to the current schema
-before reading it; a current database in a read-only file is only read.
+data; run `collect` or `quick` first. A SQLite file, given as a path or a
+`sqlite:///<path>` URL, is opened through SQLite's `mode=rw`, so a missing file is
+never created and is refused with `database_not_found`. SQLite URI filenames (a `uri`
+parameter or a `file:` name) are refused with `database_url_unsupported`. Like
+`export`, `report` upgrades a database written by an older release to the current
+schema before reading it; a current database in a read-only file is only read.
 
 ```bash
 uv run cli-consumption report daily

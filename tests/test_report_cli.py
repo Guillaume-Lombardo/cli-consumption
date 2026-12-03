@@ -241,21 +241,61 @@ def test_report_checks_the_file_sqlite_opens_for_a_url(
     assert json.loads(found.stdout)["totals"]["calls"] > 0
 
 
-def test_report_checks_the_lexically_normalized_path_like_the_driver(
-    database: Path, monkeypatch: pytest.MonkeyPatch
+def _files(root: Path) -> set[Path]:
+    return {path for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("prefix", ["", "sqlite:///"])
+def test_report_never_creates_a_database_behind_a_symlinked_parent(
+    database: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
 ) -> None:
+    # Physical target exists, lexical ``..`` target does not.
     workspace = database.parent / "workspace"
     (workspace / "real" / "sub").mkdir(parents=True)
     database.rename(workspace / "real" / "usage.sqlite")
     (workspace / "link").symlink_to(workspace / "real" / "sub")
     monkeypatch.chdir(workspace)
+    before = _files(database.parent)
 
-    url = "sqlite:///link/../usage.sqlite"
-    result = runner.invoke(app, ["report", "-d", url, "--json"])
+    result = runner.invoke(
+        app, ["report", "-d", f"{prefix}link/../usage.sqlite", "--json"]
+    )
 
-    assert result.exit_code == 2
-    assert json.loads(result.stdout) == {"error": {"code": "database_not_found"}}
-    assert not (workspace / "usage.sqlite").exists()
+    # SQLite resolves the name itself; either it reads the existing file or it
+    # reports it missing, but it never creates one.
+    assert _files(database.parent) == before
+    payload = json.loads(result.stdout)
+    if result.exit_code == 0:
+        assert payload["totals"]["calls"] > 0
+    else:
+        assert result.exit_code == 2
+        assert payload == {"error": {"code": "database_not_found"}}
+
+
+@pytest.mark.parametrize("prefix", ["", "sqlite:///"])
+def test_report_never_creates_the_physical_target_of_a_lexical_path(
+    database: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    # Lexical ``..`` target exists, physical target does not.
+    workspace = database.parent / "workspace"
+    (workspace / "real" / "sub").mkdir(parents=True)
+    database.rename(workspace / "usage.sqlite")
+    (workspace / "link").symlink_to(workspace / "real" / "sub")
+    monkeypatch.chdir(workspace)
+    before = _files(database.parent)
+
+    result = runner.invoke(
+        app, ["report", "-d", f"{prefix}link/../usage.sqlite", "--json"]
+    )
+
+    assert _files(database.parent) == before
+    assert not (workspace / "real" / "usage.sqlite").exists()
+    payload = json.loads(result.stdout)
+    if result.exit_code == 0:
+        assert payload["totals"]["calls"] > 0
+    else:
+        assert result.exit_code == 2
+        assert payload == {"error": {"code": "database_not_found"}}
 
 
 def test_malformed_driver_arguments_use_a_generic_code(
@@ -566,7 +606,7 @@ def test_missing_postgresql_driver_uses_a_fixed_code(
 ) -> None:
     from cli_consumption.storage import MissingOptionalDependencyError
 
-    def missing(_database: str) -> None:
+    def missing(_database: str, **_options: object) -> None:
         raise MissingOptionalDependencyError(PATH_CANARY)
 
     monkeypatch.setattr(cli_module, "create_database_engine", missing)
@@ -585,7 +625,7 @@ def test_missing_postgresql_driver_uses_a_fixed_code(
 def test_database_driver_import_errors_use_fixed_codes(
     monkeypatch: pytest.MonkeyPatch, command: str, error_type: type[ImportError]
 ) -> None:
-    def missing(_database: str) -> None:
+    def missing(_database: str, **_options: object) -> None:
         raise error_type(f"{CANARY}:{PATH_CANARY}")
 
     monkeypatch.setattr(cli_module, "create_database_engine", missing)

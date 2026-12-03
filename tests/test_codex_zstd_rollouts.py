@@ -159,19 +159,30 @@ def test_ratio_limit_allows_a_compressible_prefix(
 @pytest.mark.parametrize("incremental", [False, True])
 @pytest.mark.parametrize("stat_call", [1, 2], ids=["before-open", "after-open"])
 @pytest.mark.parametrize("prelisted", [False, True])
-def test_live_compression_while_opening_a_discovered_rollout(
+@pytest.mark.parametrize("starts_compressed", [False, True], ids=["compress", "resume"])
+def test_format_change_while_opening_a_discovered_rollout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     incremental: bool,
     stat_call: int,
     prelisted: bool,
+    starts_compressed: bool,
 ) -> None:
-    path = tmp_path / "sessions" / "rollout.jsonl"
-    path.parent.mkdir()
-    path.write_bytes(META)
-    compressed_path = path.with_suffix(".jsonl.zst")
+    plain = tmp_path / "sessions" / "rollout.jsonl"
+    plain.parent.mkdir()
+    compressed = plain.with_suffix(".jsonl.zst")
+    frame = zstd.compress(META)
+    if starts_compressed:
+        path, sibling, original, replacement = compressed, plain, frame, META
+        reader_name = "iter_bounded_jsonl_bytes"
+        read_sibling = codex.iter_bounded_jsonl_bytes
+    else:
+        path, sibling, original, replacement = plain, compressed, META, frame
+        reader_name = "iter_rollout_zstd_lines"
+        read_sibling = codex.iter_rollout_zstd_lines
+    path.write_bytes(original)
     if prelisted:
-        compressed_path.write_bytes(zstd.compress(META))
+        sibling.write_bytes(replacement)
     stat = Path.stat
     stats = 0
 
@@ -181,20 +192,19 @@ def test_live_compression_while_opening_a_discovered_rollout(
             stats += 1
             if stats == stat_call:
                 if not prelisted:
-                    compressed_path.write_bytes(zstd.compress(META))
+                    sibling.write_bytes(replacement)
                 path.unlink()
         return stat(candidate, *args, **kwargs)
 
-    read_compressed = codex.iter_rollout_zstd_lines
     reads = 0
 
-    def count_compressed_reads(candidate, budget):
+    def count_sibling_reads(candidate, budget):
         nonlocal reads
         reads += 1
-        yield from read_compressed(candidate, budget)
+        yield from read_sibling(candidate, budget)
 
     monkeypatch.setattr(Path, "stat", replace_at_stat)
-    monkeypatch.setattr(codex, "iter_rollout_zstd_lines", count_compressed_reads)
+    monkeypatch.setattr(codex, reader_name, count_sibling_reads)
     monkeypatch.setattr(codex, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
     adapter = CodexAdapter()
     sources = [("test", tmp_path)]
@@ -208,6 +218,60 @@ def test_live_compression_while_opening_a_discovered_rollout(
     assert [row["id"] for snapshot in snapshots for row in snapshot.conversations] == [
         "codex:recoverable"
     ]
+
+
+@pytest.mark.parametrize("mode", ["normal", "incremental", "split-batch"])
+def test_listed_rollout_is_recovered_after_both_paths_disappear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    plain = tmp_path / "sessions" / "rollout.jsonl"
+    plain.parent.mkdir()
+    plain.write_bytes(META)
+    compressed = plain.with_suffix(".jsonl.zst")
+    compressed.write_bytes(zstd.compress(META))
+    resumed = META + b'{"type":"event_msg","payload":{}}\n'
+    open_file = os.open
+    before_resume = True
+
+    def change_format_at_open(candidate, *args, **kwargs):
+        nonlocal before_resume
+        if candidate == plain and before_resume and mode != "split-batch":
+            plain.unlink()
+        if candidate == compressed and before_resume:
+            before_resume = False
+            plain.write_bytes(resumed)
+            compressed.unlink()
+        return open_file(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", change_format_at_open)
+    if mode == "incremental":
+        monkeypatch.setattr(codex, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
+    elif mode == "split-batch":
+        read_compressed = codex.iter_rollout_zstd_lines
+        split_once = True
+
+        def exceed_budget_once(candidate, budget):
+            nonlocal split_once
+            if split_once:
+                split_once = False
+                plain.unlink()
+                raise ProviderDataLimitError("provider_read_limit_exceeded")
+            yield from read_compressed(candidate, budget)
+
+        monkeypatch.setattr(codex, "INCREMENTAL_CANDIDATES_PER_BATCH", 2)
+        monkeypatch.setattr(codex, "iter_rollout_zstd_lines", exceed_budget_once)
+
+    adapter = CodexAdapter()
+    sources = [("test", tmp_path)]
+    snapshots = (
+        [adapter.collect(sources)]
+        if mode == "normal"
+        else [batch.snapshot for batch in adapter.collect_incrementally(sources)]
+    )
+    (conversation,) = [row for snapshot in snapshots for row in snapshot.conversations]
+    assert conversation["id"] == "codex:recoverable"
+    assert conversation["event_count"] == 2
+    assert sum(snapshot.duplicate_conversations for snapshot in snapshots) == 0
 
 
 @pytest.mark.parametrize("vanishes_after_open", [False, True])
@@ -250,12 +314,39 @@ def test_rollout_identity_change_is_refused_even_with_a_compressed_copy(
         CodexAdapter().collect([("test", tmp_path)])
 
 
-def test_a_symlinked_compressed_rollout_is_refused(tmp_path: Path) -> None:
-    source = tmp_path / "source.zst"
-    source.write_bytes(zstd.compress(META))
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFOs")
+@pytest.mark.parametrize("suffix", [".jsonl", ".jsonl.zst"])
+def test_fifo_substituted_at_open_is_refused_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
     sessions = tmp_path / "sessions"
     sessions.mkdir()
-    (sessions / f"{CANARY}.jsonl.zst").symlink_to(source)
+    path = sessions / f"{CANARY}{suffix}"
+    path.write_bytes(META if suffix == ".jsonl" else zstd.compress(META))
+    open_file = os.open
+
+    def substitute_fifo(candidate, flags, *args, **kwargs):
+        if candidate == path:
+            path.unlink()
+            os.mkfifo(path)
+            # Fail a regression before it can hang the test process.
+            assert flags & os.O_NONBLOCK
+        return open_file(candidate, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", substitute_fifo)
+    with pytest.raises(
+        ProviderDataLimitError, match=r"^provider_file_type_not_allowed$"
+    ):
+        CodexAdapter().collect([("test", tmp_path)])
+
+
+@pytest.mark.parametrize("suffix", [".jsonl", ".jsonl.zst"])
+def test_a_symlinked_rollout_is_refused(tmp_path: Path, suffix: str) -> None:
+    source = tmp_path / "source"
+    source.write_bytes(META if suffix == ".jsonl" else zstd.compress(META))
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    (sessions / f"{CANARY}{suffix}").symlink_to(source)
 
     adapter = CodexAdapter()
     sources = [("test", tmp_path)]

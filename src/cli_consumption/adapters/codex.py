@@ -112,10 +112,21 @@ ARCHIVED_SESSIONS_SUBDIR = "archived_sessions"
 COMPRESSED_ROLLOUT_SUFFIX = ".jsonl.zst"
 
 
+@dataclass(eq=False, slots=True)
+class _ListedCopies:
+    plain_read: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class _RolloutCandidate:
     path: Path
-    has_compressed_copy: bool
+    listed_copies: _ListedCopies | None
+
+
+def _rollout_sibling(path: Path) -> Path:
+    if path.name.endswith(COMPRESSED_ROLLOUT_SUFFIX):
+        return path.with_suffix("")
+    return path.with_name(f"{path.name}.zst")
 
 
 def _rollout_roots(codex_home: Path) -> tuple[Path, ...]:
@@ -160,11 +171,16 @@ def _iter_session_files(root: Path) -> Iterator[_RolloutCandidate]:
         directory = pending.pop()
         with os.scandir(directory) as entries:
             ordered = sorted(entries, key=lambda entry: entry.name)
-        compressed_names = {
+        rollout_names = {
             entry.name
             for entry in ordered
-            if entry.name.endswith(COMPRESSED_ROLLOUT_SUFFIX)
+            if entry.name.endswith((".jsonl", COMPRESSED_ROLLOUT_SUFFIX))
             and not entry.is_dir(follow_symlinks=False)
+        }
+        pairs = {
+            name: _ListedCopies()
+            for name in rollout_names
+            if name.endswith(".jsonl") and f"{name}.zst" in rollout_names
         }
         child_directories: list[Path] = []
         for entry in ordered:
@@ -172,7 +188,9 @@ def _iter_session_files(root: Path) -> Iterator[_RolloutCandidate]:
             if entry.is_dir(follow_symlinks=False):
                 child_directories.append(path)
             elif entry.name.endswith((".jsonl", COMPRESSED_ROLLOUT_SUFFIX)):
-                yield _RolloutCandidate(path, f"{entry.name}.zst" in compressed_names)
+                yield _RolloutCandidate(
+                    path, pairs.get(entry.name.removesuffix(".zst"))
+                )
         pending.extend(reversed(child_directories))
 
 
@@ -277,17 +295,22 @@ def _load_rollout(
 def _load_candidate(
     candidate: _RolloutCandidate,
     budget: ProviderInputBudget,
+    plain_reads: set[_ListedCopies],
 ) -> tuple[list[dict[str, Any]], str, str, int] | None:
     path = candidate.path
     try:
         return _load_rollout(path, budget)
     except (FileNotFoundError, ProviderFileDisappearedError):
-        if path.suffix != ".jsonl":
-            raise
-        # Compression can replace a cold rollout after its directory was listed.
-        if candidate.has_compressed_copy:
+        copies = candidate.listed_copies
+        # The listed plain candidate precedes its compressed sibling.
+        if copies is not None and (
+            path.name.endswith(".jsonl") or copies.plain_read or copies in plain_reads
+        ):
             return None
-        return _load_rollout(path.with_suffix(COMPRESSED_ROLLOUT_SUFFIX), budget)
+        try:
+            return _load_rollout(_rollout_sibling(path), budget)
+        except FileNotFoundError:
+            raise FileNotFoundError("provider_rollout_read_failed") from None
 
 
 def _merge_rollouts(
@@ -346,10 +369,15 @@ class CodexAdapter:
         mappings: list[tuple[str, str]],
     ) -> Snapshot:
         budget = ProviderInputBudget()
+        plain_reads: set[_ListedCopies] = set()
         selected, duplicates, malformed = self._discover_candidates(
-            candidates, mappings, budget
+            candidates, mappings, budget, plain_reads
         )
-        return _merge_rollouts(self.name, selected, duplicates, malformed)
+        snapshot = _merge_rollouts(self.name, selected, duplicates, malformed)
+        # A failed batch may be split and retried. Publish only successful reads.
+        for copies in plain_reads:
+            copies.plain_read = True
+        return snapshot
 
     def _read_subagents(
         self,
@@ -415,7 +443,7 @@ class CodexAdapter:
                     )
                 )
         return self._discover_candidates(
-            candidates, mappings, budget, charge_candidates=False
+            candidates, mappings, budget, set(), charge_candidates=False
         )
 
     def _discover_candidates(
@@ -423,6 +451,7 @@ class CodexAdapter:
         candidates: list[tuple[str, _RolloutCandidate]],
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
+        plain_reads: set[_ListedCopies],
         *,
         charge_candidates: bool = True,
     ) -> tuple[list[Snapshot], int, int]:
@@ -436,12 +465,15 @@ class CodexAdapter:
             if charge_candidates:
                 budget.item()
             try:
-                rollout = _load_candidate(candidate, budget)
+                rollout = _load_candidate(candidate, budget, plain_reads)
             except InvalidCompressedRollout:
                 malformed += 1
                 continue
             if rollout is None:
                 continue
+            copies = candidate.listed_copies
+            if copies is not None and candidate.path.name.endswith(".jsonl"):
+                plain_reads.add(copies)
             events, content_hash, conversation_id, invalid = rollout
             del rollout
             malformed += invalid

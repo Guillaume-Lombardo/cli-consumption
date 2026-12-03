@@ -349,38 +349,42 @@ def iter_bounded_jsonl_stream(
 
 
 def _open_provider_descriptor(path: Path) -> int:
-    try:
-        before = path.stat(follow_symlinks=False)
-    except OSError:
-        raise
+    before = path.stat(follow_symlinks=False)
     if stat.S_ISLNK(before.st_mode):
         raise ProviderDataLimitError("provider_file_symlink_not_allowed")
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    nonblocking = getattr(os, "O_NONBLOCK", 0)
+    flags = (
+        os.O_RDONLY
+        | nonblocking
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         descriptor = os.open(path, flags)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise ProviderDataLimitError("provider_file_symlink_not_allowed") from None
         raise
-    metadata = os.fstat(descriptor)
-    if not stat.S_ISREG(metadata.st_mode):
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_type_not_allowed")
-    identity = (metadata.st_dev, metadata.st_ino)
-    if (before.st_dev, before.st_ino) != identity:
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_source_changed")
     try:
-        after = path.stat(follow_symlinks=False)
-    except FileNotFoundError:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ProviderDataLimitError("provider_file_type_not_allowed")
+        identity = (metadata.st_dev, metadata.st_ino)
+        if (before.st_dev, before.st_ino) != identity:
+            raise ProviderDataLimitError("provider_file_source_changed")
+        try:
+            after = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            raise ProviderFileDisappearedError("provider_file_source_changed") from None
+        except OSError:
+            raise ProviderDataLimitError("provider_file_source_changed") from None
+        if (after.st_dev, after.st_ino) != identity:
+            raise ProviderDataLimitError("provider_file_source_changed")
+        if nonblocking:
+            os.set_blocking(descriptor, True)
+    except BaseException:
         os.close(descriptor)
-        raise ProviderFileDisappearedError("provider_file_source_changed") from None
-    except OSError:
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_source_changed") from None
-    if (after.st_dev, after.st_ino) != identity:
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_source_changed")
+        raise
     return descriptor
 
 

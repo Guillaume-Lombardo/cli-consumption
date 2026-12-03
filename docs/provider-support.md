@@ -209,6 +209,9 @@ by default at that commit. The worker considers rollouts with a last modificatio
 at least seven days old in both trees and writes a single Zstandard frame at level 3,
 with content size and without a dictionary. The adapter streams that format and
 hashes the decoded JSONL bytes, so compression preserves the content hash.
+If a rollout disappears while opening it, the adapter can read the sibling
+format after compression or session resumption. It opens rollouts without
+blocking until it has verified a regular file and its identity.
 The collection read budget includes both compressed and decoded bytes. Each file
 is capped at 256 MiB in either representation, decoded lines at 8 MiB, and the
 Zstandard window at 32 MiB. Decoded output is bounded to 200 times the compressed

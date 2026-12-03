@@ -114,5 +114,7 @@ def iter_rollout_zstd_lines(path: Path, budget: ProviderInputBudget) -> Iterator
             yield from iter_bounded_jsonl_stream(stream, budget, charge_reads=False)
     except zstd.ZstdError:
         raise InvalidCompressedRollout("invalid_compressed_rollout") from None
+    except FileNotFoundError:
+        raise FileNotFoundError("provider_rollout_read_failed") from None
     except OSError:
         raise OSError("provider_rollout_read_failed") from None

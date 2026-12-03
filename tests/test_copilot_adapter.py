@@ -324,6 +324,55 @@ def test_deduplicates_and_tolerates_malformed_or_partial_sessions(
         CopilotAdapter().collect([("machine", tmp_path / "missing")])
 
 
+@pytest.mark.parametrize(
+    ("start_checkpoint", "link_id", "expected_id"),
+    [
+        (False, "linked-session", "started-session"),
+        (True, "linked-session", "linked-session"),
+        (True, {"invalid": CANARY}, "started-session"),
+    ],
+)
+def test_split_journal_session_id_precedence(
+    tmp_path: Path, start_checkpoint: bool, link_id: object, expected_id: str
+) -> None:
+    path = tmp_path / "session-state" / "directory-id" / "events.jsonl"
+    path.parent.mkdir(parents=True)
+    timestamp = "2026-12-01T10:00:00Z"
+    events = [
+        _event("bad-link", "session.journal_link", timestamp, {"sessionId": CANARY}),
+        _event(
+            "link",
+            "session.journal_link",
+            timestamp,
+            {"sessionId": link_id, "previousFile": [CANARY], "version": 1},
+        ),
+        {"type": "session.journal_link", "data": CANARY},
+        _event(
+            "start",
+            "session.start",
+            timestamp,
+            {"sessionId": "started-session"},
+            checkpoint=start_checkpoint,
+        ),
+        _event("false", "user.message", timestamp, {}, checkpoint=False),
+        _event("string", "user.message", timestamp, {}, checkpoint="true"),
+        _event("number", "user.message", timestamp, {}, checkpoint=1),
+        {"checkpoint": True, "data": CANARY},
+    ]
+    path.write_text("".join(json.dumps(event) + "\n" for event in events))
+
+    snapshot = CopilotAdapter().collect([("machine", tmp_path)])
+
+    assert snapshot.conversations[0]["id"] == f"copilot:{expected_id}"
+    assert [turn["external_id"] for turn in snapshot.turns] == [
+        "false",
+        "string",
+        "number",
+    ]
+    assert snapshot.malformed_records == 1
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
 @pytest.mark.parametrize("value", [10**309, -(10**309)])
 def test_huge_json_integer_token_preserves_qualified_overflow(
     tmp_path: Path, value: int
@@ -357,11 +406,75 @@ def test_private_copilot_helpers_keep_their_qualified_boundaries() -> None:
         label_without_limit("model-without-explicit-limit")
 
 
-def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) -> None:
+def test_privacy_canary_is_absent_and_ingestion_is_idempotent(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     home = tmp_path / "copilot"
-    session(home)
+    path = session(home)
+    start, *current = [json.loads(line) for line in path.read_text().splitlines()]
+    archive_path = path.with_name("events.1.jsonl")
+    archive_path.write_text(json.dumps(start) + "\n")
+    old_timestamp = "2026-08-26T10:00:00Z"
+    replay = [
+        _event(
+            "old-user",
+            "user.message",
+            old_timestamp,
+            {"content": CANARY},
+            checkpoint=True,
+        ),
+        _event(
+            "old-tool",
+            "tool.execution_start",
+            old_timestamp,
+            {"toolName": "old_tool"},
+            checkpoint=True,
+        ),
+        _event(
+            "old-compact",
+            "session.compaction_complete",
+            old_timestamp,
+            {"success": True},
+            checkpoint=True,
+        ),
+    ]
+    link = _event(
+        "link",
+        "session.journal_link",
+        old_timestamp,
+        {
+            "sessionId": "copilot-session-1",
+            "previousFile": archive_path.name,
+            "version": 1,
+        },
+    )
+    replayed_shutdown = _event(
+        "old-shutdown",
+        "session.shutdown",
+        old_timestamp,
+        {"modelMetrics": {"old-model": {"usage": {"inputTokens": 999}}}},
+        checkpoint=True,
+    )
+    path.write_text(
+        "".join(
+            json.dumps(event) + "\n"
+            for event in [*replay, link, *current, replayed_shutdown]
+        )
+    )
     snapshot = CopilotAdapter().collect([("machine", home)])
+    conversation = snapshot.conversations[0]
+    assert conversation["id"] == "copilot:copilot-session-1"
+    assert conversation["started_at"] == current[0]["timestamp"]
+    assert conversation["event_count"] == len(current)
+    assert conversation["iterations"] == 2
+    assert conversation["tool_calls"] == 1
+    assert conversation["compactions"] == 1
+    assert conversation["total_tokens"] == 180
+    assert snapshot.malformed_records == 0
+    assert CopilotAdapter().collect([("machine", home)]).to_dict() == snapshot.to_dict()
     assert CANARY not in json.dumps(snapshot.to_dict())
+    assert archive_path.name not in json.dumps(snapshot.to_dict())
+    assert CANARY not in caplog.text
 
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:

@@ -8,11 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSONL_BYTES,
+    ProviderDataLimitError,
     ProviderInputBudget,
-    add_tokens,
     counter,
     iso,
     iter_bounded_jsonl_bytes,
+    iter_bounded_prefix_bytes,
     label,
     mapping,
     project,
@@ -20,7 +22,7 @@ from cli_consumption.adapters._shared import (
     timestamp,
     tokens,
 )
-from cli_consumption.models import Snapshot, empty_tokens
+from cli_consumption.models import MAX_INTEGER, Snapshot, empty_tokens
 
 
 @dataclass(slots=True)
@@ -31,6 +33,9 @@ class _Candidate:
     messages: list[dict[str, Any]]
     event_count: int
     digest: str
+    usage: dict[str, int]
+    model: str
+    aggregate_only: bool = False
 
 
 class MistralVibeAdapter:
@@ -52,8 +57,19 @@ class MistralVibeAdapter:
                 raise ValueError(
                     f"Missing Mistral Vibe session log directory: {sessions}"
                 )
-            for metadata_path in budget.sorted_paths(sessions.glob("*/meta.json")):
-                candidate, invalid = _read_candidate(machine, metadata_path, budget)
+            session_paths = budget.sorted_paths(
+                path.parent
+                for path in sessions.glob("*/meta.json")
+                if path.parent.name != "unified"
+            )
+            session_paths.extend(budget.sorted_paths((sessions / "unified").glob("*/")))
+            for session_path in session_paths:
+                reader = (
+                    _read_unified
+                    if session_path.parent == sessions / "unified"
+                    else _read_candidate
+                )
+                candidate, invalid = reader(machine, session_path, budget)
                 malformed += invalid
                 if candidate is None:
                     continue
@@ -152,24 +168,12 @@ class MistralVibeAdapter:
                     }
                 )
 
-        stats = mapping(source.metadata.get("stats"))
-        prompt_tokens = counter(stats.get("session_prompt_tokens"))
-        cached_tokens = min(prompt_tokens, counter(stats.get("session_cached_tokens")))
-        completion_tokens = counter(stats.get("session_completion_tokens"))
-        usage = tokens(
-            uncached=prompt_tokens - cached_tokens,
-            cached=cached_tokens,
-            visible=completion_tokens,
-        )
-        config = mapping(source.metadata.get("config"))
-        model = label(config.get("active_model"), 255) or "unknown"
-        totals = empty_tokens()
-        if usage["total_tokens"] > 0:
-            add_tokens(totals, usage)
+        if source.aggregate_only and source.usage["total_tokens"] > 0:
+            assistant_turn_ids.append(None)
 
         for sequence, turn_id in enumerate(assistant_turn_ids, 1):
             call_usage = (
-                usage if sequence == len(assistant_turn_ids) else empty_tokens()
+                source.usage if sequence == len(assistant_turn_ids) else empty_tokens()
             )
             snapshot.model_calls.append(
                 {
@@ -180,7 +184,7 @@ class MistralVibeAdapter:
                     "timestamp": iso(ended_at)
                     if sequence == len(assistant_turn_ids)
                     else None,
-                    "model": model,
+                    "model": source.model,
                     **call_usage,
                 }
             )
@@ -201,24 +205,24 @@ class MistralVibeAdapter:
                 "ended_at": iso(ended_at),
                 "duration_seconds": _duration(started_at, ended_at),
                 "source": "local-session-json",
-                "models": [model] if assistant_turn_ids else [],
+                "models": [source.model] if assistant_turn_ids else [],
                 "iterations": turn_number,
                 "model_calls": len(assistant_turn_ids),
                 "tool_calls": tool_number,
                 "compactions": compaction_number,
                 "event_count": source.event_count,
                 "content_hash": source.digest,
-                **totals,
+                **source.usage,
             }
         )
 
 
 def _read_candidate(
-    machine: str, metadata_path: Path, budget: ProviderInputBudget
+    machine: str, session_path: Path, budget: ProviderInputBudget
 ) -> tuple[_Candidate | None, int]:
     digest = hashlib.sha256()
     try:
-        metadata_bytes = read_bounded_bytes(metadata_path, budget)
+        metadata_bytes = read_bounded_bytes(session_path / "meta.json", budget)
         digest.update(metadata_bytes)
         metadata = json.loads(metadata_bytes)
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
@@ -231,7 +235,7 @@ def _read_candidate(
 
     messages: list[dict[str, Any]] = []
     malformed = 0
-    messages_path = metadata_path.parent / "messages.jsonl"
+    messages_path = session_path / "messages.jsonl"
     try:
         budget.candidate(messages_path)
         for line in iter_bounded_jsonl_bytes(messages_path, budget):
@@ -252,6 +256,10 @@ def _read_candidate(
     except OSError:
         malformed += 1
 
+    stats = mapping(metadata.get("stats"))
+    prompt_tokens = counter(stats.get("session_prompt_tokens"))
+    cached_tokens = min(prompt_tokens, counter(stats.get("session_cached_tokens")))
+    config = mapping(metadata.get("config"))
     return (
         _Candidate(
             machine=machine,
@@ -260,9 +268,264 @@ def _read_candidate(
             messages=messages,
             event_count=len(messages),
             digest=digest.hexdigest(),
+            usage=tokens(
+                uncached=prompt_tokens - cached_tokens,
+                cached=cached_tokens,
+                visible=stats.get("session_completion_tokens"),
+            ),
+            model=label(config.get("active_model"), 255) or "unknown",
         ),
         malformed,
     )
+
+
+def _read_unified(
+    machine: str, session_path: Path, budget: ProviderInputBudget
+) -> tuple[_Candidate | None, int]:
+    metadata_path = session_path / "meta.json"
+    summary_path = session_path / "listing-summary.json"
+    current_path = session_path / "CURRENT"
+    if not any(path.exists() for path in (metadata_path, summary_path, current_path)):
+        return None, 0
+
+    metadata = {}
+    summary: dict[str, Any] | None = None
+    missing_summary = False
+    malformed = 0
+    digest = hashlib.sha256()
+    for path in (metadata_path, summary_path):
+        try:
+            payload = read_bounded_bytes(path, budget)
+            digest.update(payload)
+            document = json.loads(payload)
+        except FileNotFoundError:
+            missing_summary = path == summary_path
+            continue
+        except (OSError, ValueError, RecursionError):
+            malformed += 1
+            continue
+        if not isinstance(document, dict):
+            malformed += 1
+        elif path == metadata_path:
+            metadata = document
+        else:
+            summary = document
+
+    entry = mapping((summary or {}).get("entry"))
+    public_session = mapping(entry.get("session"))
+    summary_id = label(entry.get("session_id"))
+    external_id = label(metadata.get("session_id"))
+    if summary is not None and (
+        summary.get("summary_version") != 1
+        or summary_id is None
+        or (external_id is not None and external_id != summary_id)
+        or label(public_session.get("id")) != summary_id
+    ):
+        malformed += 1
+        entry = public_session = {}
+        summary_id = None
+    external_id = external_id or summary_id
+    event_count = int(summary_id is not None)
+    attribution_metadata = metadata
+    if current_path.exists():
+        try:
+            current_bytes = read_bounded_bytes(current_path, budget)
+            current = mapping(json.loads(current_bytes))
+            current_id = label(current.get("session_id"))
+            if current_id is None or (
+                external_id is not None and current_id != external_id
+            ):
+                raise ValueError
+            sequence = current.get("snapshot_sequence")
+            if type(sequence) is not int or sequence < 0:
+                raise ValueError
+
+            # Vibe v3.2.1 _session_catalog.py:1132-1144 hashes the canonical JSON
+            # body. _storage.py:7494-7513 removes the terminating LF.
+            current_hash = hashlib.sha256(current_bytes.removesuffix(b"\n")).hexdigest()
+            summary_key = mapping(entry.get("key"))
+            journal_records = 0
+            if summary_key.get("current_sha256") == current_hash:
+                journal_records = _summary_journal_records(
+                    session_path, sequence, summary_key, budget
+                )
+            else:
+                projection, runtime = _read_unified_projection(
+                    session_path,
+                    current,
+                    current_id,
+                    sequence,
+                    budget,
+                    digest,
+                )
+                runtime_metadata = runtime.get("session_metadata")
+                if not isinstance(runtime_metadata, dict):
+                    # The projection carries no import metadata.
+                    return None, malformed + 1
+                public_session = projection
+                attribution_metadata = {}
+                entry = {
+                    "metadata": runtime_metadata,
+                    "import_provenance": runtime.get("import_provenance"),
+                }
+            digest.update(current_bytes)
+            external_id = current_id
+            event_count = min(MAX_INTEGER, sequence + 1 + journal_records)
+            missing_summary = False
+        except (OSError, ValueError, RecursionError):
+            malformed += 1
+    malformed += int(missing_summary)
+    if external_id is None:
+        return None, max(1, malformed)
+
+    stored_metadata = mapping(entry.get("metadata"))
+    if (
+        stored_metadata.get("external_import") is not None
+        or metadata.get("external_import") is not None
+    ):
+        return None, malformed
+
+    provenance = mapping(metadata.get("import_provenance")) or mapping(
+        entry.get("import_provenance")
+    )
+    raw_usage = public_session.get("tokenUsage")
+    if raw_usage is not None and not isinstance(raw_usage, dict):
+        malformed += 1
+    counters = mapping(raw_usage)
+    prompt_tokens = counter(counters.get("inputTokens"))
+    cached_tokens = min(prompt_tokens, counter(counters.get("cachedInputTokens")))
+    usage = tokens(
+        uncached=prompt_tokens - cached_tokens,
+        cached=cached_tokens,
+        visible=counters.get("outputTokens"),
+        total=counters.get("totalTokens"),
+    )
+    # Vibe imports legacy history with empty usage counters and assigns a new ID.
+    # Only usage after the import belongs to that new conversation.
+    if (
+        mapping(provenance.get("source")).get("backend") == "legacy"
+        and usage["total_tokens"] == 0
+    ):
+        return None, malformed
+    config = mapping(attribution_metadata.get("config"))
+    directory = mapping(attribution_metadata.get("environment")).get(
+        "working_directory"
+    )
+    end_time = max(
+        (
+            value
+            for value in (
+                timestamp(metadata.get("end_time")),
+                timestamp(public_session.get("updatedAt")),
+            )
+            if value is not None
+        ),
+        default=None,
+    )
+    return (
+        _Candidate(
+            machine=machine,
+            external_id=external_id,
+            metadata={
+                "start_time": metadata.get("start_time")
+                or public_session.get("createdAt"),
+                "end_time": iso(end_time),
+                "environment": {
+                    "working_directory": directory or stored_metadata.get("cwd")
+                },
+            },
+            messages=[],
+            event_count=event_count,
+            digest=digest.hexdigest(),
+            usage=usage,
+            model=(
+                label(config.get("model_name"), 255)
+                or label(config.get("active_model"), 255)
+                or label(stored_metadata.get("active_model"), 255)
+                or "unknown"
+            ),
+            aggregate_only=True,
+        ),
+        malformed,
+    )
+
+
+def _summary_journal_records(
+    session_path: Path,
+    sequence: int,
+    summary_key: dict[str, Any],
+    budget: ProviderInputBudget,
+) -> int:
+    relative_path = f"journal/{sequence + 1:016d}.jsonl"
+    size = summary_key.get("journal_size")
+    if (
+        summary_key.get("journal_path") != relative_path
+        or type(size) is not int
+        or size <= 0
+    ):
+        return 0
+    path = session_path / relative_path
+
+    # The catalog describes a prefix of this generation's append-only journal.
+    # Each LF terminates one record covered by the summary.
+    try:
+        if session_path.is_symlink() or path.parent.is_symlink():
+            return 0
+        return sum(
+            block.count(b"\n")
+            for block in iter_bounded_prefix_bytes(
+                path, size, budget, maximum=MAX_PROVIDER_JSONL_BYTES
+            )
+        )
+    except (OSError, ProviderDataLimitError):
+        return 0
+
+
+def _read_unified_projection(
+    session_path: Path,
+    current: dict[str, Any],
+    session_id: str,
+    sequence: int,
+    budget: ProviderInputBudget,
+    digest: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    generation = current.get("generation")
+    if (
+        current.get("store_format") != "mistral.vibe.unified-session-store/v1"
+        or not isinstance(generation, str)
+        or len(generation) != 16
+        or not generation.isascii()
+        or not generation.isdecimal()
+    ):
+        raise ValueError
+    directory = session_path / "generations" / generation
+    if any(path.is_symlink() for path in (session_path, directory.parent, directory)):
+        raise ValueError
+    payload = read_bounded_bytes(directory / "projection-state.json", budget)
+    projection = mapping(json.loads(payload))
+    session = mapping(mapping(projection.get("snapshot")).get("session"))
+    if (
+        projection.get("projection_state_version") != 1
+        or projection.get("session_id") != session_id
+        or projection.get("snapshot_sequence") != sequence
+        or session.get("id") != session_id
+    ):
+        raise ValueError
+    runtime = {}
+    try:
+        runtime_payload = read_bounded_bytes(directory / "runtime-state.json", budget)
+    except FileNotFoundError:
+        pass
+    else:
+        runtime = mapping(json.loads(runtime_payload))
+        if (
+            runtime.get("session_id") != session_id
+            or runtime.get("snapshot_sequence") != sequence
+        ):
+            raise ValueError
+        digest.update(runtime_payload)
+    digest.update(payload)
+    return session, runtime
 
 
 def _turn(

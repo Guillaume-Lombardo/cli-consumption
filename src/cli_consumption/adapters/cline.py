@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -106,11 +107,23 @@ def _read_database(
         result: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         for raw in rows:
             row = dict(raw)
-            if "metadata_json" in row:
-                budget.json_field(row["metadata_json"])
+            metadata_json = budget.json_field(row["metadata_json"])
             if not label(row.get("session_id")):
                 malformed += 1
                 continue
+            if metadata_json is not None:
+                try:
+                    metadata = json.loads(metadata_json)
+                except (ValueError, TypeError, RecursionError):
+                    metadata = None
+                if not isinstance(metadata, dict):
+                    malformed += 1
+                elif (
+                    isinstance(mapping(metadata.get("importedFrom")).get("tool"), str)
+                    or mapping(metadata.get("sessionHistoryOrigin")).get("mode")
+                    == "import"
+                ):
+                    continue
             messages_path = row.get("messages_path")
             candidates: list[Path] = []
             if isinstance(messages_path, str) and messages_path:
@@ -206,6 +219,11 @@ def _normalize(
 
     for index, message in enumerate(messages, 1):
         role = label(message.get("role"), 32)
+        if (
+            role == "assistant"
+            and mapping(message.get("metadata")).get("displayOnly") is True
+        ):
+            continue
         message_time = timestamp(message.get("ts"))
         if role == "user" and _is_visible_user(message.get("content")):
             if active:

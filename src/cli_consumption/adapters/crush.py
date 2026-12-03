@@ -16,6 +16,7 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters._shared import (
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
+    mapping,
     open_provider_sqlite,
     read_json,
 )
@@ -55,6 +56,7 @@ class _Message:
     tool_names: list[str]
     finish_reason: str | None
     is_summary: bool
+    starts_turn: bool
 
 
 @dataclass(slots=True)
@@ -137,7 +139,7 @@ class CrushAdapter:
                 compactions.append((active, timestamp))
                 continue
 
-            if message.role == "user":
+            if message.starts_turn:
                 if active is not None:
                     _finish_turn(turns[active], timestamp)
                 active = message.external_id
@@ -487,8 +489,19 @@ def _parse_message(row: sqlite3.Row) -> tuple[_Message | None, int]:
             tool_names=tool_names,
             finish_reason=finish_reason,
             is_summary=bool(_counter(row["is_summary_message"])),
+            starts_turn=role == "user" and not _is_generated_user(parts),
         ),
         malformed,
+    )
+
+
+def _is_generated_user(parts: list[Any]) -> bool:
+    return (
+        bool(parts)
+        and all(mapping(part).get("type") == "sub_agent_report" for part in parts)
+    ) or any(
+        part.get("type") == "text" and mapping(part.get("data")).get("hidden") is True
+        for part in map(mapping, parts)
     )
 
 

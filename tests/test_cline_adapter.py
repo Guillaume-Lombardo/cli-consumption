@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,129 @@ def test_collects_cline_metadata_and_discards_content(tmp_path: Path) -> None:
     assert snapshot.tool_calls[0]["tool_name"] == "editor"
     assert snapshot.malformed_records == 1
     assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_cline_skips_imported_sessions(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    with (
+        closing(sqlite3.connect(tmp_path / "sessions" / "sessions.db")) as database,
+        database,
+    ):
+        database.executemany(
+            "INSERT INTO sessions SELECT ?, started_at, ended_at, updated_at, "
+            "status, provider, model, cwd, workspace_root, ?, messages_path "
+            "FROM sessions WHERE session_id = 'cline-1'",
+            [
+                (
+                    "imported-session",
+                    json.dumps(
+                        {
+                            "importedFrom": {
+                                "tool": "codex",
+                                "sourcePath": "/synthetic/private/source.jsonl",
+                                "sourceSessionId": "synthetic-private-source-id",
+                            }
+                        }
+                    ),
+                ),
+                (
+                    "import-origin-session",
+                    json.dumps(
+                        {
+                            "sessionHistoryOrigin": {
+                                "mode": "import",
+                                "trigger": "opencode",
+                            }
+                        }
+                    ),
+                ),
+            ],
+        )
+
+    sources = [("laptop", tmp_path)]
+    adapter = ClineAdapter()
+    snapshot = adapter.collect(sources)
+
+    assert [row["id"] for row in snapshot.conversations] == ["cline:cline-1"]
+    assert len(snapshot.model_calls) == 1
+    assert snapshot.malformed_records == 1
+    assert snapshot.to_dict() == adapter.collect(sources).to_dict()
+    payload = json.dumps(snapshot.to_dict())
+    for private in (
+        "sourcePath",
+        "sourceSessionId",
+        "/synthetic/private/source.jsonl",
+        "synthetic-private-source-id",
+        CANARY,
+    ):
+        assert private not in payload
+
+
+@pytest.mark.parametrize(
+    ("metadata_json", "malformed_records"),
+    [
+        (None, 1),
+        (f"invalid JSON {CANARY}", 2),
+        ("[]", 2),
+        ("[" * 2000, 2),
+        (json.dumps({"importedFrom": CANARY, "sessionHistoryOrigin": []}), 1),
+        (json.dumps({"sessionHistoryOrigin": {"mode": "user"}}), 1),
+    ],
+)
+def test_cline_keeps_native_sessions_with_missing_or_invalid_import_metadata(
+    tmp_path: Path, metadata_json: str | None, malformed_records: int
+) -> None:
+    _fixture(tmp_path)
+    with (
+        closing(sqlite3.connect(tmp_path / "sessions" / "sessions.db")) as database,
+        database,
+    ):
+        database.execute("UPDATE sessions SET metadata_json = ?", (metadata_json,))
+
+    snapshot = ClineAdapter().collect([("laptop", tmp_path)])
+
+    assert len(snapshot.conversations) == len(snapshot.model_calls) == 1
+    assert snapshot.malformed_records == malformed_records
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize("metadata", [{"displayOnly": "true"}, ["displayOnly", True]])
+def test_cline_ignores_display_only_assistant_messages(
+    tmp_path: Path, metadata: object
+) -> None:
+    _fixture(tmp_path)
+    artifact = tmp_path / "sessions" / "cline-1" / "cline-1.messages.json"
+    record = json.loads(artifact.read_text(encoding="utf-8"))
+    record["messages"][1]["metadata"] = metadata
+    error_text = "synthetic private error"
+    record["messages"].append(
+        {
+            "id": "error-1",
+            "role": "assistant",
+            "metadata": {"displayOnly": True, "displayRole": "error"},
+            "modelInfo": {"id": "display-only-model"},
+            "content": [
+                {"type": "text", "text": error_text},
+                {"type": "tool_use", "name": "display-only-tool"},
+            ],
+        }
+    )
+    artifact.write_text(json.dumps(record), encoding="utf-8")
+
+    snapshot = ClineAdapter().collect([("laptop", tmp_path)])
+
+    assert (
+        snapshot.conversations[0]["model_calls"]
+        == snapshot.turns[0]["model_calls"]
+        == 1
+    )
+    assert snapshot.conversations[0]["input_tokens"] == 12
+    assert len(snapshot.model_calls) == len(snapshot.tool_calls) == 1
+    assert snapshot.model_calls[0]["model"] == "claude-sonnet"
+    assert snapshot.tool_calls[0]["tool_name"] == "editor"
+    payload = json.dumps(snapshot.to_dict())
+    assert error_text not in payload
+    assert CANARY not in payload
 
 
 def test_cline_deduplicates_and_rejects_missing_source(tmp_path: Path) -> None:

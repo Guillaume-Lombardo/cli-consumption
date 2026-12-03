@@ -28,7 +28,7 @@ from cli_consumption.adapters.base import (
 from cli_consumption.adapters.registry import (
     ADAPTER_SPECS,
     AdapterSpec,
-    default_source_path,
+    default_source_paths,
     diagnose_provider,
     has_provider_data,
     resolve_adapter_spec,
@@ -161,10 +161,7 @@ def providers(
     if json_output:
         payload = {
             "schema_version": 2,
-            "providers": [
-                diagnose_provider(spec, default_source_path(spec)).to_dict()
-                for spec in ADAPTER_SPECS
-            ],
+            "providers": [diagnose_provider(spec).to_dict() for spec in ADAPTER_SPECS],
         }
         typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":")))
         return
@@ -1534,9 +1531,13 @@ def _collection_inputs(
     else:
         machine = platform.node()
         for candidate in ADAPTER_SPECS:
-            path = default_source_path(candidate)
-            if has_provider_data(candidate, path):
-                inputs.append((candidate, [(machine, path)]))
+            sources = [
+                (machine, path)
+                for path in default_source_paths(candidate)
+                if has_provider_data(candidate, path)
+            ]
+            if sources:
+                inputs.append((candidate, sources))
     if not inputs:
         raise typer.BadParameter("No supported provider data detected.")
     return inputs, mappings
@@ -1687,7 +1688,13 @@ def _parse_sources(
     spec: AdapterSpec,
 ) -> list[tuple[str, Path]]:
     if not values:
-        values = [f"{platform.node()}={default_source_path(spec)}"]
+        paths = default_source_paths(spec)
+        detected = [
+            (platform.node(), path) for path in paths if has_provider_data(spec, path)
+        ]
+        if detected:
+            return detected
+        values = [f"{platform.node()}={paths[0]}"]
     result = _parse_source_values(values)
     for _, path in result:
         if not has_provider_data(spec, path):

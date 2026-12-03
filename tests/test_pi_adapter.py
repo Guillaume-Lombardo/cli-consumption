@@ -17,6 +17,8 @@ from cli_consumption.storage import (
 )
 
 CANARY = "privacy canary secret"
+USAGE_NOTE = "private note from a Pi extension"
+USAGE_KIND = "private-extension-kind"
 
 
 def session(home: Path, *, extra: bool = False) -> Path:
@@ -268,20 +270,93 @@ def test_deduplicates_copies_and_handles_malformed_sessions(tmp_path: Path) -> N
         PiAdapter().collect([("machine", tmp_path / "missing")])
 
 
+def _usage_entry(**fields: Any) -> dict[str, Any]:
+    return {
+        "type": "usage",
+        "id": "usage-1",
+        "parentId": "assistant-2",
+        "timestamp": "2026-08-25T10:01:00Z",
+        "kind": USAGE_KIND,
+        "note": USAGE_NOTE,
+        "provider": "openai",
+        "model": "gpt-5-mini",
+        "usage": {"input": 3, "cacheRead": 120_000, "cacheWrite": [], "output": 1},
+        **fields,
+    }
+
+
+def test_standalone_usage_counts_as_model_calls_without_closing_turns(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "pi"
+    path = session(home)
+    entries = [
+        _usage_entry(),
+        {
+            "type": "message",
+            "id": "unanswered",
+            "parentId": "assistant-branch",
+            "timestamp": "2026-08-25T10:02:00Z",
+            "message": {"role": "user", "content": CANARY},
+        },
+        _usage_entry(
+            id="usage-2",
+            parentId="unanswered",
+            timestamp="2026-08-25T10:03:00Z",
+            kind="cache_warm",
+            provider=[],
+            model=CANARY,
+        ),
+        _usage_entry(id="usage-3", parentId="usage-2", usage=[USAGE_NOTE]),
+    ]
+    with path.open("a", encoding="utf-8") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry) + "\n")
+
+    snapshot = PiAdapter().collect([("machine", home)])
+
+    assert snapshot.malformed_records == 1
+    assert snapshot.conversations[0]["model_calls"] == 7
+    assert snapshot.conversations[0]["total_tokens"] == 240_310
+    assert len(snapshot.turns) == 4
+    first, last = snapshot.turns[0], snapshot.turns[-1]
+    assert first["status"] == "completed"
+    assert first["ended_at"] == "2026-08-25T10:00:04+00:00"
+    assert last["status"] == "in-progress"
+    assert last["ended_at"] == last["started_at"]
+    assert last["model_calls"] == 1
+    usage_calls = snapshot.model_calls[-2:]
+    assert [call["model"] for call in usage_calls] == [
+        "openai/gpt-5-mini",
+        "google/gemini-2.5-pro",
+    ]
+    assert [call["turn_id"] for call in usage_calls] == [first["id"], last["id"]]
+    assert [call["cached_input_tokens"] for call in usage_calls] == [120_000] * 2
+    assert all(
+        secret not in str(snapshot.to_dict()) for secret in (USAGE_NOTE, USAGE_KIND)
+    )
+
+
 def test_privacy_canary_is_absent_from_storage_and_exports(tmp_path: Path) -> None:
     home = tmp_path / "pi"
-    session(home, extra=True)
+    path = session(home, extra=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_usage_entry()) + "\n")
     snapshot = PiAdapter().collect([("machine", home)])
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
-        ingest_snapshot(engine, snapshot)
+        assert ingest_snapshot(engine, snapshot).written == 1
+        assert (
+            ingest_snapshot(engine, PiAdapter().collect([("machine", home)])).skipped
+            == 1
+        )
         rows = {name: read_table(engine, name) for name in TABLES}
-        assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"
         paths = export_csv(engine, output)
         dashboard = output / "dashboard.html"
         generate_dashboard(engine, dashboard)
-        assert all(CANARY not in path.read_text() for path in paths)
-        assert CANARY not in dashboard.read_text()
+        for secret in (CANARY, USAGE_NOTE, USAGE_KIND):
+            assert secret not in json.dumps(rows)
+            assert all(secret not in path.read_text() for path in [*paths, dashboard])
     finally:
         engine.dispose()

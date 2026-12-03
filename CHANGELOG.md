@@ -6,7 +6,37 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The `kimi` provider now collects Kimi Code 2.x model calls, tokens, turns, tools,
+  compactions, and subagents from the local Wire 1.5 store alongside legacy sessions.
+  Sessions imported from other CLIs are skipped.
+- OpenCode 2.x stores (`session_v2`, `session_message`, `session_part`) are collected;
+  on upgraded databases the 2.x copy of a session replaces its frozen 1.x copy, forked
+  history is not counted twice, and compaction usage is counted once.
+- Mistral Vibe 3.x unified sessions (`logs/session/unified/`) are collected alongside
+  2.x sessions. Resumed imports contribute their post-migration usage, and the saved
+  projection supplies totals when the listing cache is missing or behind. Sessions
+  imported from other tools are skipped.
+- Pi `usage` entries (cache keep-alive and extension-reported requests) count as model
+  calls.
+
+### Fixed
+
+- Gemini CLI `$patch` history records are applied, so removed messages are no longer
+  counted.
+- Cline sessions imported from other CLIs and display-only error banners are no
+  longer counted.
+- Crush subagent reports and hidden continuations no longer open user turns.
+- Copilot replayed `checkpoint` records are ignored; Cursor subagent stores no longer
+  appear as separate conversations.
+- Grok turns closed as interrupted on session reopen are marked aborted without an
+  inflated duration.
+
 ### Changed
+
+- All 21 provider qualifications were rechecked against current upstream releases
+  on 2026-12-03 (see the qualification ledger).
 
 - `collect` now switches automatically to bounded, restart-safe batches when an
   incremental-capable provider exceeds the aggregate candidate, provider-read, or

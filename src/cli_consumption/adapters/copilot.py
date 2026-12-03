@@ -51,9 +51,8 @@ class CopilotAdapter:
                     f"Missing GitHub Copilot CLI session-state directory: {sessions}"
                 )
             for path in budget.sorted_paths(sessions.glob("*/events.jsonl")):
-                events, invalid, digest = _read_events(path, budget)
+                events, session_id, invalid, digest = _read_events(path, budget)
                 malformed += invalid
-                session_id = _session_id(events)
                 if session_id is None:
                     malformed += 1
                     continue
@@ -78,7 +77,7 @@ class CopilotAdapter:
             malformed_records=malformed,
         )
         for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            events, _, _ = _read_events(candidate.path, budget)
+            events, _, _, _ = _read_events(candidate.path, budget)
             self._normalize(snapshot, candidate, events, project_mappings or [])
         return snapshot
 
@@ -313,9 +312,10 @@ class CopilotAdapter:
 
 def _read_events(
     path: Path, budget: ProviderInputBudget
-) -> tuple[list[dict[str, Any]], int, str]:
+) -> tuple[list[dict[str, Any]], str | None, int, str]:
     digest = hashlib.sha256()
     events: list[dict[str, Any]] = []
+    session_id = linked_id = checkpoint_id = None
     malformed = 0
     for line in iter_bounded_jsonl_bytes(path, budget):
         digest.update(line)
@@ -326,22 +326,33 @@ def _read_events(
         except (json.JSONDecodeError, UnicodeDecodeError):
             malformed += 1
             continue
-        if isinstance(event, dict):
-            events.append(event)
-        else:
+        if not isinstance(event, dict):
             malformed += 1
-    return events, malformed, digest.hexdigest()
-
-
-def _session_id(events: list[dict[str, Any]]) -> str | None:
-    for event in events:
-        if event.get("type") != "session.start" or not isinstance(
-            (data := event.get("data")), dict
-        ):
             continue
-        if session_id := _label(data.get("sessionId"), 512):
-            return session_id
-    return None
+
+        event_type = event.get("type")
+        checkpoint = event.get("checkpoint") is True
+        data = event.get("data")
+        if event_type == "session.journal_link":
+            if isinstance(data, dict):
+                linked_id = linked_id or _label(data.get("sessionId"), 512)
+            elif not checkpoint:
+                malformed += 1
+            continue
+        if event_type == "session.start" and isinstance(data, dict):
+            if checkpoint:
+                checkpoint_id = checkpoint_id or _label(data.get("sessionId"), 512)
+            else:
+                session_id = session_id or _label(data.get("sessionId"), 512)
+        if not checkpoint:
+            events.append(event)
+
+    return (
+        events,
+        session_id or linked_id or checkpoint_id,
+        malformed,
+        digest.hexdigest(),
+    )
 
 
 def _usage(metric: Any) -> dict[str, int] | None:

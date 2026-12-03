@@ -10,6 +10,7 @@ from cli_consumption.adapters._shared import (
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
     iter_bounded_jsonl_bytes,
+    iter_bounded_prefix_bytes,
     open_provider_sqlite,
     read_bounded_bytes,
 )
@@ -52,6 +53,28 @@ def test_jsonl_counts_growth_and_the_final_line(tmp_path: Path) -> None:
     assert list(iter_bounded_jsonl_bytes(exact, maximum_line=4, maximum_file=4)) == [
         b"1234"
     ]
+
+
+@pytest.mark.parametrize("size", [0, -1])
+def test_nonpositive_prefix_does_not_open_file(tmp_path: Path, size: int) -> None:
+    budget = ProviderInputBudget()
+    path = tmp_path / "missing.jsonl"
+
+    assert list(iter_bounded_prefix_bytes(path, size, budget, maximum=10)) == []
+    assert budget.file_bytes == 0
+
+
+def test_prefix_rejects_size_above_remaining_file_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_READ_BYTES", 10)
+    budget = ProviderInputBudget()
+    budget.file_data(9)
+    path = tmp_path / "missing.jsonl"
+
+    with pytest.raises(ProviderDataLimitError, match="provider_read_limit_exceeded"):
+        list(iter_bounded_prefix_bytes(path, 2, budget, maximum=10))
+    assert budget.remaining_file_bytes() == 1
 
 
 def test_provider_reads_are_bounded_by_the_remaining_collection_budget(
@@ -190,6 +213,37 @@ def test_sqlite_limit_rejects_large_fields_and_closes_on_error(
     assert str(error.value) == "provider_sqlite_field_too_large"
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
+
+
+def test_sqlite_field_limit_can_be_scoped_to_one_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "scoped.sqlite"
+    writer = sqlite3.connect(database)
+    writer.execute("CREATE TABLE records (session_id TEXT, payload TEXT)")
+    writer.execute("INSERT INTO records VALUES ('other', ?)", ("x" * 2048,))
+    writer.execute("INSERT INTO records VALUES ('wanted', 'small')")
+    writer.commit()
+    writer.close()
+    monkeypatch.setattr(
+        "cli_consumption.adapters._shared.MAX_PROVIDER_SQLITE_FIELD_BYTES", 1024
+    )
+    with open_provider_sqlite(database, ProviderInputBudget()) as connection:
+        ensure_provider_sqlite_fields(
+            connection, [("records", "payload")], where_equals=("session_id", "wanted")
+        )
+        with pytest.raises(ProviderDataLimitError, match="field_too_large"):
+            ensure_provider_sqlite_fields(
+                connection,
+                [("records", "payload")],
+                where_equals=("session_id", "other"),
+            )
+        with pytest.raises(ValueError, match="invalid_sqlite_field_check"):
+            ensure_provider_sqlite_fields(
+                connection,
+                [("records", "payload")],
+                where_equals=('session_id"; --', "wanted"),
+            )
 
 
 def test_sqlite_field_limit_applies_to_each_field_not_the_whole_row(

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from storage_helpers import read_table
 
 from cli_consumption.adapters.grok import GrokAdapter
@@ -282,6 +283,85 @@ def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) ->
         generate_dashboard(engine, dashboard)
         for path in [*paths, dashboard]:
             assert CANARY not in path.read_text(encoding="utf-8")
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("markers", ["updates", "events", "both"])
+def test_reopen_marks_interrupted_turn_without_using_reopen_time(
+    tmp_path: Path, markers: str
+) -> None:
+    home = tmp_path / "grok"
+    directory = session(home)
+    started = 1_790_000_000
+    reopened = started + 2 * 86_400
+    updates_path = directory / "updates.jsonl"
+    with updates_path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                _envelope(
+                    started,
+                    "session/update",
+                    {
+                        "sessionUpdate": "user_message_chunk",
+                        "content": {"text": CANARY},
+                    },
+                    promptId="prompt-3",
+                    turnStartMs=started * 1000,
+                )
+            )
+            + "\n"
+        )
+        if markers != "events":
+            terminal = _envelope(
+                reopened,
+                "_x.ai/session/update",
+                {
+                    "sessionUpdate": "turn_completed",
+                    "prompt_id": "prompt-3",
+                    "stop_reason": "interrupted",
+                    "agent_result": CANARY,
+                },
+                agentTimestampMs=reopened * 1000,
+            )
+            handle.write(json.dumps(terminal) + "\n")
+    events_path = directory / "events.jsonl"
+    if markers == "updates":
+        events_path.unlink()
+    else:
+        with events_path.open("a", encoding="utf-8") as handle:
+            for event in [
+                {"ts": started, "type": "turn_started", "turn_number": 3},
+                {"ts": started + 1, "type": "first_token"},
+                {"ts": reopened, "type": "turn_ended", "outcome": "interrupted"},
+            ]:
+                handle.write(json.dumps(event) + "\n")
+
+    snapshot = GrokAdapter().collect([("desktop", home)])
+
+    assert snapshot.malformed_records == 1
+    assert [turn["status"] for turn in snapshot.turns] == [
+        "completed",
+        "aborted",
+        "aborted",
+    ]
+    interrupted = snapshot.turns[-1]
+    assert interrupted["external_id"] == "prompt-3"
+    assert interrupted["ended_at"] is None
+    assert interrupted["duration_ms"] is None
+    assert snapshot.conversations[0]["ended_at"] == interrupted["started_at"]
+    assert interrupted["time_to_first_token_ms"] == (
+        None if markers == "updates" else 1000
+    )
+    assert interrupted["model_calls"] == 0
+    assert CANARY not in str(snapshot.to_dict())
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        assert ingest_snapshot(engine, snapshot).written == 1
+        assert (
+            ingest_snapshot(engine, GrokAdapter().collect([("desktop", home)])).skipped
+            == 1
+        )
     finally:
         engine.dispose()
 

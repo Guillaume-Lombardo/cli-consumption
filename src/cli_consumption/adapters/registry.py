@@ -169,9 +169,9 @@ ADAPTER_SPECS = (
         qualification=_qualification(
             "codex",
             "rollout schema (unversioned)",
-            "session rollout JSONL",
+            "active and archived session rollout JSONL",
             "https://github.com/openai/codex/tree/fcff6f6317b59220fa4a928b10c8f75cc706960d",
-            "Local rollout metadata only; provider internals may evolve.",
+            "Local rollout metadata only; `.jsonl.zst` rollouts are skipped.",
         ),
     ),
     AdapterSpec(

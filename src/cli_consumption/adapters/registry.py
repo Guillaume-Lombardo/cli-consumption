@@ -5,10 +5,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from cli_consumption.adapters._incremental import (
+    MAX_INCREMENTAL_BATCHES,
+    is_batchable_limit,
+)
+from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.aider import AiderAdapter
 from cli_consumption.adapters.amazon_q import AmazonQAdapter
 from cli_consumption.adapters.amp import AmpAdapter
-from cli_consumption.adapters.base import Adapter, UnsupportedProviderFormat
+from cli_consumption.adapters.base import (
+    Adapter,
+    IncrementalAdapter,
+    UnsupportedProviderFormat,
+)
 from cli_consumption.adapters.claude import ClaudeAdapter
 from cli_consumption.adapters.cline import ClineAdapter
 from cli_consumption.adapters.codex import CodexAdapter
@@ -40,8 +49,10 @@ CompatibilityStatus = Literal[
     "detected",
     "compatible",
     "degraded",
+    "oversized",
     "unsupported-schema",
 ]
+DiagnosticIssue = Literal["inspection-failed", "malformed-records", "oversized-file"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,11 +97,13 @@ class ProviderDiagnostic:
     support: SupportStatus
     status: CompatibilityStatus
     token_semantics: TokenSemantics
+    issues: tuple[DiagnosticIssue, ...] = ()
 
     def to_dict(self) -> dict[str, str | list[str]]:
         return {
             "name": self.name,
             "aliases": list(self.aliases),
+            "issues": list(self.issues),
             "support": self.support,
             "status": self.status,
             "token_semantics": self.token_semantics,
@@ -501,8 +514,14 @@ def has_provider_data(spec: AdapterSpec, path: Path) -> bool:
 def diagnose_provider(
     spec: AdapterSpec, path: Path | None = None
 ) -> ProviderDiagnostic:
-    """Check a detected store without persisting or exposing provider data."""
+    """Check a detected store without persisting or exposing provider data.
+
+    The store is inspected the way ``collect`` reads it: one snapshot, or the same
+    bounded batches when an incremental-capable provider exceeds a limit that
+    batches avoid. Only data that collection would actually lose is reported.
+    """
     status: CompatibilityStatus
+    issues: list[DiagnosticIssue] = []
     sources = [
         ("local", source)
         for source in ((path,) if path is not None else default_source_paths(spec))
@@ -512,18 +531,55 @@ def diagnose_provider(
         status = "no-data"
     else:
         try:
-            snapshot = spec.adapter_type().collect(sources, [])
+            malformed, oversized, conversations = _inspect_store(spec, sources)
         except UnsupportedProviderFormat:
             status = "unsupported-schema"
         except Exception:  # Provider stores are untrusted; diagnostics stay bounded.
             status = "degraded"
+            issues.append("inspection-failed")
         else:
-            if snapshot.malformed_records:
+            if malformed:
+                issues.append("malformed-records")
+            if oversized:
+                issues.append("oversized-file")
+            if malformed:
                 status = "degraded"
-            elif snapshot.conversations:
+            elif oversized:
+                status = "oversized"
+            elif conversations:
                 status = "compatible"
             else:
                 status = "detected"
     return ProviderDiagnostic(
-        spec.name, spec.aliases, spec.support, status, spec.token_semantics
+        spec.name,
+        spec.aliases,
+        spec.support,
+        status,
+        spec.token_semantics,
+        tuple(issues),
     )
+
+
+def _inspect_store(
+    spec: AdapterSpec, sources: list[tuple[str, Path]]
+) -> tuple[int, int, bool]:
+    """Return malformed records, skipped oversized groups, and conversation presence."""
+    adapter = spec.adapter_type()
+    try:
+        snapshot = adapter.collect(sources, [])
+    except Exception as error:
+        if not (isinstance(adapter, IncrementalAdapter) and is_batchable_limit(error)):
+            raise
+    else:
+        return snapshot.malformed_records, 0, bool(snapshot.conversations)
+    malformed = oversized = 0
+    conversations = False
+    for batches, batch in enumerate(
+        adapter.collect_incrementally(sources, []), start=1
+    ):
+        if batches > MAX_INCREMENTAL_BATCHES:
+            raise ProviderDataLimitError("provider_incremental_batch_limit_exceeded")
+        malformed += batch.snapshot.malformed_records
+        oversized += batch.oversized_groups
+        conversations = conversations or bool(batch.snapshot.conversations)
+    return malformed, oversized, conversations

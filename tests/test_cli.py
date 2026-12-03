@@ -13,6 +13,7 @@ import pytest
 import typer
 import uvicorn
 from click.utils import strip_ansi
+from collection_helpers import patch_collection
 from storage_helpers import read_table
 from typer.testing import CliRunner
 
@@ -214,10 +215,11 @@ def test_provider_json_is_deterministic_and_does_not_leak_diagnostic_errors(
     assert first.exit_code == 0, first.output
     assert first.stdout == second.stdout
     assert json.loads(first.stdout) == {
-        "schema_version": 2,
+        "schema_version": 3,
         "providers": [
             {
                 "aliases": [],
+                "issues": ["inspection-failed"],
                 "name": "synthetic",
                 "status": "degraded",
                 "support": "supported",
@@ -299,7 +301,7 @@ def test_sync_reuses_one_client_and_reports_generic_partial_failure(
                 raise ValueError(f"/private/provider/path: {canary}")
             return {"run_id": "run-1", "received": 0, "written": 0, "skipped": 0}
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", lambda *_args: snapshots)
+    patch_collection(monkeypatch, lambda *_args: snapshots)
     monkeypatch.setattr("cli_consumption.sync.SyncClient", FakeSyncClient)
 
     result = runner.invoke(app, ["sync", "--endpoint", "https://collector.test"])
@@ -348,7 +350,7 @@ def test_sync_json_is_deterministic_and_reports_partial_diagnostics(
                 "skipped": 1,
             }
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", lambda *_args: snapshots)
+    patch_collection(monkeypatch, lambda *_args: snapshots)
     monkeypatch.setattr("cli_consumption.sync.SyncClient", FakeSyncClient)
 
     first = runner.invoke(
@@ -420,7 +422,7 @@ def test_sync_json_reports_complete_success(monkeypatch) -> None:
                 "skipped": 1,
             }
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", lambda *_args: [snapshot])
+    patch_collection(monkeypatch, lambda *_args: [snapshot])
     monkeypatch.setattr("cli_consumption.sync.SyncClient", FakeSyncClient)
 
     result = runner.invoke(
@@ -454,9 +456,8 @@ def test_sync_client_setup_errors_are_generic_in_human_and_json_output(
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             raise ValueError(f"/private/provider/path: {canary}")
 
-    monkeypatch.setattr(
-        cli_module,
-        "_collect_snapshots",
+    patch_collection(
+        monkeypatch,
         lambda *_args: [Snapshot(provider="codex")],
     )
     monkeypatch.setattr("cli_consumption.sync.SyncClient", FailingSyncClient)
@@ -486,7 +487,7 @@ def test_sync_collection_errors_are_generic_in_human_and_json_output(
     def fail_collection(*_args: object) -> list[Snapshot]:
         raise ValueError(f"/private/provider/path: {canary}")
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", fail_collection)
+    patch_collection(monkeypatch, fail_collection)
 
     human = runner.invoke(app, ["sync", "--endpoint", "https://collector.test"])
     machine = runner.invoke(
@@ -515,7 +516,7 @@ def test_sync_preserves_classified_privacy_safe_collection_errors(monkeypatch) -
     def fail_collection(*_args: object) -> list[Snapshot]:
         raise failure
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", fail_collection)
+    patch_collection(monkeypatch, fail_collection)
 
     human = runner.invoke(app, ["sync", "--endpoint", "https://collector.test"])
     machine = runner.invoke(
@@ -548,7 +549,7 @@ def test_sync_strict_refuses_the_complete_batch_before_transport(monkeypatch) ->
             nonlocal created
             created = True
 
-    monkeypatch.setattr(cli_module, "_collect_snapshots", lambda *_args: snapshots)
+    patch_collection(monkeypatch, lambda *_args: snapshots)
     monkeypatch.setattr("cli_consumption.sync.SyncClient", UnusedSyncClient)
 
     result = runner.invoke(
@@ -1853,6 +1854,7 @@ def test_incremental_collect_batches_large_codex_store_and_is_restart_safe(
         "skipped": 0,
         "malformed": 0,
         "batch_duplicates": 0,
+        "oversized": 0,
     }
     assert second_ingestion == first_ingestion | {"written": 0, "skipped": 2}
     assert json.loads(first.stdout)["incremental"] is True

@@ -83,6 +83,13 @@ created. Trust distribution, private-key protection, revocation, snapshot-file
 retention, and replay policy remain operator responsibilities. Replays are safe at the
 storage boundary but still produce ingestion-run metadata.
 
+When the file bounds cannot hold a batched collection, `SnapshotFileSetWriter` packs
+snapshots into numbered `.part-NNNN` files, each one an independent signed envelope
+within every bound. It stages the set in a private directory beside the output and
+then replaces the previous single file or set, removing stale higher parts.
+`snapshot ingest` expands a base name to its contiguous parts and verifies every file
+before opening the database.
+
 ### Central API
 
 Run `serve` with PostgreSQL and send snapshots using `sync`. Parsing stays on the source
@@ -93,7 +100,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 to 4, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 5, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A
@@ -462,6 +469,20 @@ the identity pass and its batch, because one collection reads each file only onc
 Claude Code uses child ownership in both collection modes, so batches can
 replace each child's relationships independently. Codex batches pass an empty
 authoritative scope set and leave its stored graph untouched.
+
+Batched collection also isolates per-file limits. When a batch hits a per-file,
+per-line, or decompression bound, the helper bisects it until the indivisible group
+holding the file is alone, skips that group, and reports it through
+`CollectionBatch.oversized_groups`. Strict mode refuses such a skip.
+
+`sync` and `snapshot create` use the same automatic switch and stream the same
+batches. Each batch is transferred as a schema-5 partial snapshot
+([ADR 0012](decisions/0012-partial-transfer-snapshots.md)), which receivers ingest
+with the same empty authoritative scope set. `sync` splits a partial batch into
+conversation-complete parts within the collector's advertised `max_request_bytes`
+and sends the exact bytes it measured. `providers` inspects a store through the same
+path, so only records that collection loses mark a provider `degraded` or
+`oversized`.
 
 ### Offline dashboard continuity gate
 

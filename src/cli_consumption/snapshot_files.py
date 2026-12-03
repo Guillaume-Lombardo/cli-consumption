@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import shutil
 import stat
 import tempfile
 import zlib
@@ -19,6 +20,11 @@ MAX_SIGNED_FILE_BYTES = 64 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_KEY_BYTES = 64 * 1024
 MAX_SNAPSHOTS = 64
+# A file set packs batches so each file stays well inside the decompressed bound
+# and its compressed form inside the signed-file bound.
+MAX_PACKED_PAYLOAD_BYTES = MAX_DECOMPRESSED_BYTES // 2
+PART_SUFFIX = ".part-"
+MAX_SNAPSHOT_PARTS = 9_999
 
 _SNAPSHOT_COLLECTIONS = (
     "conversations",
@@ -49,15 +55,13 @@ def write_snapshot_file(
         raise SnapshotFileError("snapshot_file_invalid")
     validated = [Snapshot.from_dict(snapshot.to_dict()) for snapshot in snapshots]
     _bound_total_records(validated)
-    payload = json.dumps(
+    payload = _encoded(
         {
             "format": "cli-consumption.snapshot",
             "format_version": 1,
             "snapshots": [snapshot.to_dict() for snapshot in validated],
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+        }
+    )
     if len(payload) > MAX_DECOMPRESSED_BYTES:
         raise SnapshotFileError("snapshot_payload_too_large")
     compressed = gzip.compress(payload, compresslevel=9, mtime=0)
@@ -70,6 +74,123 @@ def write_snapshot_file(
     if len(contents) > MAX_SIGNED_FILE_BYTES:
         raise SnapshotFileError("snapshot_file_too_large")
     _atomic_write(output, contents)
+
+
+class SnapshotFileSetWriter:
+    """Pack a stream of snapshots into one signed file, or into numbered parts.
+
+    Snapshots that fit one file's snapshot, record, and payload bounds are written
+    to ``output`` exactly as ``write_snapshot_file`` would. A larger stream is
+    written as ``<output>.part-0001`` onward; every part is an ordinary signed file
+    that verifies and ingests on its own. Parts are staged privately next to the
+    output and installed only by ``finish``, which also removes the stale files of
+    the other layout or of a longer earlier set, so one output path never mixes
+    two runs. ``abort`` leaves existing outputs untouched.
+    """
+
+    def __init__(self, output: Path, signing_key: Path) -> None:
+        self._output = output
+        self._signing_key = signing_key
+        self._pending: list[Snapshot] = []
+        self._pending_records = 0
+        self._pending_bytes = 0
+        self._parts: list[Path] = []
+        self._staging: Path | None = None
+        self.snapshots = 0
+
+    def add(self, snapshot: Snapshot) -> None:
+        validated = Snapshot.from_dict(snapshot.to_dict())
+        records = _record_count(validated)
+        size = len(_encoded(validated.to_dict())) + 1
+        if self._pending and (
+            len(self._pending) >= MAX_SNAPSHOTS
+            or self._pending_records + records > MAX_SNAPSHOT_RECORDS
+            or self._pending_bytes + size > MAX_PACKED_PAYLOAD_BYTES
+        ):
+            self._flush_part()
+        self._pending.append(validated)
+        self._pending_records += records
+        self._pending_bytes += size
+        self.snapshots += 1
+
+    def finish(self) -> int:
+        """Install the file or parts and return how many files were written."""
+        if not self._parts:
+            write_snapshot_file(self._pending, self._output, self._signing_key)
+            self._remove_stale_parts(first=1)
+            return 1
+        if self._pending:
+            self._flush_part()
+        for number, staged in enumerate(self._parts, start=1):
+            os.replace(staged, self._part_path(number))
+        _fsync_directory(self._output.parent)
+        self._remove_stale_file(self._output)
+        self._remove_stale_parts(first=len(self._parts) + 1)
+        self.abort()
+        return len(self._parts)
+
+    def abort(self) -> None:
+        if self._staging is not None:
+            shutil.rmtree(self._staging, ignore_errors=True)
+            self._staging = None
+
+    def _flush_part(self) -> None:
+        if len(self._parts) >= MAX_SNAPSHOT_PARTS:
+            raise SnapshotFileError("snapshot_payload_too_large")
+        if self._staging is None:
+            self._output.parent.mkdir(parents=True, exist_ok=True)
+            self._staging = Path(
+                tempfile.mkdtemp(
+                    prefix=f".{self._output.name}.", dir=self._output.parent
+                )
+            )
+        path = self._staging / f"{len(self._parts) + 1:04d}"
+        write_snapshot_file(self._pending, path, self._signing_key)
+        self._parts.append(path)
+        self._pending = []
+        self._pending_records = 0
+        self._pending_bytes = 0
+
+    def _part_path(self, number: int) -> Path:
+        return part_path(self._output, number)
+
+    def _remove_stale_parts(self, *, first: int) -> None:
+        number = first
+        while number <= MAX_SNAPSHOT_PARTS and self._remove_stale_file(
+            self._part_path(number)
+        ):
+            number += 1
+
+    @staticmethod
+    def _remove_stale_file(path: Path) -> bool:
+        try:
+            current = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(current.st_mode):
+            return False
+        path.unlink()
+        return True
+
+
+def part_path(output: Path, number: int) -> Path:
+    """Return the path of one numbered part of a snapshot file set."""
+    return output.with_name(f"{output.name}{PART_SUFFIX}{number:04d}")
+
+
+def snapshot_input_files(input_path: Path) -> list[Path]:
+    """Return the file itself, or the contiguous parts written for that output."""
+    if os.path.lexists(input_path):
+        return [input_path]
+    parts: list[Path] = []
+    while len(parts) < MAX_SNAPSHOT_PARTS:
+        candidate = part_path(input_path, len(parts) + 1)
+        if not os.path.lexists(candidate):
+            break
+        parts.append(candidate)
+    if not parts:
+        raise SnapshotFileError("snapshot_file_invalid")
+    return parts
 
 
 def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapshot]:
@@ -200,13 +321,19 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _bound_total_records(snapshots: list[Snapshot]) -> None:
-    total = sum(
-        len(getattr(snapshot, collection))
-        for snapshot in snapshots
-        for collection in _SNAPSHOT_COLLECTIONS
-    )
-    if total > MAX_SNAPSHOT_RECORDS:
+    if sum(_record_count(snapshot) for snapshot in snapshots) > MAX_SNAPSHOT_RECORDS:
         raise SnapshotFileError("snapshot_payload_too_large")
+
+
+def _record_count(snapshot: Snapshot) -> int:
+    return sum(
+        len(getattr(snapshot, collection)) for collection in _SNAPSHOT_COLLECTIONS
+    )
+
+
+def _encoded(payload: object) -> bytes:
+    # The same encoding as the file envelope, so packing bounds are exact.
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def _atomic_write(output: Path, contents: bytes) -> None:

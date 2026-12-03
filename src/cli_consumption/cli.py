@@ -13,13 +13,26 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import Annotated, Literal, Never, Protocol, TextIO, TypedDict, cast
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Never,
+    Protocol,
+    TextIO,
+    TypedDict,
+    cast,
+)
 
 import typer
 from sqlalchemy.engine import Engine
 
 from cli_consumption import __version__
-from cli_consumption.adapters._incremental import is_aggregate_limit
+from cli_consumption.adapters._incremental import (
+    MAX_INCREMENTAL_BATCHES,
+    is_batchable_limit,
+)
 from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.base import (
     CollectionBatch,
@@ -62,7 +75,9 @@ from cli_consumption.usage_report import (
     resolve_timezone,
 )
 
-MAX_INCREMENTAL_BATCHES = 10_000
+if TYPE_CHECKING:
+    from cli_consumption.sync import SyncClient
+
 MAX_INCREMENTAL_STAGING_BYTES = 4 * 1024 * 1024 * 1024
 
 app = typer.Typer(
@@ -96,13 +111,24 @@ class IncrementalIngestion(TypedDict):
     skipped: int
     malformed: int
     batch_duplicates: int
+    oversized: int
 
 
 IncrementalTrigger = Literal["requested", "automatic"]
 
 
 class _AggregateLimitExceeded(Exception):
-    """An incremental-capable provider exceeded only an aggregate collection limit."""
+    """An incremental-capable provider exceeded a limit that bounded batches avoid."""
+
+
+class _BatchCounter:
+    """Count batches across one command against ``MAX_INCREMENTAL_BATCHES``."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+
+BatchStreams = list[tuple["_PlannedCollection", Iterator[CollectionBatch]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +198,8 @@ def providers(
     """Show supported CLI adapters and check local format compatibility."""
     if json_output:
         payload = {
-            "schema_version": 2,
+            # Schema 3 adds `issues` and the `oversized` status.
+            "schema_version": 3,
             "providers": [diagnose_provider(spec).to_dict() for spec in ADAPTER_SPECS],
         }
         typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":")))
@@ -226,7 +253,7 @@ def collect(
             help=(
                 "Force bounded, restart-safe batches for supported providers, or "
                 "forbid the automatic switch to batches when a supported provider "
-                "exceeds an aggregate collection limit."
+                "exceeds a collection limit that batches avoid."
             ),
             show_default="automatic",
         ),
@@ -249,10 +276,7 @@ def collect(
         return
     try:
         plans, mappings = _plan_collection(
-            provider,
-            source,
-            project,
-            mode="never" if incremental is False else "automatic",
+            provider, source, project, mode=_collection_mode(incremental)
         )
     except CollectionFailure as error:
         _abort_collection(error, json_output=json_output)
@@ -338,19 +362,49 @@ def snapshot_create(
             help="Refuse creation when any malformed provider record was skipped.",
         ),
     ] = False,
+    incremental: Annotated[
+        bool | None,
+        typer.Option(
+            "--incremental/--no-incremental",
+            help=(
+                "Force bounded, restart-safe batches for supported providers, or "
+                "forbid the automatic switch to batches when a supported provider "
+                "exceeds a collection limit that batches avoid."
+            ),
+            show_default="automatic",
+        ),
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
 ) -> None:
-    """Collect metadata and write one authenticated offline snapshot file."""
+    """Collect metadata and write authenticated offline snapshot files.
+
+    A store that needs bounded batches is written as partial snapshots, packed into
+    one file or, beyond one file's bounds, into numbered ``.part-NNNN`` files.
+    """
     from cli_consumption.snapshot_files import SnapshotFileError, write_snapshot_file
 
     try:
-        snapshots = _collect_snapshots(provider, source, project)
+        plans, mappings = _plan_collection(
+            provider, source, project, mode=_collection_mode(incremental)
+        )
     except CollectionFailure as error:
         _abort_snapshot(error.code, json_output=json_output)
     except Exception:
         _abort_snapshot("local_collection_failed", json_output=json_output)
+    if any(plan.snapshot is None for plan in plans):
+        _create_snapshot_files(
+            plans,
+            mappings,
+            output,
+            signing_key,
+            strict=strict,
+            json_output=json_output,
+            trigger="requested" if incremental else "automatic",
+        )
+        return
+    snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
     if strict and any(snapshot.malformed_records for snapshot in snapshots):
         _abort_snapshot("malformed_records", json_output=json_output)
     try:
@@ -372,7 +426,17 @@ def snapshot_create(
 
 @snapshot_app.command("ingest")
 def snapshot_ingest(
-    input_path: Annotated[Path, typer.Option("--input", "-i")],
+    input_paths: Annotated[
+        list[Path],
+        typer.Option(
+            "--input",
+            "-i",
+            help=(
+                "Signed snapshot file. Repeat for several files; a path written as "
+                "numbered parts ingests all of its .part-NNNN files."
+            ),
+        ),
+    ],
     verification_key: Annotated[
         Path, typer.Option(help="Trusted Ed25519 public key in PEM form.")
     ],
@@ -389,23 +453,43 @@ def snapshot_ingest(
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
 ) -> None:
-    """Verify and ingest an authenticated offline snapshot file."""
-    from cli_consumption.snapshot_files import SnapshotFileError, read_snapshot_file
+    """Verify and ingest authenticated offline snapshot files.
+
+    Every file is verified before the first one is ingested, so a missing, altered,
+    or foreign part leaves the database untouched.
+    """
+    from cli_consumption.snapshot_files import (
+        SnapshotFileError,
+        read_snapshot_file,
+        snapshot_input_files,
+    )
 
     try:
-        snapshots = read_snapshot_file(input_path, verification_key)
+        files = [
+            path
+            for input_path in input_paths
+            for path in snapshot_input_files(input_path)
+        ]
+        for path in files:
+            read_snapshot_file(path, verification_key)
     except (OSError, SnapshotFileError, SnapshotValidationError) as error:
         _abort_snapshot(
             getattr(error, "code", "snapshot_file_invalid"),
             json_output=json_output,
         )
     engine = _open_database(database)
+    results = []
     try:
-        results = [
-            (snapshot, ingest_snapshot(engine, snapshot)) for snapshot in snapshots
-        ]
-    except SnapshotValidationError:
-        _abort_snapshot("snapshot_file_invalid", json_output=json_output)
+        for path in files:
+            for snapshot in read_snapshot_file(path, verification_key):
+                results.append((snapshot, ingest_snapshot(engine, snapshot)))
+    except (OSError, SnapshotFileError, SnapshotValidationError) as error:
+        _abort_snapshot(
+            getattr(error, "code", "snapshot_file_invalid")
+            if isinstance(error, SnapshotFileError)
+            else "snapshot_file_invalid",
+            json_output=json_output,
+        )
     finally:
         engine.dispose()
     payload = {
@@ -501,6 +585,18 @@ def sync(
             help="Refuse upload when any malformed provider record was skipped.",
         ),
     ] = False,
+    incremental: Annotated[
+        bool | None,
+        typer.Option(
+            "--incremental/--no-incremental",
+            help=(
+                "Force bounded, restart-safe batches for supported providers, or "
+                "forbid the automatic switch to batches when a supported provider "
+                "exceeds a collection limit that batches avoid."
+            ),
+            show_default="automatic",
+        ),
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
@@ -521,7 +617,9 @@ def sync(
         ) from None
 
     try:
-        snapshots = _collect_snapshots(provider, source, project)
+        plans, mappings = _plan_collection(
+            provider, source, project, mode=_collection_mode(incremental)
+        )
     except CollectionFailure as error:
         if json_output:
             _emit_sync_json([], complete=False, error_code=error.code)
@@ -538,6 +636,19 @@ def sync(
             raise typer.Exit(code=2) from None
         typer.echo("Local provider collection failed.", err=True)
         raise typer.Exit(code=2) from None
+    if any(plan.snapshot is None for plan in plans):
+        _sync_incrementally(
+            plans,
+            mappings,
+            lambda: SyncClient(
+                endpoint, os.environ.get(token_env), allow_insecure=allow_insecure
+            ),
+            strict=strict,
+            json_output=json_output,
+            trigger="requested" if incremental else "automatic",
+        )
+        return
+    snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
     if strict and any(snapshot.malformed_records for snapshot in snapshots):
         outcomes = [
             _sync_diagnostics(snapshot, status="refused") for snapshot in snapshots
@@ -790,12 +901,16 @@ def _emit_sync_json(
     *,
     complete: bool,
     error_code: str | None = None,
+    trigger: IncrementalTrigger | None = None,
 ) -> None:
     """Emit one deterministic sync result without external error details."""
     payload: dict[str, object] = {
         "complete": complete,
         "synchronizations": outcomes,
     }
+    if trigger is not None:
+        payload["incremental"] = True
+        payload["incremental_trigger"] = trigger
     if error_code is not None:
         payload["error"] = {"code": error_code}
     typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":")))
@@ -1257,7 +1372,7 @@ def quick_command(
             typer.echo("No supported provider data detected.", err=True)
         if batched:
             typer.echo(
-                "Aggregate collection limits exceeded; collected in bounded batches: "
+                "Collection limits exceeded; collected in bounded batches: "
                 + ", ".join(sorted(batched))
                 + ".",
                 err=True,
@@ -1663,105 +1778,19 @@ def _collect_incrementally(
 ) -> None:
     summaries: dict[str, IncrementalIngestion] = {}
     batched = {plan.spec.name for plan in plans if plan.batched}
-    provider = plans[0].spec.name if plans else "all"
-
-    def ingest(engine: Engine, batch: CollectionBatch) -> None:
-        _ingest_batch(engine, batch, summaries, batched)
 
     failure: CollectionFailure | None = None
-    if strict:
-        with tempfile.TemporaryDirectory(prefix="cli-consumption-") as staging:
-            staged: list[Path] = []
-            staged_bytes = 0
-            active_provider = provider
+    try:
+        with _provider_batches(plans, mappings, strict=strict) as streams:
+            engine = _open_database(database)
             try:
-                for index, batch in enumerate(_iter_planned_batches(plans, mappings)):
-                    snapshot = batch.snapshot
-                    active_provider = snapshot.provider
-                    if snapshot.malformed_records:
-                        raise CollectionFailure(
-                            snapshot.provider,
-                            "malformed_records",
-                            "--strict refused incremental snapshots containing "
-                            "malformed provider records.",
-                        )
-                    validated = validate_snapshot(snapshot)
-                    path = Path(staging) / f"{index:08d}.json"
-                    descriptor = os.open(
-                        path,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                        0o600,
-                    )
-                    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                        writer = _BoundedStagingWriter(handle, staged_bytes)
-                        json.dump(
-                            {
-                                "snapshot": validated.to_dict(),
-                                "authoritative_subagent_scopes": (
-                                    sorted(batch.authoritative_subagent_scopes)
-                                    if batch.authoritative_subagent_scopes is not None
-                                    else None
-                                ),
-                            },
-                            writer,
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        )
-                        staged_bytes = writer.consumed
-                    staged.append(path)
-            except CollectionFailure as error:
-                failure = error
-            except SnapshotValidationError as error:
-                failure = _snapshot_failure(active_provider, error)
-            except ProviderDataLimitError:
-                failure = CollectionFailure(
-                    active_provider,
-                    "provider_limit_exceeded",
-                    f"Provider {active_provider!r} data exceeds collection "
-                    "safety limits.",
-                )
-            except OSError:
-                failure = CollectionFailure(
-                    active_provider,
-                    "provider_collection_failed",
-                    f"Provider {active_provider!r} collection failed.",
-                )
-
-            if failure is None:
-                engine = _open_database(database)
-                try:
-                    for path in staged:
-                        with path.open(encoding="utf-8") as handle:
-                            payload = json.load(handle)
-                        raw_scopes = payload["authoritative_subagent_scopes"]
-                        ingest(
-                            engine,
-                            CollectionBatch(
-                                Snapshot.from_dict(payload["snapshot"]),
-                                (
-                                    frozenset(
-                                        (str(item[0]), str(item[1]))
-                                        for item in raw_scopes
-                                    )
-                                    if raw_scopes is not None
-                                    else None
-                                ),
-                            ),
-                        )
-                except CollectionFailure as error:
-                    failure = error
-                finally:
-                    engine.dispose()
-    else:
-        engine = _open_database(database)
-        try:
-            try:
-                for batch in _iter_planned_batches(plans, mappings):
-                    ingest(engine, batch)
-            except CollectionFailure as error:
-                failure = error
-        finally:
-            engine.dispose()
+                for _plan, batches in streams:
+                    for batch in batches:
+                        _ingest_batch(engine, batch, summaries, batched)
+            finally:
+                engine.dispose()
+    except CollectionFailure as error:
+        failure = error
 
     outcomes = list(summaries.values())
     if failure is not None:
@@ -1786,7 +1815,7 @@ def _collect_incrementally(
         return
     if trigger == "automatic":
         typer.echo(
-            "Aggregate collection limits exceeded; collected in bounded batches: "
+            "Collection limits exceeded; collected in bounded batches: "
             + ", ".join(sorted(batched))
             + "."
         )
@@ -1802,8 +1831,375 @@ def _collect_incrementally(
             f"Incremental ingestion {summary['provider']}: "
             f"{summary['batches']} batches, {summary['written']} written, "
             f"{summary['skipped']} unchanged, "
-            f"{summary['malformed']} malformed skipped."
+            f"{summary['malformed']} malformed skipped"
+            + _oversized_note(summary["oversized"])
+            + "."
         )
+
+
+def _oversized_note(oversized: int) -> str:
+    return f", {oversized} oversized file group(s) skipped" if oversized else ""
+
+
+@contextmanager
+def _provider_batches(
+    plans: list[_PlannedCollection],
+    mappings: list[tuple[str, str]],
+    *,
+    strict: bool,
+) -> Iterator[BatchStreams]:
+    """Yield one lazily collected batch stream per planned provider.
+
+    Non-strict streams collect each batch only when it is consumed, so every
+    consumer can commit or send batches independently and abandon a provider. Strict
+    mode first validates every batch of every provider into private, bounded
+    metadata staging and raises ``CollectionFailure`` before yielding anything when
+    a batch holds malformed records or skipped an oversized file.
+    """
+    counter = _BatchCounter()
+    if not strict:
+        yield [
+            (plan, _iter_planned_batches([plan], mappings, counter)) for plan in plans
+        ]
+        return
+    with tempfile.TemporaryDirectory(prefix="cli-consumption-") as staging:
+        staged = _stage_batches(plans, mappings, Path(staging), counter)
+        yield [
+            (plan, _load_staged_batches(paths))
+            for plan, paths in zip(plans, staged, strict=True)
+        ]
+
+
+def _stage_batches(
+    plans: list[_PlannedCollection],
+    mappings: list[tuple[str, str]],
+    staging: Path,
+    counter: _BatchCounter,
+) -> list[list[Path]]:
+    staged: list[list[Path]] = []
+    staged_bytes = 0
+    index = 0
+    for plan in plans:
+        provider = plan.spec.name
+        paths: list[Path] = []
+        staged.append(paths)
+        try:
+            for batch in _iter_planned_batches([plan], mappings, counter):
+                snapshot = batch.snapshot
+                if snapshot.malformed_records:
+                    raise CollectionFailure(
+                        provider,
+                        "malformed_records",
+                        "--strict refused incremental snapshots containing "
+                        "malformed provider records.",
+                    )
+                if batch.oversized_groups:
+                    raise ProviderDataLimitError("provider_file_too_large")
+                validated = validate_snapshot(snapshot)
+                path = staging / f"{index:08d}.json"
+                index += 1
+                descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    writer = _BoundedStagingWriter(handle, staged_bytes)
+                    json.dump(
+                        {
+                            "snapshot": validated.to_dict(),
+                            "authoritative_subagent_scopes": (
+                                sorted(batch.authoritative_subagent_scopes)
+                                if batch.authoritative_subagent_scopes is not None
+                                else None
+                            ),
+                        },
+                        writer,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    staged_bytes = writer.consumed
+                paths.append(path)
+        except SnapshotValidationError as error:
+            raise _snapshot_failure(provider, error) from None
+        except ProviderDataLimitError:
+            raise CollectionFailure(
+                provider,
+                "provider_limit_exceeded",
+                f"Provider {provider!r} data exceeds collection safety limits.",
+            ) from None
+        except OSError:
+            raise CollectionFailure(
+                provider,
+                "provider_collection_failed",
+                f"Provider {provider!r} collection failed.",
+            ) from None
+    return staged
+
+
+def _load_staged_batches(paths: list[Path]) -> Iterator[CollectionBatch]:
+    for path in paths:
+        with path.open(encoding="utf-8") as handle:
+            payload = json.load(handle)
+        raw_scopes = payload["authoritative_subagent_scopes"]
+        yield CollectionBatch(
+            Snapshot.from_dict(payload["snapshot"]),
+            (
+                frozenset((str(item[0]), str(item[1])) for item in raw_scopes)
+                if raw_scopes is not None
+                else None
+            ),
+        )
+
+
+def _wire_snapshot(batch: CollectionBatch) -> Snapshot:
+    """Return the snapshot to transfer, marking bounded batches as partial.
+
+    A batch that must not replace any subagent graph becomes a partial snapshot,
+    which receivers ingest with the same empty authoritative scope set (ADR 0012).
+    """
+    scopes = batch.authoritative_subagent_scopes
+    if scopes is None:
+        return batch.snapshot
+    if scopes:
+        raise CollectionFailure(
+            batch.snapshot.provider,
+            "invalid_snapshot",
+            f"Provider {batch.snapshot.provider!r} produced an invalid metadata "
+            "snapshot.",
+        )
+    batch.snapshot.partial = True
+    return batch.snapshot
+
+
+def _carries_records(snapshot: Snapshot) -> bool:
+    return any(
+        getattr(snapshot, name)
+        for name in (
+            "conversations",
+            "turns",
+            "model_calls",
+            "tool_calls",
+            "work_items",
+            "context_samples",
+            "turn_settings",
+            "compaction_events",
+            "subagents",
+        )
+    )
+
+
+def _collection_mode(
+    incremental: bool | None,
+) -> Literal["forced", "automatic", "never"]:
+    if incremental:
+        return "forced"
+    return "never" if incremental is False else "automatic"
+
+
+class _RemoteBatchFailed(Exception):
+    """A collector rejected or did not acknowledge one batch request."""
+
+
+def _sync_incrementally(
+    plans: list[_PlannedCollection],
+    mappings: list[tuple[str, str]],
+    client_factory: Callable[[], SyncClient],
+    *,
+    strict: bool,
+    json_output: bool,
+    trigger: IncrementalTrigger,
+) -> None:
+    """Send every planned provider, batched providers as partial snapshots.
+
+    Each batch is sent as soon as it is collected, split to the collector's request
+    bound, and acknowledged before the next one, so a rerun after any failure is
+    safe. A collector failure stops only that provider's remaining batches.
+    """
+    from cli_consumption.sync import split_partial_snapshot
+
+    batched = {plan.spec.name for plan in plans if plan.batched}
+    outcomes: dict[str, dict[str, Any]] = {}
+    failures = 0
+
+    def outcome(provider: str) -> dict[str, Any]:
+        return outcomes.setdefault(
+            provider,
+            {
+                "provider": provider,
+                "status": "succeeded",
+                "batched": provider in batched,
+                "batches": 0,
+                "requests": 0,
+                "received": 0,
+                "written": 0,
+                "skipped": 0,
+                "malformed": 0,
+                "batch_duplicates": 0,
+                "oversized": 0,
+            },
+        )
+
+    if trigger == "automatic" and batched and not json_output:
+        typer.echo(
+            "Collection limits exceeded; sending bounded batches: "
+            + ", ".join(sorted(batched))
+            + "."
+        )
+    try:
+        with (
+            _provider_batches(plans, mappings, strict=strict) as streams,
+            client_factory() as client,
+        ):
+            for plan, batches in streams:
+                item = outcome(plan.spec.name)
+                try:
+                    for batch in batches:
+                        snapshot = _wire_snapshot(batch)
+                        item["malformed"] += snapshot.malformed_records
+                        item["batch_duplicates"] += snapshot.duplicate_conversations
+                        item["oversized"] += batch.oversized_groups
+                        if snapshot.partial and not _carries_records(snapshot):
+                            continue
+                        try:
+                            parts = split_partial_snapshot(
+                                snapshot, client.max_request_bytes
+                            )
+                            for part in parts:
+                                result = client.send_snapshot(part)
+                                item["requests"] += 1
+                                item["received"] += result["received"]
+                                item["written"] += result["written"]
+                                item["skipped"] += result["skipped"]
+                        except Exception:  # Remote errors stay generic.
+                            raise _RemoteBatchFailed from None
+                        item["batches"] += 1
+                except _RemoteBatchFailed:
+                    failures += 1
+                    item["status"] = "failed"
+                    item["error"] = {"code": "remote_sync_failed"}
+                    close = getattr(batches, "close", None)
+                    if close is not None:
+                        close()
+                    if not json_output:
+                        typer.echo(
+                            f"Remote ingestion {plan.spec.name} failed after "
+                            f"{item['batches']} batch(es); rerun is safe.",
+                            err=True,
+                        )
+                    continue
+                if not json_output:
+                    typer.echo(
+                        f"Remote ingestion {plan.spec.name}: "
+                        f"{item['batches']} batches, {item['written']} written, "
+                        f"{item['skipped']} unchanged, "
+                        f"{item['malformed']} malformed"
+                        + _oversized_note(item["oversized"])
+                        + "."
+                    )
+    except CollectionFailure as error:
+        if error.provider in outcomes:
+            outcomes[error.provider]["status"] = "failed"
+            outcomes[error.provider]["error"] = {"code": error.code}
+        if json_output:
+            _emit_sync_json(
+                list(outcomes.values()),
+                complete=False,
+                error_code=error.code,
+                trigger=trigger,
+            )
+            raise typer.Exit(code=2) from None
+        sent = sum(item["batches"] for item in outcomes.values())
+        suffix = f" {sent} earlier batch(es) were sent; rerun is safe." if sent else ""
+        typer.echo(error.message + suffix, err=True)
+        raise typer.Exit(code=2) from None
+    except Exception:  # Endpoint and client errors are untrusted and stay generic.
+        if json_output:
+            _emit_sync_json(
+                list(outcomes.values()),
+                complete=False,
+                error_code="remote_sync_failed",
+                trigger=trigger,
+            )
+            raise typer.Exit(code=2) from None
+        typer.echo("Remote synchronization failed.", err=True)
+        raise typer.Exit(code=2) from None
+
+    complete = failures == 0
+    if json_output:
+        _emit_sync_json(list(outcomes.values()), complete=complete, trigger=trigger)
+    elif failures:
+        typer.echo(
+            f"Synchronization partially completed: {len(outcomes) - failures} "
+            f"succeeded, {failures} failed.",
+            err=True,
+        )
+    if not complete:
+        raise typer.Exit(code=2)
+
+
+def _create_snapshot_files(
+    plans: list[_PlannedCollection],
+    mappings: list[tuple[str, str]],
+    output: Path,
+    signing_key: Path,
+    *,
+    strict: bool,
+    json_output: bool,
+    trigger: IncrementalTrigger,
+) -> None:
+    """Write planned providers as signed files, batched providers as partial ones."""
+    from cli_consumption.snapshot_files import SnapshotFileError, SnapshotFileSetWriter
+
+    writer = SnapshotFileSetWriter(output, signing_key)
+    providers: list[str] = []
+    malformed = oversized = 0
+    placeholder: Snapshot | None = None
+    try:
+        with _provider_batches(plans, mappings, strict=strict) as streams:
+            for plan, batches in streams:
+                providers.append(plan.spec.name)
+                for batch in batches:
+                    snapshot = _wire_snapshot(batch)
+                    malformed += snapshot.malformed_records
+                    oversized += batch.oversized_groups
+                    if snapshot.partial and not _carries_records(snapshot):
+                        placeholder = placeholder or snapshot
+                        continue
+                    writer.add(snapshot)
+        if not writer.snapshots and placeholder is not None:
+            writer.add(placeholder)
+        files = writer.finish()
+    except CollectionFailure as error:
+        writer.abort()
+        _abort_snapshot(error.code, json_output=json_output)
+    except (OSError, SnapshotFileError, SnapshotValidationError) as error:
+        writer.abort()
+        _abort_snapshot(
+            getattr(error, "code", "snapshot_file_invalid"),
+            json_output=json_output,
+        )
+    except Exception:
+        writer.abort()
+        _abort_snapshot("local_collection_failed", json_output=json_output)
+    result = {
+        "files": files,
+        "incremental": True,
+        "incremental_trigger": trigger,
+        "malformed": malformed,
+        "oversized": oversized,
+        "providers": providers,
+        "snapshots": writer.snapshots,
+    }
+    if json_output:
+        typer.echo(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        return
+    layout = (
+        "one file"
+        if files == 1
+        else f"{files} numbered files ({output.name}.part-0001 onward)"
+    )
+    typer.echo(
+        f"Wrote {writer.snapshots} signed metadata snapshots in {layout}"
+        + _oversized_note(oversized)
+        + "."
+    )
 
 
 def _ingest_batch(
@@ -1834,6 +2230,7 @@ def _ingest_batch(
             "skipped": 0,
             "malformed": 0,
             "batch_duplicates": 0,
+            "oversized": 0,
         },
     )
     summary["batches"] += 1
@@ -1842,6 +2239,7 @@ def _ingest_batch(
     summary["skipped"] += result.skipped
     summary["malformed"] += snapshot.malformed_records
     summary["batch_duplicates"] += snapshot.duplicate_conversations
+    summary["oversized"] += batch.oversized_groups
 
 
 def _collection_inputs(
@@ -1890,15 +2288,6 @@ def _collection_inputs(
     return inputs, mappings
 
 
-def _collect_snapshots(
-    provider: str,
-    source_values: list[str] | None,
-    project_values: list[str] | None,
-) -> list[Snapshot]:
-    inputs, mappings = _collection_inputs(provider, source_values, project_values)
-    return [_collect_adapter(spec, sources, mappings) for spec, sources in inputs]
-
-
 def _plan_collection(
     provider: str,
     source_values: list[str] | None,
@@ -1911,7 +2300,8 @@ def _plan_collection(
     ``forced`` defers every provider to batch iteration without collecting it here.
     ``automatic`` collects normally and switches an incremental-capable provider to
     bounded batches only when it exceeds an aggregate candidate, read, or
-    normalized-record limit. ``never`` keeps the all-or-nothing behavior.
+    normalized-record limit, or a per-file size limit that batches isolate and skip.
+    ``never`` keeps the all-or-nothing behavior.
     """
     inputs, mappings = _collection_inputs(provider, source_values, project_values)
     plans = [
@@ -1933,7 +2323,11 @@ def _plan_provider(
         return _PlannedCollection(spec, sources, None, capable)
     try:
         snapshot = _collect_adapter(
-            spec, sources, mappings, switchable=capable and mode == "automatic"
+            spec,
+            sources,
+            mappings,
+            switchable=capable and mode == "automatic",
+            batch_hint=capable and mode == "never",
         )
     except _AggregateLimitExceeded:
         return _PlannedCollection(spec, sources, None, True)
@@ -1943,8 +2337,9 @@ def _plan_provider(
 def _iter_planned_batches(
     plans: list[_PlannedCollection],
     mappings: list[tuple[str, str]],
+    counter: _BatchCounter | None = None,
 ) -> Iterator[CollectionBatch]:
-    batches = 0
+    counter = counter or _BatchCounter()
     for plan in plans:
         spec = plan.spec
         try:
@@ -1962,8 +2357,8 @@ def _iter_planned_batches(
                     )
                 )
             for batch in batches_for_adapter:
-                batches += 1
-                if batches > MAX_INCREMENTAL_BATCHES:
+                counter.count += 1
+                if counter.count > MAX_INCREMENTAL_BATCHES:
                     raise ProviderDataLimitError(
                         "provider_incremental_batch_limit_exceeded"
                     )
@@ -1997,21 +2392,30 @@ def _collect_adapter(
     mappings: list[tuple[str, str]],
     *,
     switchable: bool = False,
+    batch_hint: bool = False,
 ) -> Snapshot:
     try:
         snapshot = spec.adapter_type().collect(sources, mappings)
         _stamp_normalization_version(snapshot, spec)
         return snapshot
     except (ProviderDataLimitError, SnapshotValidationError) as error:
-        if switchable and is_aggregate_limit(error):
+        if switchable and is_batchable_limit(error):
             raise _AggregateLimitExceeded from None
-        if isinstance(error, SnapshotValidationError):
-            raise _snapshot_failure(spec.name, error) from None
-        raise CollectionFailure(
-            spec.name,
-            "provider_limit_exceeded",
-            f"Provider {spec.name!r} data exceeds collection safety limits.",
-        ) from None
+        failure = (
+            _snapshot_failure(spec.name, error)
+            if isinstance(error, SnapshotValidationError)
+            else CollectionFailure(
+                spec.name,
+                "provider_limit_exceeded",
+                f"Provider {spec.name!r} data exceeds collection safety limits.",
+            )
+        )
+        if batch_hint and is_batchable_limit(error):
+            # --no-incremental deliberately keeps the all-or-nothing failure.
+            failure.message += (
+                " Omit --no-incremental to collect it in bounded batches."
+            )
+        raise failure from None
     except UnsupportedProviderFormat:
         raise CollectionFailure(
             spec.name,

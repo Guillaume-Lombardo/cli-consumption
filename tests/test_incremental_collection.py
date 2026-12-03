@@ -147,11 +147,29 @@ def test_generic_batches_never_split_groups_and_split_only_aggregate_limits() ->
     with pytest.raises(ProviderDataLimitError, match="read_limit"):
         list(iter_collection_batches([[1, 2, 3, 4]], collect, candidates_per_batch=1))
 
-    def unsafe(_items: list[int]) -> Snapshot:
-        raise ProviderDataLimitError("provider_line_too_large")
+    calls.clear()
 
-    with pytest.raises(ProviderDataLimitError, match="line_too_large"):
-        list(iter_collection_batches([[1], [2]], unsafe, candidates_per_batch=10))
+    def unsafe(items: list[int]) -> Snapshot:
+        calls.append(items)
+        if 2 in items:
+            raise ProviderDataLimitError("provider_line_too_large")
+        return Snapshot(provider="synthetic")
+
+    isolated = list(
+        iter_collection_batches([[1], [2, 3], [4]], unsafe, candidates_per_batch=10)
+    )
+    # The batch is bisected until the oversized group is alone; only that group
+    # is skipped, and an empty batch reports it.
+    assert calls == [[1, 2, 3, 4], [1], [2, 3, 4], [2, 3], [], [4]]
+    assert [batch.oversized_groups for batch in isolated] == [0, 1, 0]
+    assert isolated[1].snapshot == Snapshot(provider="synthetic")
+    assert all(batch.authoritative_subagent_scopes == frozenset() for batch in isolated)
+
+    def corrupt(_items: list[int]) -> Snapshot:
+        raise ProviderDataLimitError("provider_sqlite_file_too_large")
+
+    with pytest.raises(ProviderDataLimitError, match="sqlite_file_too_large"):
+        list(iter_collection_batches([[1], [2]], corrupt, candidates_per_batch=10))
 
 
 def test_aggregate_limit_classification_and_listing_bound(
@@ -646,6 +664,7 @@ def test_collect_switches_to_batches_automatically_with_deterministic_json(
                 "skipped": 0,
                 "malformed": 0,
                 "batch_duplicates": 0,
+                "oversized": 0,
             }
         ],
     }

@@ -43,10 +43,17 @@ compatibility status is one of:
 
 - `no-data`: no registered detection marker was found;
 - `detected`: a store was recognized but contained no supported conversation;
-- `compatible`: supported conversations parsed without malformed records;
+- `compatible`: supported conversations parsed without malformed records, in one
+  snapshot or in the bounded batches that `collect` would use;
+- `oversized`: collection works, but batched collection skips at least one file over
+  a per-file size limit;
 - `degraded`: inspection failed safely or some records were malformed;
 - `unsupported-schema`: the provider format was recognized but its schema is outside
   the adapter's supported range.
+
+Each result also lists fixed `issues`: `inspection-failed`, `malformed-records`, and
+`oversized-file`. A store with malformed records and an oversized file is `degraded`
+with both issues. The JSON `schema_version` is 3.
 
 The diagnostic is deliberately coarse: it does not persist collected records or emit
 local paths, provider identifiers, record counts, malformed values, or parser errors.
@@ -95,8 +102,10 @@ changed between releases.
 
 Compatibility classification is provider-neutral and ordered: an explicit
 `UnsupportedProviderFormat` is `unsupported-schema`; any other inspection failure or
-any skipped malformed record is `degraded`; a clean snapshot with conversations is
-`compatible`; and a recognized but empty store is `detected`. Diagnostic output never
+any skipped malformed record is `degraded`; a skipped oversized file is `oversized`;
+a clean result with conversations is `compatible`; and a recognized but empty store
+is `detected`. An incremental-capable store that exceeds a limit batches avoid is
+inspected in those batches rather than reported as a failure. Diagnostic output never
 includes the qualification provenance, fixture path, exception, or inspected values.
 
 All adapters share the provider-input limits documented in the privacy boundary:
@@ -105,18 +114,20 @@ All adapters share the provider-input limits documented in the privacy boundary:
 SQLite stores, 512 MiB cumulatively across databases plus active sidecars, 250,000
 selected rows, 8 MiB per structured field, and 256 MiB across structured fields.
 Exceeding a limit aborts collection with a generic code rather than silently producing
-a partial snapshot, except that an aggregate overrun switches an incremental-capable
-provider to the bounded batches described below.
+a partial snapshot, except that an aggregate overrun or one oversized file switches an
+incremental-capable provider to the bounded batches described below.
 
 ## Incremental collection
 
-`collect` switches an incremental-capable provider to bounded batches when it exceeds
-the aggregate candidate, provider-read, or normalized-record limit, unless
+`collect`, `snapshot create`, and `sync` switch an incremental-capable provider to
+bounded batches when it exceeds the aggregate candidate, provider-read, or
+normalized-record limit, or contains a file over a per-file limit, unless
 `--no-incremental` is passed; `--incremental` forces batches. Each batch is collected
 with fresh aggregate budgets, keeps every conversation within one snapshot, and is
 subdivided only at an indivisible group boundary when an aggregate limit is reached.
 Per-file, per-line, file-identity, symlink, SQLite, and single-conversation limits are
-unchanged. Batches are formed per source, so duplicate copies in different batches
+unchanged: a group holding a file over a per-file limit is skipped alone and counted
+as `oversized`, and `--strict` refuses that skip. Batches are formed per source, so duplicate copies in different batches
 converge through the storage rank of event count then content hash. An adapter opts
 in only when its own duplicate ranking is exactly that storage rank; otherwise the
 stored winner could depend on where a batch boundary falls.

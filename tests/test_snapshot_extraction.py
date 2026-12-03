@@ -625,7 +625,7 @@ def test_extraction_transfers_the_cache_write_duration_split(tmp_path: Path) -> 
 
     [extracted] = extract_snapshots(database)
 
-    assert extracted.schema_version == 4
+    assert extracted.schema_version == 5
     assert [
         (row["id"], row["cache_write_1h_input_tokens"]) for row in extracted.model_calls
     ] == [

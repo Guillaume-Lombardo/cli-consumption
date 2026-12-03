@@ -654,7 +654,8 @@ def test_adversarial_archive_layouts_stay_within_existing_limits(
     linked.unlink()
 
     # Oversized archived files and lines keep the per-file and per-line limits in
-    # both modes; batching never relaxes them. Only the archived rollout gets the
+    # both modes; batching never relaxes them: the single pass fails, and batches
+    # skip and count only the offending rollout. Only the archived rollout gets the
     # tighter limit, so the active rollout cannot trip it first.
     original = codex_module.iter_bounded_jsonl_bytes
     size = malformed.stat().st_size
@@ -671,8 +672,11 @@ def test_adversarial_archive_layouts_stay_within_existing_limits(
         )
         with pytest.raises(ProviderDataLimitError, match=code):
             _collect(home)
-        with pytest.raises(ProviderDataLimitError, match=code):
-            list(CodexAdapter().collect_incrementally([("desktop", home)]))
+        batches = list(CodexAdapter().collect_incrementally([("desktop", home)]))
+        assert sum(batch.oversized_groups for batch in batches) == 1
+        assert sorted(id_ for batch in batches for id_ in _ids(batch.snapshot)) == [
+            identifier for identifier in expected if identifier != "codex:malformed"
+        ]
     assert "outside" not in str(snapshot.to_dict())
 
 

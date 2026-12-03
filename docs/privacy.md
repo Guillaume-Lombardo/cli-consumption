@@ -161,7 +161,16 @@ aggregate completed-batch counts. Strict mode first serializes up to 4 GiB of va
 normalized metadata—not provider events, prompts, responses, or paths—into a private
 temporary directory with private files, ingests only after every batch passes, and
 removes the staging directory on every exit. Machine-readable output adds only a fixed
-`incremental_trigger` label and a per-provider `batched` boolean.
+`incremental_trigger` label, a per-provider `batched` boolean, and aggregate counters,
+including `oversized` for skipped files over a per-file limit. A skipped file is never
+read past its limit, and its name, path, and identifiers are never reported.
+
+Batched `sync` and `snapshot create` transfer the same normalized metadata as one
+snapshot, split into partial snapshots that add only a boolean `partial` flag. Split
+parts and numbered snapshot files never carry paths; staged parts live in a private
+directory beside the output with private file modes and are removed on every exit.
+Batched `sync` output adds only request counts. `providers` diagnostics add only
+fixed `issues` labels.
 
 Before Claude Code batches are formed, an identity pass reads each transcript only
 until it finds the provider session and agent identifiers used for duplicate

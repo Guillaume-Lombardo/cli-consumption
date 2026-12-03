@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import closing
@@ -228,6 +229,66 @@ def test_a_session_archived_after_collection_keeps_its_identity_and_data(
         assert _tables(engine) == before
     finally:
         engine.dispose()
+
+
+def test_archive_only_sessions_and_malformed_archives_ingest_idempotently(
+    tmp_path: Path, rollout_factory: RolloutFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The active tree exists but is empty: every conversation lives in the archive.
+    home = tmp_path / "codex"
+    (home / "sessions").mkdir(parents=True)
+    _place(_archived(home, "archived"), _content(tmp_path, rollout_factory, "archived"))
+    archive = home / "archived_sessions"
+    # Whole malformed rollouts: garbage, invalid UTF-8, non-object JSON, an empty
+    # file, and a rollout truncated inside its session metadata line.
+    _place(archive / _file_name("garbage"), f"{CANARY}\n".encode())
+    _place(archive / _file_name("binary"), b"\xff\xfe\x00\n")
+    _place(archive / _file_name("array"), b"[1, 2]\n")
+    _place(archive / _file_name("empty"), b"")
+    _place(
+        archive / _file_name("truncated"),
+        _content(tmp_path, rollout_factory, "truncated")[:40],
+    )
+    monkeypatch.setattr(codex_module, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
+
+    snapshot = _collect(home)
+    batches = list(CodexAdapter().collect_incrementally([("desktop", home)]))
+
+    # Archived rollouts follow the active-tree rules: a rollout without a valid
+    # session ID keeps a stable content identity and its bad lines are counted.
+    ids = _ids(snapshot)
+    assert "codex:archived" in ids
+    assert len(ids) == 6
+    assert all(
+        id_.startswith("codex:content-") for id_ in ids if id_ != "codex:archived"
+    )
+    assert snapshot.malformed_records == 4
+    assert sorted(id_ for batch in batches for id_ in _ids(batch.snapshot)) == ids
+    assert sum(batch.snapshot.malformed_records for batch in batches) == 4
+    moved = tmp_path / "moved"
+    shutil.copytree(archive, moved / "sessions")
+    assert _records(_collect(moved)) == _records(snapshot)
+    single = create_database_engine(tmp_path / "single.sqlite")
+    batched = create_database_engine(tmp_path / "batched.sqlite")
+    try:
+        ingest_snapshot(single, snapshot)
+        _ingest_batches(batched, batches)
+        stored = _tables(single)
+        assert _tables(batched) == stored
+        # Replaying the same collection writes nothing in either mode.
+        assert ingest_snapshot(single, _collect(home)).written == 0
+        _ingest_batches(
+            batched,
+            list(CodexAdapter().collect_incrementally([("desktop", home)])),
+        )
+        assert _tables(single) == stored
+        assert _tables(batched) == stored
+    finally:
+        single.dispose()
+        batched.dispose()
+    assert sorted(row["id"] for row in stored["conversations"]) == ids
+    assert CANARY not in str(snapshot.to_dict())
+    assert CANARY not in str(stored)
 
 
 @pytest.mark.parametrize("richer_location", ["sessions", "archived_sessions"])

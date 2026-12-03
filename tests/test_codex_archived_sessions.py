@@ -23,6 +23,7 @@ from storage_helpers import read_table
 from typer.testing import CliRunner
 
 import cli_consumption.adapters.codex as codex_module
+from cli_consumption.adapters._codex_zstd import zstd
 from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.adapters.codex import CodexAdapter
@@ -168,10 +169,12 @@ def test_flat_and_nested_archives_are_collected_with_active_sessions(
     )
     # Codex archives flat, but its own lookups also walk nested archive trees.
     nested = home / "archived_sessions" / "2026" / "08" / "25" / _file_name("nested")
-    _place(nested, _content(tmp_path, rollout_factory, "nested"))
+    _place(
+        nested.with_suffix(".jsonl.zst"),
+        zstd.compress(_content(tmp_path, rollout_factory, "nested")),
+    )
     (home / "archived_sessions" / "index.json").write_text("{}", encoding="utf-8")
-    # Compressed rollouts are outside the supported plain-JSONL format.
-    (home / "archived_sessions" / f"{_file_name('zst')}.zst").write_bytes(b"\x28")
+    (home / "archived_sessions" / "unrelated.zst").write_bytes(b"\x28")
 
     snapshot = _collect(home)
 
@@ -291,8 +294,13 @@ def test_archive_only_sessions_and_malformed_archives_ingest_idempotently(
 
 
 @pytest.mark.parametrize("richer_location", ["sessions", "archived_sessions"])
+@pytest.mark.parametrize("compressed", [None, "sessions", "archived_sessions"])
 def test_a_copy_in_both_locations_converges_to_the_most_complete(
-    tmp_path: Path, rollout_factory: RolloutFactory, richer_location: str
+    tmp_path: Path,
+    rollout_factory: RolloutFactory,
+    richer_location: str,
+    compressed: str | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base = _content(tmp_path, rollout_factory, "conversation-1")
     richer = _content(tmp_path, rollout_factory, "conversation-1", extra_event=True)
@@ -301,8 +309,12 @@ def test_a_copy_in_both_locations_converges_to_the_most_complete(
         _active(home, "conversation-1"),
         _archived(home, "conversation-1"),
     )
-    _place(active, richer if richer_location == "sessions" else base)
-    _place(archived, base if richer_location == "sessions" else richer)
+    for location, path in (("sessions", active), ("archived_sessions", archived)):
+        content = richer if richer_location == location else base
+        if compressed == location:
+            path = path.with_suffix(".jsonl.zst")
+            content = zstd.compress(content)
+        _place(path, content)
 
     snapshot = _collect(home)
 
@@ -332,6 +344,21 @@ def test_a_copy_in_both_locations_converges_to_the_most_complete(
         "codex:conversation-1"
     ]
     assert results[0]["conversations"][0]["compactions"] == 1
+    assert CANARY not in str(snapshot.to_dict())
+    assert CANARY not in str(results)
+
+    # Put the two formats in separate transactions to test the persisted ranking.
+    monkeypatch.setattr(codex_module, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
+    batches = list(CodexAdapter().collect_incrementally([("desktop", home)]))
+    assert len(batches) == 2
+    engine = create_database_engine(tmp_path / "batched.sqlite")
+    try:
+        _ingest_batches(engine, batches)
+        assert _tables(engine) == results[0]
+        for batch in batches:
+            assert ingest_snapshot(engine, batch.snapshot).written == 0
+    finally:
+        engine.dispose()
 
 
 def test_identical_copies_in_both_locations_count_as_one_conversation(
@@ -347,6 +374,21 @@ def test_identical_copies_in_both_locations_count_as_one_conversation(
 
     assert snapshot.duplicate_conversations == 1
     assert _ids(snapshot) == ["codex:conversation-1"]
+
+
+def test_compressing_a_rollout_keeps_its_normalized_identity(
+    tmp_path: Path, rollout_factory: RolloutFactory
+) -> None:
+    home = _home(tmp_path, rollout_factory, ["conversation-1"])
+    path = _active(home, "conversation-1")
+    snapshot = _collect(home)
+    # Keep both formats in the same directory during the replacement.
+    _place(path.with_suffix(".jsonl.zst"), zstd.compress(path.read_bytes()))
+    duplicate = _collect(home)
+    assert duplicate.duplicate_conversations == 1
+    assert duplicate.conversations == snapshot.conversations
+    path.unlink()
+    assert _collect(home).to_dict() == snapshot.to_dict()
 
 
 @pytest.mark.parametrize(

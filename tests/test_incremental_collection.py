@@ -587,6 +587,53 @@ def test_collect_switches_to_batches_automatically_with_deterministic_json(
     assert "Incremental ingestion claude: 2 batches, 4 written" in human.stdout
 
 
+def test_automatic_batches_accept_out_of_order_turn_timestamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _claude_sessions(tmp_path / "claude", 2)
+    prompt, response = _session_events("s0", "m-s0")
+    later_prompt = {
+        **prompt,
+        "uuid": "earlier-in-log",
+        "timestamp": "2026-08-26T09:00:02Z",
+    }
+    transcript_path = _write_jsonl(
+        home / "projects" / "p" / "s0.jsonl", [later_prompt, prompt, response]
+    )
+    with transcript_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"{CANARY}\n")
+    monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 1)
+    database = tmp_path / "out-of-order.sqlite"
+    arguments = ["--source", f"desktop={home}", "--database", str(database), "--json"]
+
+    first = _collect(*arguments)
+    assert first.exit_code == 0, first.output
+    result = json.loads(first.stdout)
+    assert result["incremental_trigger"] == "automatic"
+    assert result["ingestions"][0]["written"] == 2
+    assert result["ingestions"][0]["malformed"] == 1
+
+    engine = create_database_engine(database)
+    try:
+        stored = _tables(engine)
+        assert len(stored["conversations"]) == 2
+        turns = {row["external_id"]: row for row in stored["turns"]}
+        assert turns["earlier-in-log"]["started_at"] is not None
+        assert turns["earlier-in-log"]["ended_at"] is None
+        assert turns["earlier-in-log"]["duration_ms"] is None
+        assert turns["m-s0-prompt"]["duration_ms"] == 1_000
+        assert turns["m-s0-prompt"]["total_tokens"] == 7
+
+        second = _collect(*arguments)
+        assert second.exit_code == 0, second.output
+        repeated = json.loads(second.stdout)["ingestions"][0]
+        assert (repeated["written"], repeated["skipped"]) == (0, 2)
+        assert _tables(engine) == stored
+    finally:
+        engine.dispose()
+    assert CANARY not in json.dumps(stored, default=str) + first.output + second.output
+
+
 def test_automatic_batches_resume_after_partial_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

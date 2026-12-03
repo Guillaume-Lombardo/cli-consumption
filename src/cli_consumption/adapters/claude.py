@@ -853,10 +853,14 @@ def _project(
 
 
 def _finish_turn(turn: dict[str, Any], fallback: datetime | None) -> None:
-    turn["ended_at"] = turn["ended_at"] or _iso(fallback)
-    start, end = _timestamp(turn["started_at"]), _timestamp(turn["ended_at"])
+    start = _timestamp(turn["started_at"])
+    end = _timestamp(turn["ended_at"]) or fallback
+    # Transcript order can differ from timestamp order, including for user turns.
+    if start and end and end < start:
+        end = None
+    turn["ended_at"] = _iso(end)
     if start and end:
-        turn["duration_ms"] = max(0, int((end - start).total_seconds() * 1000))
+        turn["duration_ms"] = int((end - start).total_seconds() * 1000)
 
 
 def _timestamp(value: object) -> datetime | None:

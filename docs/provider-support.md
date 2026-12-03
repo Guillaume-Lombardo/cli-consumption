@@ -202,6 +202,8 @@ lookups also walk nested archive directories.
 Both trees are therefore walked identically and recursively: in sorted order, without
 following directory symlinks, refusing symlinked rollout files, and charging every
 listed `*.jsonl` entry to the same candidate, read, per-file, and per-line limits.
+An unreadable directory in either tree fails the Codex collection in both modes
+instead of silently dropping its rollouts.
 An `archived_sessions` symlink is skipped rather than followed outside the home,
 while a symlinked `sessions/` root keeps being followed as before. Compressed
 `*.jsonl.zst` rollouts are not read.

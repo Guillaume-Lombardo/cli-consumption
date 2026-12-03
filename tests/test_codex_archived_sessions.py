@@ -613,7 +613,8 @@ def test_adversarial_archive_layouts_stay_within_existing_limits(
     linked.unlink()
 
     # Oversized archived files and lines keep the per-file and per-line limits in
-    # both modes; batching never relaxes them.
+    # both modes; batching never relaxes them. Only the archived rollout gets the
+    # tighter limit, so the active rollout cannot trip it first.
     original = codex_module.iter_bounded_jsonl_bytes
     size = malformed.stat().st_size
     for limits, code in (
@@ -623,7 +624,9 @@ def test_adversarial_archive_layouts_stay_within_existing_limits(
         monkeypatch.setattr(
             codex_module,
             "iter_bounded_jsonl_bytes",
-            lambda path, budget, limits=limits: original(path, budget, **limits),
+            lambda path, budget, limits=limits: original(
+                path, budget, **(limits if path == malformed else {})
+            ),
         )
         with pytest.raises(ProviderDataLimitError, match=code):
             _collect(home)
@@ -676,3 +679,27 @@ def test_a_symlinked_sessions_root_keeps_its_existing_semantics(
     assert _ids(_collect(home)) == ["codex:active"]
     batches = list(CodexAdapter().collect_incrementally([("desktop", home)]))
     assert [_ids(batch.snapshot) for batch in batches] == [["codex:active"]]
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs an unprivileged POSIX user",
+)
+@pytest.mark.parametrize("tree", ["sessions", "archived_sessions"])
+def test_an_unreadable_directory_fails_both_modes_alike(
+    tmp_path: Path, rollout_factory: RolloutFactory, tree: str
+) -> None:
+    # Both modes share one walk, so the single pass no longer drops an unreadable
+    # subtree that batches would refuse.
+    home = _home(tmp_path, rollout_factory, ["active"])
+    _place(_archived(home, "flat"), _content(tmp_path, rollout_factory, "flat"))
+    locked = home / tree / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            _collect(home)
+        with pytest.raises(PermissionError):
+            list(CodexAdapter().collect_incrementally([("desktop", home)]))
+    finally:
+        locked.chmod(0o700)

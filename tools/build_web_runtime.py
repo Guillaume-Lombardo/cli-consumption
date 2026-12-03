@@ -176,6 +176,16 @@ def _normalized_runtime_content(name: str, contents: bytes) -> bytes:
         ):
             preview[key] = EPHEMERAL_VALUE
         return json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    if name.endswith("/server/preview-props.json"):
+        props = json.loads(contents)
+        for key in (
+            "previewModeId",
+            "previewModeSigningKey",
+            "previewModeEncryptionKey",
+        ):
+            if key in props:
+                props[key] = EPHEMERAL_VALUE
+        return json.dumps(props, sort_keys=True, separators=(",", ":")).encode()
     if name.endswith("/server-reference-manifest.json"):
         manifest = json.loads(contents)
         manifest["encryptionKey"] = EPHEMERAL_VALUE

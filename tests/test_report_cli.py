@@ -192,6 +192,8 @@ def test_report_refuses_a_missing_sqlite_url_without_creating_it(
         "sqlite:///usage.sqlite",
         "sqlite:///file:usage.sqlite?uri=1",
         f"sqlite:///file:{missing}?uri=true&mode=rwc",
+        f"sqlite:///file:{missing}?uri=true&mode=ro",
+        "sqlite:///usage.sqlite?uri=true",
     ]
 
     for url in urls:

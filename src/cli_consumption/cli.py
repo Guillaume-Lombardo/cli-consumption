@@ -1296,11 +1296,11 @@ def _local_sqlite_path(database: str) -> Path | None:
     (filename, *_), options = url.get_dialect()().create_connect_args(url)
     if filename == ":memory:":
         return None
-    if not options.get("uri"):
+    if not options.get("uri") or not filename.startswith("file:"):
+        # SQLite treats a URI-mode name without the ``file:`` scheme as a path.
         return Path(filename)
     parts = urlsplit(filename)
-    mode = parse_qs(parts.query).get("mode", ["rwc"])[-1]
-    if parts.scheme != "file" or mode not in {"rw", "rwc"}:
+    if parse_qs(parts.query).get("mode", [""])[-1] == "memory":
         return None
     path = unquote(parts.path)
     return Path(path) if path and path != ":memory:" else None

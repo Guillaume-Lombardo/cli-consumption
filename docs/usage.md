@@ -171,7 +171,8 @@ CSV can be replaced before a later table or dashboard fails.
 
 `report` reads an existing database and prints one table. It never collects provider
 data; run `collect` or `quick` first. A missing SQLite file, given as a path or a
-`sqlite:` URL, is refused with `database_not_found` rather than created. Like `export`,
+`sqlite:` URL (including `file:` URIs), is refused with `database_not_found` rather
+than created. Like `export`,
 `report` upgrades a database written by an older release to the current schema
 before reading it; a current database opened read-only (file permissions or
 `?mode=ro&uri=true`) is only read.

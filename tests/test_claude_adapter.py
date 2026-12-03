@@ -495,7 +495,7 @@ def test_parent_response_identity_cache_is_bounded(
         ClaudeAdapter().collect([("machine", home)])
 
 
-def test_nested_agents_truncated_transcript_and_richer_graph_replacement(
+def test_nested_agents_truncated_transcript_and_deleted_child_preservation(
     tmp_path: Path,
 ) -> None:
     home = tmp_path / "claude"
@@ -517,13 +517,14 @@ def test_nested_agents_truncated_transcript_and_richer_graph_replacement(
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
         ingest_snapshot(engine, snapshot)
-        # Remove an agent from a demonstrably richer authoritative collection.
+        # A richer parent does not retire the deleted child's relationship.
         agent.unlink()
         with parent.open("a") as handle:
             handle.write(json.dumps({"type": "system", "subtype": "compact"}) + "\n")
         ingest_snapshot(engine, ClaudeAdapter().collect([("machine", home)]))
         assert [row["child_thread_id"] for row in read_table(engine, "subagents")] == [
-            "session-1:agent:b"
+            "session-1:agent:a",
+            "session-1:agent:b",
         ]
     finally:
         engine.dispose()

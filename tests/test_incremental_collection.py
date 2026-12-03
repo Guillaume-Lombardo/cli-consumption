@@ -110,7 +110,6 @@ def _ingest_batches(engine, batches: list[CollectionBatch]) -> None:
             engine,
             batch.snapshot,
             authoritative_subagent_scopes=batch.authoritative_subagent_scopes,
-            subagent_merge=batch.subagent_merge,
         )
 
 
@@ -203,7 +202,6 @@ def test_claude_batches_keep_each_session_with_its_subagents(
         ],
         ["beta", "beta:agent:helper", "beta:agent:old"],
     ]
-    assert all(batch.subagent_merge for batch in batches)
     assert all(batch.authoritative_subagent_scopes == frozenset() for batch in batches)
     tokens = {
         row["external_id"]: row["total_tokens"]
@@ -347,7 +345,7 @@ def test_claude_incremental_handles_missing_and_empty_stores(tmp_path: Path) -> 
 
     assert len(batches) == 1
     assert batches[0].snapshot.conversations == []
-    assert batches[0].subagent_merge is True
+    assert batches[0].authoritative_subagent_scopes == frozenset()
 
 
 def _edge(machine: str, child: str, tokens: int = 1) -> dict[str, Any]:
@@ -406,16 +404,11 @@ def _child(machine: str, child: str, event_count: int) -> Snapshot:
     return snapshot
 
 
-def test_merged_relationships_follow_the_stored_child_copy(tmp_path: Path) -> None:
+def test_batched_relationships_follow_the_stored_child_copy(tmp_path: Path) -> None:
     engine = create_database_engine(tmp_path / "usage.sqlite")
 
-    def merge(snapshot: Snapshot) -> None:
-        ingest_snapshot(
-            engine,
-            snapshot,
-            authoritative_subagent_scopes=frozenset(),
-            subagent_merge=True,
-        )
+    def ingest_batch(snapshot: Snapshot) -> None:
+        ingest_snapshot(engine, snapshot, authoritative_subagent_scopes=frozenset())
 
     def edges() -> list[tuple[str, int | None]]:
         return [
@@ -423,20 +416,20 @@ def test_merged_relationships_follow_the_stored_child_copy(tmp_path: Path) -> No
         ]
 
     try:
-        merge(_child("desktop", "child", 2))
+        ingest_batch(_child("desktop", "child", 2))
         assert edges() == [("claude:desktop:child", 2)]
-        merge(_child("desktop", "child", 2))
+        ingest_batch(_child("desktop", "child", 2))
         assert edges() == [("claude:desktop:child", 2)]
         # A richer copy from another machine owns the relationship.
-        merge(_child("laptop", "child", 3))
+        ingest_batch(_child("laptop", "child", 3))
         assert edges() == [("claude:laptop:child", 3)]
         # A stale copy can neither add its own relationship nor regress it.
-        merge(_child("desktop", "child", 2))
+        ingest_batch(_child("desktop", "child", 2))
         assert edges() == [("claude:laptop:child", 3)]
         # A relationship whose child is absent from the batch is ignored.
         orphan = Snapshot(provider="claude")
         orphan.subagents.append(_edge("desktop", "absent"))
-        merge(orphan)
+        ingest_batch(orphan)
         assert edges() == [("claude:laptop:child", 3)]
         # A stored child without a relationship gains it from an equal copy.
         unrelated = _child("laptop", "other", 4)
@@ -445,14 +438,13 @@ def test_merged_relationships_follow_the_stored_child_copy(tmp_path: Path) -> No
         ingest_snapshot(
             engine, stored_without_edge, authoritative_subagent_scopes=frozenset()
         )
-        merge(unrelated)
+        ingest_batch(unrelated)
         assert edges() == [("claude:laptop:child", 3), ("claude:laptop:other", 4)]
         with pytest.raises(ValueError, match="invalid_snapshot"):
             ingest_snapshot(
                 engine,
                 _child("laptop", "child", 5),
                 authoritative_subagent_scopes=frozenset((("claude", "laptop"),)),
-                subagent_merge=True,
             )
         assert {
             row["source_machine"] for row in read_table(engine, "conversations")
@@ -915,44 +907,6 @@ def test_copied_sources_filter_replays_against_the_winning_parent(
     assert [row["child_thread_id"] for row in expected["subagents"]] == [
         "parent:agent:a"
     ]
-
-
-def test_stale_child_copy_cannot_restore_a_removed_relationship(
-    tmp_path: Path,
-) -> None:
-    engine = create_database_engine(tmp_path / "usage.sqlite")
-    try:
-        ingest_snapshot(
-            engine,
-            _child("desktop", "child", 3),
-            authoritative_subagent_scopes=frozenset(),
-            subagent_merge=True,
-        )
-        # A richer normal collection whose graph no longer contains the child.
-        cleanup = _child("desktop", "other", 4)
-        cleanup.subagents.clear()
-        cleanup.conversations[0]["event_count"] = 4
-        ingest_snapshot(engine, cleanup)
-        richer = Snapshot.from_dict(cleanup.to_dict())
-        richer.conversations[0]["event_count"] = 5
-        ingest_snapshot(engine, richer)
-        assert read_table(engine, "subagents") == []
-
-        ingest_snapshot(
-            engine,
-            _child("desktop", "child", 1),
-            authoritative_subagent_scopes=frozenset(),
-            subagent_merge=True,
-        )
-
-        assert read_table(engine, "subagents") == []
-        stored = {
-            row["external_id"]: row["event_count"]
-            for row in read_table(engine, "conversations")
-        }
-        assert stored == {"child": 3, "other": 5}
-    finally:
-        engine.dispose()
 
 
 def test_claude_incremental_index_is_bounded(

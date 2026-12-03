@@ -143,13 +143,9 @@ It then groups every transcript sharing such an identity across all sources and
 project directories, regardless of file names. Each group therefore contains every
 copy of a parent session and every nested or legacy subagent transcript that
 references it. Sidechain replays are excluded against the same winning parent copy as
-in a single collection. Each batch records
-subagent relationships with merge semantics: a relationship is written when its child
-conversation is written, replaces any relationship recorded for an older copy of that
-child, and is never deleted by a batch. A relationship is restored for an unchanged
-child only from an identical copy of the stored child, never from an older one. A
-single Claude Code session group, including all of its copies and subagent
-transcripts, above the 512 MiB batch read budget still fails with
+in a single collection. Both modes apply the same child ownership rules to
+subagent relationships. A single Claude Code session group, including all of its
+copies and subagent transcripts, above the 512 MiB batch read budget still fails with
 `provider_limit_exceeded`.
 
 ## Mistral Vibe CLI
@@ -314,12 +310,11 @@ its parent session by a subagent relationship. The adjacent `agent-<id>.meta.jso
 read only for `agentType`, reduced to `research` (Explore), `planning` (Plan), `worker`
 (general-purpose), `other`, or `unspecified`; descriptions and every other field are
 discarded. Sidechain responses that replay a parent response identifier, such as
-`/btw` side questions, are not counted again. The relationship graph is authoritative
-per machine, so relationships whose transcripts Claude Code has already deleted under
-`cleanupPeriodDays` are removed when a richer collection replaces the graph; their
-conversations and tokens remain stored. Large stores are collected in batches that
-keep every transcript sharing a session identity together; batches merge
-relationships and never remove one (see [Incremental collection](#incremental-collection)).
+`/btw` side questions, are not counted again. Each stored relationship follows
+its child conversation. If Claude Code deletes a transcript under
+`cleanupPeriodDays`, both the conversation and its relationship remain in the
+database. Writing a more complete copy of the child replaces its relationships
+with those supplied for that copy. See [ADR 0011](decisions/0011-child-owned-subagent-relationships.md).
 
 Claude Code emits uncached, cache-read, and cache-creation input separately. Normalized
 `input_tokens` is their sum, with each component retained in its corresponding field.

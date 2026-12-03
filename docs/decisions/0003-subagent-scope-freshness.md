@@ -3,6 +3,9 @@
 - Status: Accepted and implemented in schema revision `0004`
 - Scope: provider-neutral subagent relationship replacement
 
+Claude Code uses child ownership as specified in
+[ADR 0011](0011-child-owned-subagent-relationships.md).
+
 ## Context
 
 Subagent relationships are authoritative per `(provider, source_machine)` scope, but

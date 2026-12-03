@@ -32,6 +32,9 @@ SupportStatus = Literal["supported"]
 TokenSemantics = Literal[
     "additive", "conversation-aggregate", "context-snapshot", "unavailable"
 ]
+# Who owns a stored subagent relationship (ADR 0011): its provider/source-machine
+# graph ("scope", ADR 0003) or the stored copy of its child conversation ("child").
+SubagentOwnership = Literal["scope", "child"]
 CompatibilityStatus = Literal[
     "no-data",
     "detected",
@@ -64,6 +67,7 @@ class AdapterSpec:
     aliases: tuple[str, ...] = ()
     support: SupportStatus = "supported"
     token_semantics: TokenSemantics = "unavailable"
+    subagent_ownership: SubagentOwnership = "scope"
     # Exact presentation value for maintained docs; never emitted by diagnostics.
     documented_source: str = ""
     # Repository-only qualification metadata; never emitted by diagnostics.
@@ -289,6 +293,7 @@ ADAPTER_SPECS = (
         documented_source="~/.claude/projects/",
         aliases=("claude-code",),
         token_semantics="additive",
+        subagent_ownership="child",
         qualification=_qualification(
             "claude",
             "transcript schema (unversioned), synthetic subagent and usage fixtures",

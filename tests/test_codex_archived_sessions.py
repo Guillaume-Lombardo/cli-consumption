@@ -141,7 +141,6 @@ def _ingest_batches(engine, batches: list[CollectionBatch]) -> None:
             engine,
             batch.snapshot,
             authoritative_subagent_scopes=batch.authoritative_subagent_scopes,
-            subagent_merge=batch.subagent_merge,
         )
 
 

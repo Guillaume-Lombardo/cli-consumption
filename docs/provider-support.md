@@ -74,7 +74,7 @@ changed between releases.
 | `aider` | analytics schema (unversioned) | `2026-12-03` | analytics JSONL | [fixture](../tests/test_aider_adapter.py) | [Aider](https://github.com/Aider-AI/aider/tree/5dc9490bb35f9729ef2c95d00a19ccd30c26339c) | Opt-in analytics; no projects, tools, cache, reasoning, or durations. |
 | `amazon-q` | CLI 1.19.7 / conversation state (unversioned) | `2026-12-03` | SQLite conversations and serialized state | [fixture](../tests/test_amazon_q_adapter.py) | [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a) | Persistent conversations only; token counters unavailable; successor Kiro CLI not read. |
 | `amp` | thread mirror (unversioned) | `2026-12-03` | thread JSON | [fixture](../tests/test_amp_adapter.py) | [Amp manual](https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual) | No subthreads, compactions, reasoning split, or latency. |
-| `codex` | rollout schema (unversioned) | `2026-12-03` | active and archived session rollout JSONL | [fixture](../tests/test_codex_adapter.py) | [Codex](https://github.com/openai/codex/tree/fcff6f6317b59220fa4a928b10c8f75cc706960d) | Local rollout metadata only; `.jsonl.zst` rollouts are skipped. |
+| `codex` | rollout schema (unversioned) | `2026-12-03` | active and archived session rollout JSONL, plain or Zstandard-compressed | [fixture](../tests/test_codex_adapter.py), [compressed fixtures](../tests/test_codex_zstd_rollouts.py) | [Codex](https://github.com/openai/codex/tree/2f761ae8210082c21cdd471131fa2118680a6059) | Local rollout metadata from plain JSONL or one dictionary-free Zstandard frame. |
 | `copilot` | CLI 1.0.119 / event schema v1 | `2026-12-03` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.119) | Shutdown aggregates only; no per-turn token attribution; split-journal archives not followed. |
 | `continue` | session schema (unversioned) | `2026-12-03` | session JSON | [fixture](../tests/test_continue_adapter.py) | [Continue](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470) | No reliable message timing, context windows, compaction timing, or latency. |
 | `crush` | CLI 0.105.0 | `2026-12-03` | project registry and additive SQLite migrations | [fixture](../tests/test_crush_adapter.py) | [Crush](https://github.com/charmbracelet/crush/tree/v0.105.0) | Latest context snapshot only; no additive per-call usage. |
@@ -197,12 +197,26 @@ archived descendant threads from the dated `sessions/YYYY/MM/DD/` tree to a flat
 lookups also walk nested archive directories.
 Both trees are therefore walked identically and recursively: in sorted order, without
 following directory symlinks, refusing symlinked rollout files, and charging every
-listed `*.jsonl` entry to the same candidate, read, per-file, and per-line limits.
+listed `*.jsonl` or `*.jsonl.zst` entry to the same candidate budget.
 An unreadable directory in either tree fails the Codex collection in both modes
 instead of silently dropping its rollouts.
 An `archived_sessions` symlink is skipped rather than followed outside the home,
-while a symlinked `sessions/` root keeps being followed as before. Compressed
-`*.jsonl.zst` rollouts are not read.
+while a symlinked `sessions/` root keeps being followed as before.
+
+At commit `2f761ae`, Codex starts a compression worker for the local thread store
+when the `local_thread_store_compression` feature is enabled. The feature is off
+by default at that commit. The worker considers rollouts with a last modification
+at least seven days old in both trees and writes a single Zstandard frame at level 3,
+with content size and without a dictionary. The adapter streams that format and
+hashes the decoded JSONL bytes, so compression preserves the content hash.
+The collection read budget includes both compressed and decoded bytes. Each file
+is capped at 256 MiB in either representation, decoded lines at 8 MiB, and the
+Zstandard window at 32 MiB. Decoded output is bounded to 200 times the compressed
+file size, checked again against the actual bytes read at frame completion, with
+a 1 MiB minimum allowance. A corrupt or incomplete frame counts as one
+malformed record and its entire rollout is skipped. Strict collection refuses it.
+Python 3.14 and later use `compression.zstd`. Python 3.11–3.13 install the
+PSF-2.0-licensed `backports.zstd` as a base dependency.
 
 A rollout keeps its conversation ID wherever it lives, so archiving or unarchiving a
 collected thread changes nothing stored. A conversation present in both trees, or on

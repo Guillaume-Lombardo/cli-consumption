@@ -8,20 +8,26 @@ import re
 import sqlite3
 import stat
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from cli_consumption import models
+from cli_consumption.adapters._codex_zstd import (
+    InvalidCompressedRollout,
+    iter_rollout_zstd_lines,
+)
 from cli_consumption.adapters._incremental import (
     INCREMENTAL_CANDIDATES_PER_BATCH as INCREMENTAL_CANDIDATES_PER_BATCH,
 )
-from cli_consumption.adapters._incremental import iter_source_batches
+from cli_consumption.adapters._incremental import charge_candidates, iter_source_batches
 from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileDisappearedError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
     open_provider_sqlite,
@@ -103,6 +109,13 @@ SAFE_DIMENSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]*")
 
 SESSIONS_SUBDIR = "sessions"
 ARCHIVED_SESSIONS_SUBDIR = "archived_sessions"
+COMPRESSED_ROLLOUT_SUFFIX = ".jsonl.zst"
+
+
+@dataclass(frozen=True, slots=True)
+class _RolloutCandidate:
+    path: Path
+    has_compressed_copy: bool
 
 
 def _rollout_roots(codex_home: Path) -> tuple[Path, ...]:
@@ -133,27 +146,33 @@ def _is_real_directory(path: Path) -> bool:
         return False
 
 
-def _incremental_session_files(codex_home: Path) -> Iterator[Path]:
+def _incremental_session_files(codex_home: Path) -> Iterator[_RolloutCandidate]:
     # Resolve the roots eagerly so that a missing sessions directory fails at once.
     return chain.from_iterable(
         _iter_session_files(root) for root in _rollout_roots(codex_home)
     )
 
 
-def _iter_session_files(root: Path) -> Iterator[Path]:
+def _iter_session_files(root: Path) -> Iterator[_RolloutCandidate]:
     """Walk a provider tree deterministically without materializing every path."""
     pending = [root]
     while pending:
         directory = pending.pop()
         with os.scandir(directory) as entries:
             ordered = sorted(entries, key=lambda entry: entry.name)
+        compressed_names = {
+            entry.name
+            for entry in ordered
+            if entry.name.endswith(COMPRESSED_ROLLOUT_SUFFIX)
+            and not entry.is_dir(follow_symlinks=False)
+        }
         child_directories: list[Path] = []
         for entry in ordered:
             path = Path(entry.path)
             if entry.is_dir(follow_symlinks=False):
                 child_directories.append(path)
-            elif entry.name.endswith(".jsonl"):
-                yield path
+            elif entry.name.endswith((".jsonl", COMPRESSED_ROLLOUT_SUFFIX)):
+                yield _RolloutCandidate(path, f"{entry.name}.zst" in compressed_names)
         pending.extend(reversed(child_directories))
 
 
@@ -227,7 +246,12 @@ def _load_rollout(
     events: list[dict[str, Any]] = []
     malformed = 0
     conversation_id = ""
-    for raw_line in iter_bounded_jsonl_bytes(path, budget):
+    read_lines = (
+        iter_rollout_zstd_lines
+        if path.name.endswith(COMPRESSED_ROLLOUT_SUFFIX)
+        else iter_bounded_jsonl_bytes
+    )
+    for raw_line in read_lines(path, budget):
         digest.update(raw_line)
         try:
             event = json.loads(raw_line)
@@ -248,6 +272,22 @@ def _load_rollout(
                 conversation_id = candidate_id
     content_hash = digest.hexdigest()
     return events, content_hash, conversation_id or f"content-{content_hash}", malformed
+
+
+def _load_candidate(
+    candidate: _RolloutCandidate,
+    budget: ProviderInputBudget,
+) -> tuple[list[dict[str, Any]], str, str, int] | None:
+    path = candidate.path
+    try:
+        return _load_rollout(path, budget)
+    except (FileNotFoundError, ProviderFileDisappearedError):
+        if path.suffix != ".jsonl":
+            raise
+        # Compression can replace a cold rollout after its directory was listed.
+        if candidate.has_compressed_copy:
+            return None
+        return _load_rollout(path.with_suffix(COMPRESSED_ROLLOUT_SUFFIX), budget)
 
 
 def _merge_rollouts(
@@ -302,7 +342,7 @@ class CodexAdapter:
 
     def _collect_candidates(
         self,
-        candidates: list[tuple[str, Path]],
+        candidates: list[tuple[str, _RolloutCandidate]],
         mappings: list[tuple[str, str]],
     ) -> Snapshot:
         budget = ProviderInputBudget()
@@ -363,13 +403,16 @@ class CodexAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> tuple[list[Snapshot], int, int]:
-        candidates: list[tuple[str, Path]] = []
+        candidates: list[tuple[str, _RolloutCandidate]] = []
         for machine, codex_home in sources:
             # The single pass lists exactly the files that batches would visit.
             for root in _rollout_roots(codex_home):
                 candidates.extend(
-                    (machine, path)
-                    for path in budget.sorted_paths(_iter_session_files(root))
+                    (machine, candidate)
+                    for candidate in sorted(
+                        charge_candidates(_iter_session_files(root), budget),
+                        key=lambda candidate: candidate.path,
+                    )
                 )
         return self._discover_candidates(
             candidates, mappings, budget, charge_candidates=False
@@ -377,7 +420,7 @@ class CodexAdapter:
 
     def _discover_candidates(
         self,
-        candidates: list[tuple[str, Path]],
+        candidates: list[tuple[str, _RolloutCandidate]],
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
         *,
@@ -389,10 +432,18 @@ class CodexAdapter:
         retained_records = 0
         duplicates = 0
         malformed = 0
-        for machine, path in candidates:
+        for machine, candidate in candidates:
             if charge_candidates:
                 budget.item()
-            events, content_hash, conversation_id, invalid = _load_rollout(path, budget)
+            try:
+                rollout = _load_candidate(candidate, budget)
+            except InvalidCompressedRollout:
+                malformed += 1
+                continue
+            if rollout is None:
+                continue
+            events, content_hash, conversation_id, invalid = rollout
+            del rollout
             malformed += invalid
             rank = (len(events), content_hash)
             previous = selected.get(conversation_id)

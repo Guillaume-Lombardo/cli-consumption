@@ -89,8 +89,8 @@ def iter_collection_batches(
 def iter_source_batches(
     provider: str,
     sources: list[tuple[str, Path]],
-    discover: Callable[[Path], Iterable[Path]],
-    collect: Callable[[list[tuple[str, Path]]], Snapshot],
+    discover: Callable[[Path], Iterable[_Item]],
+    collect: Callable[[list[tuple[str, _Item]]], Snapshot],
     *,
     candidates_per_batch: int,
 ) -> Iterator[CollectionBatch]:

@@ -8,6 +8,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Codex collection reads Zstandard-compressed session rollouts in both active and
+  archived stores, with bounded decompression and deduplication across formats.
 - Claude Code subagent relationships survive transcript cleanup and are recorded as
   soon as their child conversations are collected, including in batches.
 - Collection accepts transcripts with out-of-order turn timestamps and leaves

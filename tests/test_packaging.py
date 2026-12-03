@@ -19,6 +19,7 @@ def test_python_support_and_optional_dependencies_are_declared() -> None:
     assert "Programming Language :: Python :: 3.11" in project["classifiers"]
     assert project["dependencies"] == [
         "alembic>=1.14",
+        "backports-zstd>=1.8.1 ; python_full_version < '3.14'",
         "fastapi>=0.115",
         "pydantic>=2.10",
         "sqlalchemy>=2.0",

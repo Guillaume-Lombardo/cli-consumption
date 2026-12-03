@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parents[1]
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -8,6 +13,77 @@ RELEASE = (ROOT / ".github" / "workflows" / "release.yaml").read_text(encoding="
 SECURITY = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
 PRE_COMMIT = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
 AGENT_INSTRUCTIONS = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+APT_MIRROR_SCRIPT = ROOT / ".github" / "scripts" / "prefer-ubuntu-archive.awk"
+
+
+def test_ci_jobs_have_explicit_time_limits() -> None:
+    jobs = re.split(r"^  [\w-]+:\n", CI.split("\njobs:\n", maxsplit=1)[1], flags=re.M)[
+        1:
+    ]
+    assert jobs
+    for job in jobs:
+        assert re.search(r"^    timeout-minutes: [1-9]\d*$", job, re.M), (
+            job.splitlines()[0]
+        )
+
+
+def test_ci_pins_actions_to_full_commit_shas() -> None:
+    actions = re.findall(r"^\s*(?:-\s+)?uses:\s*(\S+)", CI, re.M)
+    assert actions
+    for action in actions:
+        assert re.fullmatch(r"[^@]+@[a-f0-9]{40}", action), action
+
+
+def test_ci_configures_apt_on_both_browser_jobs() -> None:
+    assert CI.count("&configure-dashboard-apt") == 1
+    assert CI.count("*configure-dashboard-apt") == 1
+    assert (
+        'mirrors=/etc/apt/apt-mirrors.txt\n          if [ -f "$mirrors" ]; then' in CI
+    )
+    assert 'sudo install -m 0644 "$candidate" "$mirrors"' in CI
+    assert 'cat "$mirrors"' in CI
+    assert "/etc/apt/apt.conf.d/99ci" in CI
+    assert 'Acquire::Retries "3";' in CI
+    assert 'Acquire::http::Timeout "20";' in CI
+    assert 'Acquire::https::Timeout "20";' in CI
+
+
+def test_ci_apt_mirror_priorities_handle_azure_and_other_layouts() -> None:
+    awk = shutil.which("awk")
+    if awk is None:
+        pytest.skip("awk is required to exercise the GitHub runner mirror script")
+
+    azure = "https://azure.archive.ubuntu.com/ubuntu\tpriority:17  "
+    archive = "https://archive.ubuntu.com/ubuntu/\tpriority:21"
+    security = "https://security.ubuntu.com/ubuntu/\tpriority:38"
+    mirrors = f"# Ubuntu mirrors\n{azure}\n{archive}\n{security}\n"
+
+    def rewrite(input_text: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - Run the checked-in mirror script.
+            [awk, "-f", str(APT_MIRROR_SCRIPT)],
+            input=input_text,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    updated = rewrite(mirrors)
+    assert updated.returncode == 0
+    assert updated.stdout == (
+        "# Ubuntu mirrors\n"
+        "https://azure.archive.ubuntu.com/ubuntu\tpriority:2\n"
+        "https://archive.ubuntu.com/ubuntu/\tpriority:1\n"
+        "https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+    )
+
+    aws = azure.replace("azure.archive", "us-west-2.ec2.archive")
+    for other in (
+        mirrors.replace(azure, aws),
+        mirrors.replace(azure, azure + "\n" + azure),
+    ):
+        skipped = rewrite(other)
+        assert skipped.returncode == 1
+        assert skipped.stdout == ""
 
 
 def test_ci_and_release_run_static_quality_gates_once_via_pre_commit() -> None:
@@ -71,7 +147,13 @@ def test_ci_builds_and_tests_the_persistent_dashboard_in_a_browser() -> None:
     assert "node-version-file: .node-version" in job
     assert 'NEXT_TELEMETRY_DISABLED: "1"' in job
     assert "npm ci" in job
-    assert "npx playwright install --with-deps chromium" in job
+    assert "      - &configure-dashboard-apt\n" in job
+    assert job.count("playwright install --with-deps chromium") == 1
+    assert (
+        "- name: Install the pinned Chromium browser\n"
+        "        timeout-minutes: 5\n"
+        "        run: npx --no playwright install --with-deps chromium --only-shell\n"
+    ) in job
     assert "npm run build:web:source" in job
     assert "python3 tools/build_web_runtime.py --check" in job
     assert "npx playwright test -c apps/web/playwright.config.ts" in job
@@ -84,7 +166,14 @@ def test_ci_opens_generated_dashboards_in_an_offline_browser() -> None:
 
     assert "persist-credentials: false" in job
     assert "uv sync --locked --all-groups --all-extras" in job
-    assert "uv run playwright install --with-deps chromium" in job
+    assert "      - *configure-dashboard-apt\n" in job
+    assert job.count("playwright install --with-deps chromium") == 1
+    install = "uv run --no-sync playwright install --with-deps chromium --only-shell"
+    assert (
+        "- name: Install the pinned Chromium browser\n"
+        "        timeout-minutes: 5\n"
+        f"        run: {install}\n"
+    ) in job
     assert 'CLI_CONSUMPTION_BROWSER_GATE: "1"' in job
     assert "uv run pytest tests/test_offline_dashboard.py" in job
 

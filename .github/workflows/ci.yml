@@ -31,6 +31,7 @@ jobs:
 
   persistent-dashboard:
     name: persistent dashboard
+    # G1L-893: keep browser jobs on 24.04 after slow APT installs on ubuntu-latest.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -44,28 +45,31 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Read the locked Playwright version
-        id: playwright
+      - &configure-dashboard-apt
+        name: Configure APT for Chromium
         run: |
-          version="$(node -p 'require("playwright/package.json").version')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Cache Chromium binaries
-        id: chromium-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Prefer the Ubuntu archive mirror
-        run: |
-          sudo sed -i -E '/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1$/priority:4/' /etc/apt/apt-mirrors.txt
-      - name: Install Chromium system dependencies
-        if: steps.chromium-cache.outputs.cache-hit == 'true'
-        timeout-minutes: 5
-        run: npx --no playwright install-deps chromium
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [ -f "$mirrors" ]; then
+            candidate="$(mktemp)"
+            trap 'rm -f "$candidate"' EXIT
+            if awk -f .github/scripts/prefer-ubuntu-archive.awk "$mirrors" > "$candidate" && ! cmp -s "$mirrors" "$candidate"; then
+              sudo install -m 0644 "$candidate" "$mirrors"
+              echo "Updated Ubuntu mirror priorities."
+            else
+              echo "Ubuntu mirror priorities left as configured."
+            fi
+            cat "$mirrors"
+          else
+            echo "Ubuntu mirror list absent. Using the runner's APT sources."
+          fi
+          sudo tee /etc/apt/apt.conf.d/99ci > /dev/null <<'APT'
+          Acquire::Retries "3";
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          APT
       - name: Install the pinned Chromium browser
-        if: steps.chromium-cache.outputs.cache-hit != 'true'
         timeout-minutes: 5
-        run: npx playwright install --with-deps chromium
+        run: npx --no playwright install --with-deps chromium --only-shell
       - name: Build the authenticated dashboard
         run: npm run build:web:source
       - name: Verify the bundled dashboard runtime is current
@@ -114,6 +118,7 @@ jobs:
 
   offline-dashboard:
     name: offline dashboard
+    # G1L-893: keep browser jobs on 24.04 after slow APT installs on ubuntu-latest.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -125,28 +130,10 @@ jobs:
           enable-cache: true
           python-version: "3.14"
       - run: uv sync --locked --all-groups --all-extras
-      - name: Read the locked Playwright version
-        id: playwright
-        run: |
-          version="$(uv run --no-sync playwright --version)"
-          echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
-      - name: Cache Chromium binaries
-        id: chromium-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Prefer the Ubuntu archive mirror
-        run: |
-          sudo sed -i -E '/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1$/priority:4/' /etc/apt/apt-mirrors.txt
-      - name: Install Chromium system dependencies
-        if: steps.chromium-cache.outputs.cache-hit == 'true'
-        timeout-minutes: 5
-        run: uv run --no-sync playwright install-deps chromium
+      - *configure-dashboard-apt
       - name: Install the pinned Chromium browser
-        if: steps.chromium-cache.outputs.cache-hit != 'true'
         timeout-minutes: 5
-        run: uv run playwright install --with-deps chromium
+        run: uv run --no-sync playwright install --with-deps chromium --only-shell
       - name: Verify the generated dashboards offline
         env:
           CLI_CONSUMPTION_BROWSER_GATE: "1"

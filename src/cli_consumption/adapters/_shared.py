@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from cli_consumption.models import empty_tokens
 
@@ -33,6 +33,10 @@ SAFE_BASIC_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]*")
 
 class ProviderDataLimitError(RuntimeError):
     """A privacy-safe failure raised when provider input exceeds a hard limit."""
+
+
+class ProviderFileDisappearedError(ProviderDataLimitError):
+    """The provider removed the path while its descriptor was being verified."""
 
 
 class ProviderInputBudget:
@@ -311,54 +315,76 @@ def iter_bounded_jsonl_bytes(
     maximum_line: int = MAX_PROVIDER_JSONL_LINE_BYTES,
     maximum_file: int = MAX_PROVIDER_JSONL_BYTES,
 ) -> Iterator[bytes]:
-    active_budget = budget or ProviderInputBudget()
-    total = 0
     with _open_provider_file(path) as handle:
-        while True:
-            collection_remaining = active_budget.remaining_file_bytes()
-            file_remaining = max(0, maximum_file - total)
-            limit = min(maximum_line, file_remaining, collection_remaining)
-            line = handle.readline(limit + 1)
-            if not line:
-                break
-            total += len(line)
-            active_budget.file_data(len(line))
-            if len(line) > file_remaining:
-                raise ProviderDataLimitError("provider_file_too_large")
-            if len(line) > maximum_line:
-                raise ProviderDataLimitError("provider_line_too_large")
-            yield line
+        yield from iter_bounded_jsonl_stream(
+            handle, budget or ProviderInputBudget(), maximum_line, maximum_file
+        )
+
+
+def iter_bounded_jsonl_stream(
+    handle: IO[bytes],
+    budget: ProviderInputBudget,
+    maximum_line: int = MAX_PROVIDER_JSONL_LINE_BYTES,
+    maximum_file: int = MAX_PROVIDER_JSONL_BYTES,
+    *,
+    charge_reads: bool = True,
+) -> Iterator[bytes]:
+    total = 0
+    while True:
+        file_remaining = maximum_file - total
+        limit = min(maximum_line, file_remaining)
+        if charge_reads:
+            limit = min(limit, budget.remaining_file_bytes())
+        line = handle.readline(limit + 1)
+        if not line:
+            break
+        total += len(line)
+        if charge_reads:
+            budget.file_data(len(line))
+        if len(line) > file_remaining:
+            raise ProviderDataLimitError("provider_file_too_large")
+        if len(line) > maximum_line:
+            raise ProviderDataLimitError("provider_line_too_large")
+        yield line
 
 
 def _open_provider_descriptor(path: Path) -> int:
-    try:
-        before = path.stat(follow_symlinks=False)
-    except OSError:
-        raise
+    before = path.stat(follow_symlinks=False)
     if stat.S_ISLNK(before.st_mode):
         raise ProviderDataLimitError("provider_file_symlink_not_allowed")
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    nonblocking = getattr(os, "O_NONBLOCK", 0)
+    flags = (
+        os.O_RDONLY
+        | nonblocking
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         descriptor = os.open(path, flags)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise ProviderDataLimitError("provider_file_symlink_not_allowed") from None
         raise
-    metadata = os.fstat(descriptor)
-    if not stat.S_ISREG(metadata.st_mode):
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_type_not_allowed")
     try:
-        after = path.stat(follow_symlinks=False)
-    except OSError:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ProviderDataLimitError("provider_file_type_not_allowed")
+        identity = (metadata.st_dev, metadata.st_ino)
+        if (before.st_dev, before.st_ino) != identity:
+            raise ProviderDataLimitError("provider_file_source_changed")
+        try:
+            after = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            raise ProviderFileDisappearedError("provider_file_source_changed") from None
+        except OSError:
+            raise ProviderDataLimitError("provider_file_source_changed") from None
+        if (after.st_dev, after.st_ino) != identity:
+            raise ProviderDataLimitError("provider_file_source_changed")
+        if nonblocking:
+            os.set_blocking(descriptor, True)
+    except BaseException:
         os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_source_changed") from None
-    if (before.st_dev, before.st_ino) != (metadata.st_dev, metadata.st_ino) or (
-        after.st_dev,
-        after.st_ino,
-    ) != (metadata.st_dev, metadata.st_ino):
-        os.close(descriptor)
-        raise ProviderDataLimitError("provider_file_source_changed")
+        raise
     return descriptor
 
 

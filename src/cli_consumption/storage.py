@@ -16,9 +16,11 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    Select,
     String,
     Table,
     Text,
+    case,
     create_engine,
     delete,
     event,
@@ -30,9 +32,22 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    InstrumentedAttribute,
+    Mapped,
+    Session,
+    mapped_column,
+)
 from sqlalchemy.pool import NullPool
 
+from cli_consumption.copy_rank import (
+    COPY_EVIDENCE_FIELDS,
+    TURN_STATUS_RANK,
+    CopyRank,
+    copy_rank,
+    latest_turn_rank,
+)
 from cli_consumption.models import Snapshot, SnapshotPayload, SnapshotValidationError
 from cli_consumption.schema import upgrade_database
 from cli_consumption.timestamps import canonical_timestamp
@@ -441,6 +456,12 @@ def ingest_snapshot(
     )
     skipped = 0
     turns_by_conversation = _group(snapshot.turns)
+
+    def incoming_rank(record: dict[str, Any]) -> CopyRank:
+        return copy_rank(
+            record, latest_turn_rank(turns_by_conversation.get(record["id"], ()))
+        )
+
     calls_by_conversation = _group(snapshot.model_calls)
     tools_by_conversation = _group(snapshot.tool_calls)
     work_by_conversation = _group(snapshot.work_items)
@@ -465,13 +486,9 @@ def ingest_snapshot(
     richer_subagent_scopes: set[tuple[str, str]] = set()
     try:
         with Session(engine) as session, session.begin():
-            if (
-                child_owned
-                and snapshot.conversations
-                and engine.dialect.name == "postgresql"
-            ):
+            if snapshot.conversations and engine.dialect.name == "postgresql":
                 # Copies from different machines can race even before the
-                # child's first row exists. Serialize those writers across scopes.
+                # first conversation row exists. Serialize those writers across scopes.
                 # The rank lookup must take its snapshot after the lock is acquired.
                 session.connection(
                     execution_options={"isolation_level": "READ COMMITTED"}
@@ -504,7 +521,7 @@ def ingest_snapshot(
                     record = max(
                         copies,
                         key=lambda copy: (
-                            _incoming_rank(copy),
+                            incoming_rank(copy),
                             existing is not None
                             and copy["source_machine"] == existing.source_machine,
                         ),
@@ -519,36 +536,45 @@ def ingest_snapshot(
                     raise SnapshotValidationError()
                 conversation_id = existing.id if existing is not None else source_id
                 scope = (snapshot.provider, str(record["source_machine"]))
-                incoming_rank = _incoming_rank(record)
-                existing_rank = (
-                    (existing.event_count, existing.content_hash)
-                    if existing is not None
-                    else None
-                )
-                if existing_rank is not None and existing_rank > incoming_rank:
-                    stale_subagent_scopes.add(scope)
-                elif existing_rank is not None and existing_rank < incoming_rank:
-                    richer_subagent_scopes.add(scope)
-                if existing_rank is not None and existing_rank >= incoming_rank:
+                candidate_rank = incoming_rank(record)
+                existing_rank = None
+                if existing is not None:
+                    existing_rank = copy_rank(
+                        {
+                            **{
+                                field: getattr(existing, field)
+                                for field in COPY_EVIDENCE_FIELDS
+                            },
+                            "content_hash": existing.content_hash,
+                        }
+                    )
+                    if existing_rank[0] == candidate_rank[0]:
+                        turn_rank = (
+                            session.scalar(_last_turn_rank_for(existing.id)) or 0
+                        )
+                        existing_rank = (
+                            existing_rank[0],
+                            turn_rank,
+                            existing.content_hash,
+                        )
+                # Equal-count usage updates cannot authorize replacing a whole graph.
+                if not child_owned and existing is not None:
+                    if existing.event_count > record["event_count"]:
+                        stale_subagent_scopes.add(scope)
+                    elif existing.event_count < record["event_count"]:
+                        richer_subagent_scopes.add(scope)
+                if existing_rank is not None and existing_rank >= candidate_rank:
                     skipped += 1
-                    if existing is not None and existing_rank == incoming_rank:
-                        # An identical copy carries the same calls; it may fill
-                        # replicated-call keys that an older release left null.
+                    if existing is not None and existing_rank == candidate_rank:
                         _fill_missing_dedup_keys(
                             session,
                             existing.id,
                             calls_by_conversation.get(source_id, []),
                         )
-                    # Only an identical copy may repair a missing relationship; a
-                    # strictly older copy must not restore one that a richer copy
-                    # of its child removed.
-                    if (
-                        child_owned
-                        and existing is not None
-                        and existing_rank == incoming_rank
-                        and existing.source_machine == scope[1]
-                    ):
-                        child_copies[(scope[1], str(record["external_id"]))] = False
+                        # An equal-ranked copy can repair its missing relationship
+                        # only when it comes from the stored source machine.
+                        if child_owned and existing.source_machine == scope[1]:
+                            child_copies[(scope[1], str(record["external_id"]))] = False
                     continue
                 session.execute(
                     delete(ModelCall).where(
@@ -669,7 +695,7 @@ def _fill_missing_dedup_keys(
 ) -> None:
     """Set null keys of stored calls from an identical copy, never changing a key.
 
-    The same rank (event count and content hash) can still yield different calls,
+    Equal conversation ranks can still yield different calls,
     for example when Claude Code sidechain replays are filtered only once the parent
     session is collected. Keys are therefore filled only when every stored call
     matches the incoming call with the same ID on every normalized column.
@@ -713,8 +739,16 @@ def _subagents_owned_by_child(provider: str) -> bool:
     return spec is not None and spec.subagent_ownership == "child"
 
 
-def _incoming_rank(record: dict[str, Any]) -> tuple[int, str]:
-    return int(record["event_count"]), str(record["content_hash"])
+def _last_turn_rank_for(
+    conversation_id: str | InstrumentedAttribute[str],
+) -> Select[tuple[int]]:
+    score = case(TURN_STATUS_RANK, value=Turn.status, else_=0)
+    return (
+        select(score)
+        .where(Turn.conversation_id == conversation_id)
+        .order_by(Turn.started_at.desc().nulls_last(), score.desc())
+        .limit(1)
+    )
 
 
 def _stored_child(
@@ -728,7 +762,11 @@ def _stored_child(
             Conversation.external_id == external_id,
         )
         .order_by(
-            Conversation.event_count.desc(),
+            *(
+                getattr(Conversation, field).desc().nulls_last()
+                for field in COPY_EVIDENCE_FIELDS
+            ),
+            _last_turn_rank_for(Conversation.id).scalar_subquery().desc().nulls_last(),
             Conversation.content_hash.desc(),
             Conversation.id,
         )

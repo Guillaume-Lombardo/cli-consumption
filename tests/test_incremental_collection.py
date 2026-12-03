@@ -27,6 +27,7 @@ from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.amp import AmpAdapter
 from cli_consumption.adapters.base import CollectionBatch, IncrementalAdapter
 from cli_consumption.adapters.claude import ClaudeAdapter
+from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.adapters.continue_cli import ContinueAdapter
 from cli_consumption.adapters.gemini import GeminiAdapter
 from cli_consumption.adapters.pi import PiAdapter
@@ -513,6 +514,94 @@ def test_file_adapters_converge_duplicates_across_batches(
     assert "canary" not in str([batch.snapshot.to_dict() for batch in batches])
     with pytest.raises(ValueError, match="Missing"):
         list(adapter.collect_incrementally([("desktop", tmp_path / "missing")]))
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_losing_equal_count_copy_does_not_spend_retained_record_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rollout_factory, provider: str
+) -> None:
+    earlier, later = tmp_path / "earlier", tmp_path / "later"
+    if provider == "claude":
+        for home, session_id, short in (
+            (later, "shared", False),
+            (later, "other", False),
+            (earlier, "shared", True),
+        ):
+            records = _session_events(session_id, session_id)
+            records.append(
+                {"type": "system", "sessionId": session_id, "subtype": "compact"}
+                if short
+                else {"type": "system", "sessionId": session_id}
+            )
+            if short:
+                records[1]["timestamp"] = "2026-08-26T09:00:00.500Z"
+            _write_jsonl(home / "projects" / "project" / f"{session_id}.jsonl", records)
+        adapter = ClaudeAdapter()
+    else:
+        rollout_factory(later)
+        rollout_factory(later, "other")
+        path = rollout_factory(earlier)
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        records[-1] = {
+            "timestamp": "2026-08-25T10:00:03.750Z",
+            "type": "compacted",
+            "payload": {},
+        }
+        path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        adapter = CodexAdapter()
+    sources = [("later", later), ("earlier", earlier)]
+    expected = adapter.collect([sources[0]])
+    assert not expected.compaction_events
+    copy = adapter.collect([sources[1]])
+    assert len(copy.compaction_events) == 1
+    assert (
+        copy.conversations[0]["event_count"] == expected.conversations[0]["event_count"]
+    )
+    size = sum(
+        len(records)
+        for records in expected.to_dict().values()
+        if isinstance(records, list)
+    )
+    monkeypatch.setattr("cli_consumption.models.MAX_SNAPSHOT_RECORDS", size)
+    actual = adapter.collect(sources)
+    assert actual.duplicate_conversations == 1
+    assert actual.conversations == expected.conversations
+    assert not actual.compaction_events
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_equal_count_qwen_rewrite_converges_across_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    original = qwen_session(first)
+    updated = qwen_session(second)
+    records = [json.loads(line) for line in original.read_text().splitlines()]
+    records[2]["usageMetadata"]["promptTokenCount"] = 200
+    updated.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    sources = [("desktop", first), ("laptop", second)]
+    if reverse:
+        sources.reverse()
+    adapter = QwenAdapter()
+    module = __import__(adapter.__module__, fromlist=["_"])
+    monkeypatch.setattr(module, "INCREMENTAL_CANDIDATES_PER_BATCH", 1)
+    batches = list(adapter.collect_incrementally(sources))
+    assert len(batches) == 2
+    assert (
+        len({batch.snapshot.conversations[0]["event_count"] for batch in batches}) == 1
+    )
+    normal = create_database_engine(tmp_path / "normal.sqlite")
+    batched = create_database_engine(tmp_path / "batched.sqlite")
+    try:
+        ingest_snapshot(normal, adapter.collect(sources))
+        _ingest_batches(batched, batches)
+        assert _tables(normal) == _tables(batched)
+        assert read_table(batched, "conversations")[0]["input_tokens"] == 223
+        assert read_table(batched, "conversations")[0]["source_machine"] == "laptop"
+    finally:
+        normal.dispose()
+        batched.dispose()
 
 
 def _claude_sessions(home: Path, count: int) -> Path:

@@ -26,6 +26,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session is collected again. Upgrade the collector before clients.
 - Codex collection reads Zstandard-compressed session rollouts in both active and
   archived stores, with bounded decompression and deduplication across formats.
+- Copies with the same event count can refresh stored usage when they contain newer
+  activity or more complete counters, including settled OpenCode compactions.
 - Qwen Code counts reasoning tokens once when completion usage already includes them.
 - Claude Code subagent relationships survive transcript cleanup and are recorded as
   soon as their child conversations are collected, including in batches.

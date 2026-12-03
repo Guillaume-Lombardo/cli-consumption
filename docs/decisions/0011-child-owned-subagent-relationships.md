@@ -20,8 +20,8 @@ ingestion rules:
 1. A newly written child replaces all its previous relationships, including those
    from other source machines, with the relationships supplied for its new copy.
    A winning copy without a relationship removes the old one.
-2. A copy with the stored rank (event count and content hash) from the stored
-   source machine may fill a missing relationship. It cannot change an existing
+2. A copy with the [stored conversation rank](../architecture.md#storage)
+   from the stored source machine may fill a missing relationship. It cannot change an existing
    one. This can repair relationships lost by earlier versions.
 3. A stale copy or an edge without its child from the same machine cannot write
    a relationship. A child missing from the snapshot keeps its stored relationships.

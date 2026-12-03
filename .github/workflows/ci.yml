@@ -16,6 +16,7 @@ jobs:
   typescript-workspace:
     name: TypeScript workspace
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +31,9 @@ jobs:
 
   persistent-dashboard:
     name: persistent dashboard
-    runs-on: ubuntu-latest
+    # G1L-893: keep browser jobs on 24.04 after slow APT installs on ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
@@ -42,8 +45,31 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - &configure-dashboard-apt
+        name: Configure APT for Chromium
+        run: |
+          mirrors=/etc/apt/apt-mirrors.txt
+          if [ -f "$mirrors" ]; then
+            candidate="$(mktemp)"
+            trap 'rm -f "$candidate"' EXIT
+            if awk -f .github/scripts/prefer-ubuntu-archive.awk "$mirrors" > "$candidate" && ! cmp -s "$mirrors" "$candidate"; then
+              sudo install -m 0644 "$candidate" "$mirrors"
+              echo "Updated Ubuntu mirror priorities."
+            else
+              echo "Ubuntu mirror priorities left as configured."
+            fi
+            cat "$mirrors"
+          else
+            echo "Ubuntu mirror list absent. Using the runner's APT sources."
+          fi
+          sudo tee /etc/apt/apt.conf.d/99ci > /dev/null <<'APT'
+          Acquire::Retries "3";
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          APT
       - name: Install the pinned Chromium browser
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
+        run: npx --no playwright install --with-deps chromium --only-shell
       - name: Build the authenticated dashboard
         run: npm run build:web:source
       - name: Verify the bundled dashboard runtime is current
@@ -54,6 +80,7 @@ jobs:
   quality:
     name: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       TEST_POSTGRESQL_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/cli_consumption_test
     services:
@@ -91,7 +118,9 @@ jobs:
 
   offline-dashboard:
     name: offline dashboard
-    runs-on: ubuntu-latest
+    # G1L-893: keep browser jobs on 24.04 after slow APT installs on ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,8 +130,10 @@ jobs:
           enable-cache: true
           python-version: "3.14"
       - run: uv sync --locked --all-groups --all-extras
+      - *configure-dashboard-apt
       - name: Install the pinned Chromium browser
-        run: uv run playwright install --with-deps chromium
+        timeout-minutes: 5
+        run: uv run --no-sync playwright install --with-deps chromium --only-shell
       - name: Verify the generated dashboards offline
         env:
           CLI_CONSUMPTION_BROWSER_GATE: "1"
@@ -111,6 +142,7 @@ jobs:
   compatibility:
     name: compatibility
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     strategy:
@@ -131,6 +163,7 @@ jobs:
   minimum-server-stack:
     name: minimum-server-stack
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

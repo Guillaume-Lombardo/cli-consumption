@@ -634,6 +634,7 @@ collector never logs payloads or rejected values.
 | `metric_identities.value` for `user.email` | printable email, lowercased, keyed HMAC by default when opting in or plaintext in raw mode | same | same as the series |
 | `metric_identities.value` for `user.account_uuid` | account UUID, keyed HMAC or plaintext | same | same as the series |
 | `metric_identities.value` for `organization.id` | organization UUID, keyed HMAC or plaintext | same | same as the series |
+| `metric_write_budget.second`, `intervals`, `series` | server receipt time in epoch seconds and aggregate counts of newly inserted OTLP intervals and series | metrics writes | expired buckets are removed on the next metrics write |
 | `metric_retention.id`, `cutoff_ns` | fixed singleton and latest applied retention cutoff in epoch nanoseconds | metrics schema. The cutoff advances on `retention --apply` | until schema downgrade, to prevent late replay |
 
 The default `--otlp-identity off` drops identity attributes before inspecting

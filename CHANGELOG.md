@@ -12,7 +12,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the optional `otlp` extra. The collector stores bounded counters separately
   from conversations and reports an all-time token total that prefers collected
   files for matching sessions. OTLP activity counters stay separate from git
-  history counters. Identity storage defaults to off.
+  history counters. Identity storage defaults to off. The receiver limits new
+  rows per rolling minute and rejects stale intervals.
 
 - Collect content-free git commit counters (commits, added and deleted lines, files
   changed) from repositories selected with `--git-repo` or `--git-activity` on

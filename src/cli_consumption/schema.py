@@ -26,7 +26,13 @@ POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
 CURRENT_DATABASE_REVISION = "0015"
 TABLES_ADDED_IN_0015 = frozenset(
-    {"metric_series", "metric_identities", "metric_intervals", "metric_retention"}
+    {
+        "metric_series",
+        "metric_identities",
+        "metric_intervals",
+        "metric_retention",
+        "metric_write_budget",
+    }
 )
 TABLE_ADDED_IN_0013 = "git_commits"
 TABLE_ADDED_IN_0012 = "rate_limit_samples"
@@ -241,6 +247,7 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
         {"series_id", "start_ns", "delta_end_ns", "end_ns", "value", "baseline"}
     ),
     "metric_retention": frozenset({"id", "cutoff_ns"}),
+    "metric_write_budget": frozenset({"second", "intervals", "series"}),
     QUOTA_TABLE: frozenset(
         {"minute", "window", "observed_at", "used_percent", "resets_at"}
     ),

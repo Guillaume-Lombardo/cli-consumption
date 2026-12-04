@@ -386,6 +386,16 @@ class MetricRetention(Base):
     cutoff_ns: Mapped[int] = mapped_column(BigInteger)
 
 
+class MetricWriteBudget(Base):
+    __tablename__ = "metric_write_budget"
+
+    second: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    intervals: Mapped[int] = mapped_column(Integer)
+    series: Mapped[int] = mapped_column(Integer)
+
+
 class Subagent(Base):
     __tablename__ = "subagents"
 
@@ -496,6 +506,7 @@ SCHEMA_TABLES = {
     "metric_identities": MetricIdentity,
     "metric_intervals": MetricInterval,
     "metric_retention": MetricRetention,
+    "metric_write_budget": MetricWriteBudget,
 }
 
 

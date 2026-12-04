@@ -68,9 +68,16 @@ def upgrade() -> None:
         sa.CheckConstraint("id = 1", name="ck_metric_retention_singleton"),
     )
     op.bulk_insert(retention, [{"id": 1, "cutoff_ns": 0}])
+    op.create_table(
+        "metric_write_budget",
+        sa.Column("second", sa.BigInteger(), primary_key=True, autoincrement=False),
+        sa.Column("intervals", sa.Integer(), nullable=False),
+        sa.Column("series", sa.Integer(), nullable=False),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("metric_write_budget")
     op.drop_table("metric_retention")
     op.drop_index("ix_metric_intervals_end_ns", table_name="metric_intervals")
     op.drop_table("metric_intervals")

@@ -33,11 +33,13 @@ from cli_consumption.adapters.otlp import (
     METRICS,
     SERIES_ATTRIBUTES,
     SESSION_ATTRIBUTE,
+    TOKEN_KINDS,
     Instrument,
 )
 from cli_consumption.dashboard import _dashboard_snapshot
 from cli_consumption.otlp_storage import (
     MetricPoint,
+    MetricWriteLimit,
     metric_summary,
     session_fingerprint,
     store_points,
@@ -55,8 +57,19 @@ MAX_ATTRIBUTES = 32
 MAX_ATTRIBUTE_BYTES = 256
 MAX_CONCURRENT = 4
 BODY_TIMEOUT_SECONDS = 10.0
-MAX_VALUE = 10**12
 NANOSECOND = 10**9
+MAX_DELTA_DURATION_NS = 86400 * NANOSECOND
+MAX_POINT_AGE_NS = 30 * MAX_DELTA_DURATION_NS
+MAX_CLOCK_SKEW_NS = 300 * NANOSECOND
+# Values are in the persisted units. Cumulative runs may span many exports.
+VALUE_LIMITS = {
+    **dict.fromkeys(TOKEN_KINDS, (2_000_000, 100_000_000)),
+    "cost_microusd": (100_000_000, 5_000_000_000),
+    "active_time_ms": (86_400_000, 2_592_000_000),
+    "lines_added": (100_000, 10_000_000),
+    "lines_removed": (100_000, 10_000_000),
+}
+EVENT_LIMITS = (1_000, 100_000)
 IDENTITY_FIELDS = ("user.email", "user.account_uuid", "organization.id")
 _SERIES_LABEL = re.compile(r"[A-Za-z0-9._:/@+ -]{1,128}")
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+")
@@ -174,12 +187,16 @@ def _point(
     cumulative: bool,
     attributes: dict[str, str],
     identity: Identity,
-    latest_ns: int,
+    now_ns: int,
 ) -> MetricPoint:
+    start, end = point.start_time_unix_nano, point.time_unix_nano
     if (
         point.flags
-        or not 0 < point.start_time_unix_nano <= point.time_unix_nano <= latest_ns
-        or (not cumulative and point.start_time_unix_nano == point.time_unix_nano)
+        or not max(1, now_ns - MAX_POINT_AGE_NS)
+        <= start
+        <= end
+        <= now_ns + MAX_CLOCK_SKEW_NS
+        or (not cumulative and not 0 < end - start <= MAX_DELTA_DURATION_NS)
     ):
         raise InvalidMetrics
     session = attributes.get(SESSION_ATTRIBUTE[instrument.provider])
@@ -203,7 +220,8 @@ def _point(
             raise InvalidMetrics
         number = getattr(point, field)
     value = Decimal(str(number)) * instrument.scale
-    if not value.is_finite() or not 0 <= value <= MAX_VALUE:
+    limit = VALUE_LIMITS.get(kind, EVENT_LIMITS)[int(cumulative)]
+    if not value.is_finite() or not 0 <= value <= limit:
         raise InvalidMetrics
     if instrument.scale == 1 and value != int(value):
         raise InvalidMetrics
@@ -297,7 +315,7 @@ def _decode(
     points: list[MetricPoint] = []
     seen_series: set[str] = set()
     rejected = 0
-    latest_ns = time.time_ns() + 300 * NANOSECOND
+    now_ns = time.time_ns()
     for resource, scope, metric, shape, data, batch in batches:
         instrument = METRICS.get(metric.name)
         expected = "histogram" if instrument and instrument.histogram else "sum"
@@ -329,7 +347,7 @@ def _decode(
                     data.aggregation_temporality == 2,
                     _merge(common, _attributes(item.attributes, identity)),
                     identity,
-                    latest_ns,
+                    now_ns,
                 )
             except InvalidMetrics:
                 rejected += 1
@@ -346,6 +364,8 @@ def _decode(
 def _ingest(
     engine: Engine, body: bytes, content_type: str, encoding: str, identity: Identity
 ) -> int:
+    if len(body) > MAX_BYTES:
+        raise MetricLimit
     if encoding == "gzip":
         try:
             decoder = zlib.decompressobj(wbits=31)
@@ -358,6 +378,15 @@ def _ingest(
             raise InvalidMetrics
     points, rejected = _decode(body, content_type, identity)
     return rejected + (store_points(engine, points) if points else 0)
+
+
+async def _read_body(request: Request) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_BYTES:
+            raise MetricLimit
+        body.extend(chunk)
+    return bytes(body)
 
 
 def _content_type(headers: Headers) -> str:
@@ -404,13 +433,18 @@ def install_otlp_routes(
             raise HTTPException(503, "otlp_busy", headers=CACHE_HEADERS)
         async with slots:
             try:
-                body = await asyncio.wait_for(request.body(), BODY_TIMEOUT_SECONDS)
-            except TimeoutError:
-                raise HTTPException(408, "otlp_body_timeout") from None
-            try:
+                body = await asyncio.wait_for(_read_body(request), BODY_TIMEOUT_SECONDS)
                 rejected = await run_in_threadpool(
                     _ingest, engine, body, content_type, encoding, identity
                 )
+            except TimeoutError:
+                raise HTTPException(408, "otlp_body_timeout") from None
+            except MetricWriteLimit as error:
+                raise HTTPException(
+                    429 if error.code == "otlp_write_rate_exceeded" else 503,
+                    error.code,
+                    headers={"Retry-After": str(error.retry_after)},
+                ) from None
             except MetricLimit:
                 raise HTTPException(
                     413, "otlp_limit_exceeded", headers=CACHE_HEADERS

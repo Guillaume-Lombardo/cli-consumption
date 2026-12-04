@@ -361,6 +361,12 @@ class SafeExceptionBoundary:
                 await response(scope, receive, send)
 
 
+def _is_metrics_path(scope: Scope) -> bool:
+    path = scope.get("path")
+    root = scope.get("root_path", "")
+    return path == METRICS_PATH or path == root + METRICS_PATH
+
+
 class RequestSizeLimitMiddleware:
     """Reject oversized bodies even when Transfer-Encoding is chunked."""
 
@@ -384,7 +390,7 @@ class RequestSizeLimitMiddleware:
         path = str(scope.get("path", ""))
         maximum = (
             self.metrics_maximum
-            if path == METRICS_PATH and self.metrics_maximum is not None
+            if _is_metrics_path(scope) and self.metrics_maximum is not None
             else EXPORT_REQUEST_BYTES
             if path == "/api/v1/reporting/export"
             else REPORTING_REQUEST_BYTES
@@ -419,7 +425,7 @@ class RequestSizeLimitMiddleware:
             await self._reject(scope, receive, send)
 
     async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope.get("path") == METRICS_PATH and self.metrics_error is not None:
+        if _is_metrics_path(scope) and self.metrics_error is not None:
             response = self.metrics_error(scope, 413, "request_too_large", None)
             await response(scope, receive, send)
             return
@@ -489,7 +495,13 @@ def create_app(
     if metrics_token is not None:
         try:
             from cli_consumption import otlp
-        except ModuleNotFoundError:
+        except ModuleNotFoundError as error:
+            missing = error.name or ""
+            if missing not in {"google", "opentelemetry"} and not any(
+                missing == package or missing.startswith(package + ".")
+                for package in ("google.protobuf", "google.rpc", "opentelemetry.proto")
+            ):
+                raise
             raise MissingOptionalDependencyError(
                 "OTLP metrics require installing cli-consumption[otlp]."
             ) from None
@@ -519,7 +531,7 @@ def create_app(
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, error: StarletteHTTPException) -> Response:
-        if otlp is not None and request.url.path == METRICS_PATH:
+        if otlp is not None and _is_metrics_path(request.scope):
             return otlp.error_response(
                 request.scope,
                 error.status_code,
@@ -554,7 +566,7 @@ def create_app(
     @app.exception_handler(Exception)
     async def internal_error(request: Request, error: Exception) -> Response:
         headers = {"X-Request-ID": request.state.request_id}
-        if otlp is not None and request.url.path == METRICS_PATH:
+        if otlp is not None and _is_metrics_path(request.scope):
             return otlp.error_response(
                 request.scope,
                 500,

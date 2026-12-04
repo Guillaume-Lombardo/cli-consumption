@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
 import gzip
 import json
 import time
@@ -12,6 +13,7 @@ from secrets import token_urlsafe
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToJson
 from google.rpc.status_pb2 import Status
@@ -23,17 +25,18 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
     ExportMetricsServiceRequest,
     ExportMetricsServiceResponse,
 )
-from sqlalchemy import inspect, select, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session as DatabaseSession
 from storage_helpers import postgresql_engine
 
-from cli_consumption import otlp
+from cli_consumption import otlp, otlp_storage
 from cli_consumption.api import create_app
 from cli_consumption.retention import retain_before
 from cli_consumption.schema import downgrade_database, upgrade_database
 from cli_consumption.storage import (
     GitCommit,
+    MissingOptionalDependencyError,
     StatuslineQuotaObservation,
     create_database_engine,
 )
@@ -528,25 +531,61 @@ def test_bounds_reject_whole_batch(sqlite: Engine, client: TestClient, monkeypat
         )
 
 
-def test_database_limits_still_allow_retries(client: TestClient, monkeypatch):
-    from cli_consumption import otlp_storage
+def _post_error(
+    client: TestClient, message: ExportMetricsServiceRequest, status: int, code: str
+):
+    response = client.post(
+        "/v1/metrics", content=message.SerializeToString(), headers=METRICS | PROTO
+    )
+    assert response.status_code == status
+    assert Status.FromString(response.content).message == code
+    assert response.headers["retry-after"] == "61"
 
+
+def test_database_limits_still_allow_retries(client: TestClient, monkeypatch):
     monkeypatch.setattr(otlp_storage, "MAX_SERIES", 1)
     monkeypatch.setattr(otlp_storage, "MAX_INTERVALS", 2)
     first, _ = request(start=START, end=START + 1, cumulative=False)
     post(client, first)
-    post(client, request(session=OTHER)[0], rejected=1)
+    _post_error(client, request(session=OTHER)[0], 503, "otlp_storage_full")
     post(client, request(start=START + 1, end=START + 2, cumulative=False)[0])
-    post(
-        client, request(start=START + 2, end=START + 3, cumulative=False)[0], rejected=1
+    _post_error(
+        client,
+        request(start=START + 2, end=START + 3, cumulative=False)[0],
+        503,
+        "otlp_storage_full",
     )
     post(client, first)
     assert summary(client)["total_tokens"] == 14
 
 
-def test_cumulative_continuation_does_not_restore_expired_counts(
-    sqlite: Engine,
-    client: TestClient,
+@pytest.mark.parametrize(
+    "limit", ["MAX_NEW_SERIES_PER_WINDOW", "MAX_NEW_INTERVALS_PER_WINDOW"]
+)
+def test_rate_limit_preserves_prefix_and_allows_resume(
+    client: TestClient, monkeypatch, limit
+):
+    monkeypatch.setattr(otlp_storage, limit, 1)
+    clock = [180]
+    monkeypatch.setattr(otlp_storage, "time", lambda: clock[0])
+    first, _ = request(cumulative=False)
+    second, _ = request(session=OTHER, cumulative=False)
+    batch = ExportMetricsServiceRequest()
+    batch.resource_metrics.extend(first.resource_metrics)
+    batch.resource_metrics.extend(second.resource_metrics)
+    _post_error(client, batch, 429, "otlp_write_rate_exceeded")
+    assert summary(client)["total_tokens"] == 7
+    post(client, first)
+    clock[0] += 60
+    _post_error(client, second, 429, "otlp_write_rate_exceeded")
+    clock[0] += 1
+    post(client, batch)
+    assert summary(client)["total_tokens"] == 14
+    post(client, batch)
+
+
+def test_points_cannot_resume_before_retention_floor(
+    sqlite: Engine, client: TestClient
 ):
     second = 10**9
     start = (START // second) * second
@@ -554,10 +593,134 @@ def test_cumulative_continuation_does_not_restore_expired_counts(
     post(client, request(start=start, end=start + second, value=105)[0])
     assert summary(client)["total_tokens"] == 5
     retain_before(sqlite, datetime.fromtimestamp(start // second + 2, UTC), apply=True)
-    post(client, request(start=start, end=start + 3 * second, value=108)[0])
+    for cumulative in (True, False):
+        post(
+            client,
+            request(
+                start=start,
+                end=start + 3 * second,
+                value=108,
+                cumulative=cumulative,
+            )[0],
+            rejected=1,
+        )
     assert summary(client)["total_tokens"] == 0
-    post(client, request(start=start, end=start + 4 * second, value=112)[0])
+    post(client, request(start=start + 2 * second, end=start + 4 * second, value=4)[0])
     assert summary(client)["total_tokens"] == 4
+
+
+@pytest.mark.parametrize("cumulative,age", [(False, 86401), (True, 31 * 86400)])
+def test_points_reject_excess_duration_or_age(client, cumulative, age):
+    ancient, _ = request(start=START - age * 10**9, end=START, cumulative=cumulative)
+    response = client.post(
+        "/v1/metrics", content=ancient.SerializeToString(), headers=METRICS | PROTO
+    )
+    assert response.status_code == 400
+    assert summary(client)["total_tokens"] == 0
+
+
+@pytest.mark.parametrize(
+    "name,kind,cap",
+    [
+        ("claude_code.token.usage", "input", 2_000_000),
+        ("claude_code.cost.usage", "", 100),
+        ("claude_code.active_time.total", "", 86_400),
+        ("claude_code.lines_of_code.count", "added", 100_000),
+    ],
+)
+def test_delta_value_limits(client, name, kind, cap):
+    accepted, _ = request(name=name, kind=kind, value=cap, cumulative=False)
+    post(client, accepted)
+    excessive, _ = request(name=name, kind=kind, value=cap + 1, cumulative=False)
+    response = client.post(
+        "/v1/metrics", content=excessive.SerializeToString(), headers=METRICS | PROTO
+    )
+    assert response.status_code == 400
+
+
+def test_body_limit_under_mount(sqlite: Engine, monkeypatch):
+    monkeypatch.setattr(otlp, "MAX_BYTES", 32)
+    parent = FastAPI()
+    parent.mount("/collector", create_app(sqlite, metrics_token=METRICS_CREDENTIAL))
+    with TestClient(parent) as client:
+        response = client.post(
+            "/collector/v1/metrics",
+            content=iter([b"a" * 24, b"b" * 24]),
+            headers=METRICS | PROTO,
+        )
+    assert response.status_code == 413
+    assert response.headers["content-type"] == PROTO["Content-Type"]
+    assert Status.FromString(response.content).message == "request_too_large"
+    with pytest.raises(otlp.MetricLimit):
+        otlp._ingest(
+            sqlite, b"x" * 33, PROTO["Content-Type"], "identity", otlp.Identity()
+        )
+
+
+@pytest.mark.parametrize("missing", ["google.rpc", "unrelated_python_module"])
+def test_otlp_reports_only_missing_optional_modules(
+    sqlite: Engine, monkeypatch, missing
+):
+    original = builtins.__import__
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "cli_consumption" and fromlist and "otlp" in fromlist:
+            raise ModuleNotFoundError(name=missing)
+        return original(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    expected = (
+        MissingOptionalDependencyError
+        if missing == "google.rpc"
+        else ModuleNotFoundError
+    )
+    with pytest.raises(expected):
+        create_app(sqlite, metrics_token=METRICS_CREDENTIAL)
+
+
+def test_maximum_metric_batch_allows_concurrent_snapshot(
+    sqlite: Engine,
+    client: TestClient,
+    monkeypatch,
+):
+    from threading import Event
+
+    with sqlite.connect() as connection:
+        busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+    monkeypatch.setattr(otlp_storage, "MAX_NEW_INTERVALS_PER_WINDOW", otlp.MAX_POINTS)
+    message, _ = request(start=START, end=START + 1, cumulative=False)
+    metric = message.resource_metrics[0].scope_metrics[0].metrics[0]
+    for offset in range(1, otlp.MAX_POINTS):
+        point = metric.sum.data_points.add(
+            start_time_unix_nano=START + offset,
+            time_unix_nano=START + offset + 1,
+            as_int=1,
+        )
+        attribute(point, "type", "input")
+        attribute(point, "session.id", SESSION)
+    writer_started = Event()
+
+    def detect_lock(_conn, _cursor, statement, _params, _context, _executemany):
+        if statement.startswith("UPDATE metric_retention"):
+            writer_started.set()
+
+    event.listen(sqlite, "after_cursor_execute", detect_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(post, client, message)
+            assert writer_started.wait(5)
+            started = time.monotonic()
+            response = client.post(
+                "/api/v1/snapshots",
+                json={"schema_version": 7, "provider": "claude"},
+                headers={"Authorization": "Bearer synthetic-ingest"},
+            )
+            elapsed = time.monotonic() - started
+            assert response.status_code == 200, response.text
+            assert elapsed < busy_timeout / 1000
+            pending.result(timeout=15)
+    finally:
+        event.remove(sqlite, "after_cursor_execute", detect_lock)
 
 
 @pytest.mark.parametrize("cumulative", [False, True])

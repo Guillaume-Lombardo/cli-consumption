@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
+from time import time
 
 from sqlalchemy import case, delete, exists, func, select, update
 from sqlalchemy.engine import Connection, Engine
@@ -17,11 +18,23 @@ from cli_consumption.storage import (
     MetricInterval,
     MetricRetention,
     MetricSeries,
+    MetricWriteBudget,
 )
 from cli_consumption.usage_report import UsageQuery, aggregate_usage_on
 
 MAX_SERIES = 50_000
 MAX_INTERVALS = 1_000_000
+WRITE_WINDOW_SECONDS = 60
+MAX_NEW_INTERVALS_PER_WINDOW = 1024
+MAX_NEW_SERIES_PER_WINDOW = 128
+WRITE_BATCH_SIZE = 256
+
+
+class MetricWriteLimit(RuntimeError):
+    def __init__(self, code: str, retry_after: int) -> None:
+        super().__init__(code)
+        self.code = code
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +92,15 @@ def retain_metrics(session: Session, cutoff_ns: int) -> None:
 
 def store_points(engine: Engine, points: list[MetricPoint]) -> int:
     """Return the number of rejected points. Retries are successful no-ops."""
+    return sum(
+        _store_batch(engine, points[offset : offset + WRITE_BATCH_SIZE])
+        for offset in range(0, len(points), WRITE_BATCH_SIZE)
+    )
+
+
+def _store_batch(engine: Engine, points: list[MetricPoint]) -> int:
     rejected = 0
+    limit = None
     with Session(engine) as session, session.begin():
         floor = lock_metric_retention(session)
         series_count = (
@@ -88,8 +109,22 @@ def store_points(engine: Engine, points: list[MetricPoint]) -> int:
         interval_count = (
             session.scalar(select(func.count()).select_from(MetricInterval)) or 0
         )
+        second = int(time())
+        session.execute(
+            delete(MetricWriteBudget).where(
+                MetricWriteBudget.second < second - WRITE_WINDOW_SECONDS
+            )
+        )
+        subtotal = session.execute(
+            select(
+                func.sum(MetricWriteBudget.intervals),
+                func.sum(MetricWriteBudget.series),
+            )
+        ).one()
+        used_intervals, used_series = (int(value or 0) for value in subtotal)
+        new_intervals = new_series = 0
         for point in points:
-            if point.end_ns < floor:
+            if point.start_ns < floor:
                 rejected += 1
                 continue
             existing = session.get(MetricInterval, point.key)
@@ -137,14 +172,20 @@ def store_points(engine: Engine, points: list[MetricPoint]) -> int:
                 existing.end_ns = point.end_ns
                 existing.value = point.value
                 continue
-            if interval_count >= MAX_INTERVALS:
-                rejected += 1
-                continue
+            if interval_count + new_intervals >= MAX_INTERVALS:
+                limit = "otlp_storage_full"
+                break
+            if used_intervals + new_intervals >= MAX_NEW_INTERVALS_PER_WINDOW:
+                limit = "otlp_write_rate_exceeded"
+                break
             series = session.get(MetricSeries, point.series_id)
             if series is None:
-                if series_count >= MAX_SERIES:
-                    rejected += 1
-                    continue
+                if series_count + new_series >= MAX_SERIES:
+                    limit = "otlp_storage_full"
+                    break
+                if used_series + new_series >= MAX_NEW_SERIES_PER_WINDOW:
+                    limit = "otlp_write_rate_exceeded"
+                    break
                 session.add(
                     MetricSeries(
                         id=point.series_id,
@@ -159,7 +200,7 @@ def store_points(engine: Engine, points: list[MetricPoint]) -> int:
                     MetricIdentity(series_id=point.series_id, kind=kind, value=value)
                     for kind, value in point.identities
                 )
-                series_count += 1
+                new_series += 1
             session.add(
                 MetricInterval(
                     series_id=point.series_id,
@@ -167,12 +208,24 @@ def store_points(engine: Engine, points: list[MetricPoint]) -> int:
                     delta_end_ns=point.key[2],
                     end_ns=point.end_ns,
                     value=point.value,
-                    baseline=point.value
-                    if point.cumulative and (unknown_start or point.start_ns < floor)
-                    else None,
+                    baseline=point.value if unknown_start else None,
                 )
             )
-            interval_count += 1
+            new_intervals += 1
+        if new_intervals:
+            budget = session.get(MetricWriteBudget, second)
+            if budget is None:
+                session.add(
+                    MetricWriteBudget(
+                        second=second, intervals=new_intervals, series=new_series
+                    )
+                )
+            else:
+                budget.intervals += new_intervals
+                budget.series += new_series
+    if limit is not None:
+        # Keep the boundary bucket until a full minute after its latest write.
+        raise MetricWriteLimit(limit, WRITE_WINDOW_SECONDS + 1)
     return rejected
 
 

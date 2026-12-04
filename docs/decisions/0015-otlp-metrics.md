@@ -13,8 +13,8 @@ exemplars. Monotonic sums and these histogram sums have two storage rules:
   value or a newer decrease is rejected. A reset begins a new run with a new start.
   For an unknown-start reset, the zero-duration baseline contributes no tokens.
   The baseline is subtracted even when it arrives after a later observation.
-  If a run crosses the retention cutoff and its row was deleted, its first
-  observation after the cutoff sets a fresh baseline.
+  A run whose start falls before the retention cutoff or collector age limit
+  must restart before the collector accepts new observations.
 
 An identified stream (session or service instance) rejects distinct overlapping
 windows, including overlapping cumulative and delta exports. Native anonymous

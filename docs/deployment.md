@@ -251,7 +251,26 @@ log protections as the snapshot API. Keep authorization headers and request
 bodies out of proxy logs. The bound is 1 MiB both before and after gzip
 decompression, 2,048 points, 512 series per request and 32 attributes per
 attribute list. The database holds up to 50,000 series and 1,000,000 intervals.
-Schedule `retention --keep-days N --apply` before hitting those limits.
+The metrics credential shares a persisted budget of 1,024 new intervals and
+128 new series per rolling minute. The collector writes at most 256 points per
+transaction. Rate limits return 429 with `otlp_write_rate_exceeded`, and the
+global storage caps return 503 with `otlp_storage_full`. Both include `Retry-After`.
+An admitted prefix may already be committed. Retrying the same payload preserves
+deduplication and consumes budget only for new records.
+Schedule `retention --keep-days N --apply` before hitting the storage limits.
+
+Every interval must start at or after the retention cutoff and within the
+previous 30 days. Delta intervals may span at most 24 hours. An exporter with
+an older cumulative run needs to start a new run. These per-point ceilings
+apply before storing counters:
+
+| Counter | Delta | Cumulative |
+| --- | ---: | ---: |
+| Tokens | 2,000,000 | 100,000,000 |
+| Reported cost | USD 100 | USD 5,000 |
+| Active time | 24 hours | 30 days |
+| Lines added or removed | 100,000 | 10,000,000 |
+| Sessions, commits, pull requests, or edit decisions | 1,000 | 100,000 |
 Identity defaults to off. To opt in, use `--otlp-identity hmac` with
 `CLI_CONSUMPTION_IDENTITY_KEY`. Use `--otlp-identity raw` only if you require
 plaintext identifiers in SQL. See [field retention and identity](privacy.md#opentelemetry-metrics).
@@ -264,6 +283,52 @@ Unsupported content types get 415, malformed envelopes get 400, and bodies
 or batches exceeding limits get 413. A body that takes longer than ten seconds
 to arrive gets 408. Errors on the metrics route use the request's OTLP encoding.
 Logs and traces routes return 404.
+
+### Purge an affected OTLP period
+
+Block metrics traffic at the ingress and rotate the metrics credential if
+compromised. Take a database backup. Choose the half-open period
+`[from_ns, until_ns)` in Unix nanoseconds. Bind both integers as SQL parameters
+using your database client. The statements below select intervals whose
+**end** falls in that period. A cumulative row represents its entire run
+through that end.
+
+On SQLite, run `PRAGMA foreign_keys = ON` on the same connection before
+starting the transaction, so the identity cascade applies. Start a write
+transaction with `BEGIN IMMEDIATE` on SQLite or `BEGIN` on PostgreSQL and
+run the following inside it. Inspect the preview count before executing the
+deletion, and commit only after confirming the affected rows.
+
+```sql
+UPDATE metric_retention SET cutoff_ns = cutoff_ns WHERE id = 1;
+
+SELECT COUNT(*) FROM metric_intervals
+WHERE end_ns >= :from_ns AND end_ns < :until_ns;
+
+DELETE FROM metric_intervals
+WHERE end_ns >= :from_ns AND end_ns < :until_ns;
+
+DELETE FROM metric_series
+WHERE NOT EXISTS (
+    SELECT 1 FROM metric_intervals
+    WHERE metric_intervals.series_id = metric_series.id
+);
+```
+
+The series deletion cascades to its identity rows. Before restoring ingress,
+discard buffered deliveries from the affected period and restart exporters with
+fresh cumulative streams. To reject replays at the collector as well, advance
+the cutoff in the same transaction:
+
+```sql
+UPDATE metric_retention
+SET cutoff_ns = CASE WHEN cutoff_ns < :until_ns THEN :until_ns ELSE cutoff_ns END
+WHERE id = 1;
+```
+
+Advancing the cutoff rejects future deliveries for **all** starts earlier than
+`:until_ns`, including cumulative runs that cross it. This procedure operates
+only on OTLP tables. Resume ingress after checking the resulting summary.
 
 ### Claude Code
 

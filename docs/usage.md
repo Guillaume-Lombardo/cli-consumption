@@ -313,9 +313,9 @@ included, exceeds the threshold uses the tier prices for all its counters. Estim
 are never stored.
 
 A call stays unpriced, never priced at zero, when its model is unknown, its provider's
-token semantics are not `additive`, it has unattributed tokens, or one of its non-zero
-counters has no list price (for example a long-context call to a model whose
-long-context prices could not be verified). A row whose calls are all unpriced shows
+token semantics are not `additive`, it records no token at all, it has unattributed
+tokens, or one of its non-zero counters has no list price (for example a long-context
+call to a model whose long-context prices could not be verified). A row whose calls are all unpriced shows
 `n/a`; a row mixing priced and unpriced calls shows the priced subtotal and the
 `unpriced` note. Model names resolve case-insensitively through the bundled aliases;
 a routing prefix such as `anthropic/` is ignored when the full name is unknown.
@@ -356,7 +356,7 @@ Rates are per million tokens; `input` and `output` are required. `long_context.r
 is either `null`, which leaves calls above the threshold unpriced, or a rate object
 pricing exactly the same counters. Model IDs and aliases are lowercase. An override
 entry replaces the bundled model with the same ID and its bundled aliases; an override
-alias takes precedence over a bundled one. The currency must match the bundled
+alias takes precedence over a bundled alias but may not reuse a model ID. The currency must match the bundled
 currency. The JSON `pricing.override_version` and the terminal note show the override
 `version`.
 

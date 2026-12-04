@@ -302,7 +302,7 @@ def test_long_breakdown_labels_do_not_hide_numeric_columns(
     header = text.splitlines()[1]
 
     assert "  - mach" in text
-    assert all(column in header for column in ("Input", "Total", "Cache %"))
+    assert all(column in header for column in ("Total", "Cache %", "Est. cost"))
 
 
 def test_stacked_layout_breaks_values_at_separators(engine: Engine) -> None:

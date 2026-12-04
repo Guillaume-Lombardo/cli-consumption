@@ -289,8 +289,10 @@ def test_counters_without_a_list_price_void_the_call(
     assert bundled_pricing().call_cost(model, tokens) is None
 
 
-def test_zero_token_call_of_a_known_model_costs_zero() -> None:
-    assert bundled_pricing().call_cost("gpt-5", call()) == Decimal(0)
+def test_call_without_counted_tokens_is_unpriced() -> None:
+    # Adapters store absent usage as zero counters: never show it as a zero cost.
+    assert bundled_pricing().call_cost("gpt-5", call()) is None
+    assert bundled_pricing().call_cost("gpt-5", call(1)) == Decimal("0.00000125")
 
 
 # Overrides -------------------------------------------------------------------------
@@ -345,6 +347,23 @@ def test_override_alias_takes_precedence_over_a_bundled_alias(tmp_path: Path) ->
 
     assert table.call_cost("claude-opus-4-5-20251101", call(1_000_000)) == 7
     assert table.call_cost("claude-opus-4-5", call(1_000_000)) == 5
+
+
+@pytest.mark.parametrize("alias", ["gpt-5", "claude-opus-4-5"])
+def test_override_alias_cannot_shadow_a_canonical_model(
+    tmp_path: Path, alias: str
+) -> None:
+    path = write(
+        tmp_path / "prices.json",
+        override(
+            {"my-model": {"aliases": [alias], "rates": {"input": 1, "output": 1}}}
+        ),
+    )
+
+    with pytest.raises(PricingError) as error:
+        load_pricing(path)
+
+    assert error.value.code == "pricing_file_invalid"
 
 
 def test_long_context_override_without_rates_leaves_long_calls_unpriced(

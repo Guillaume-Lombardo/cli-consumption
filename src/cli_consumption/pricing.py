@@ -173,6 +173,9 @@ def price_call(price: ModelPrice, tokens: CallTokens) -> Decimal | None:
         return None
     if tokens.output != tokens.visible_output + tokens.reasoning:
         return None
+    if tokens.input == 0 and tokens.output == 0:
+        # Adapters store absent usage as zero counters: no measurement, no price.
+        return None
     one_hour = tokens.cache_write_1h or 0
     if one_hour < 0 or one_hour > tokens.cache_write:
         return None
@@ -227,8 +230,11 @@ def load_pricing(path: Path | str | None) -> PriceTable:
             for key in (replaced.id, *replaced.aliases):
                 if index.get(key) == replaced.id:
                     del index[key]
+    models.update(override.models)
     for model_id, price in override.models.items():
-        models[model_id] = price
+        if any(alias in models for alias in price.aliases):
+            # A local alias must not shadow the price of a canonical model.
+            raise PricingError("pricing_file_invalid")
         for key in (model_id, *price.aliases):
             index[key] = model_id
     return PriceTable(

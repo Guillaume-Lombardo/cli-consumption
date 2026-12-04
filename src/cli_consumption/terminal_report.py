@@ -53,7 +53,8 @@ _FLAG_LEGEND = {
     "partial": "partial: some activity comes from providers without token counters.",
     "unpriced": (
         "unpriced: some calls have no list price (unknown model, non-additive token "
-        "semantics, or uncountable tokens); Est. cost covers the priced calls only."
+        "semantics, or missing or uncountable tokens); Est. cost covers the priced "
+        "calls only."
     ),
 }
 _CENT = Decimal("0.01")
@@ -381,7 +382,8 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
     if unpriced:
         notes.append(
             "Est. cost n/a: no call could be priced (unknown model, non-additive "
-            "token semantics, or no call); this is not a zero value."
+            "token semantics, no recorded token, or no call); this is not a zero "
+            "value."
         )
     notes.extend(
         _FLAG_LEGEND[marker]
@@ -451,7 +453,7 @@ def _columns(report: UsageReport, period_header: str) -> list[_Column]:
             _Column("Convs", _count("conversations"), 4),
             _Column("Turns", _count("turns"), 8),
             _Column("Calls", _count("calls"), 3),
-            _Column("Est. cost", _cost, 9),
+            _Column("Est. cost", _cost, None),
             _Column(
                 "Notes",
                 lambda _, metrics, __: ",".join(_markers(metrics)),

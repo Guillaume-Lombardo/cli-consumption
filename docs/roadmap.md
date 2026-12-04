@@ -29,6 +29,9 @@ its acceptance criteria and validation are complete.
   indexable reporting and retention predicates
 - Authenticated persistent Next.js dashboard backed only by bounded FastAPI reporting,
   with exact-selection offline downloads and a self-contained React/Tailwind export
+- Terminal and JSON reports with an estimated cost at public API list prices from a
+  versioned, bundled price table, limited to additive token semantics
+  ([ADR 0008](decisions/0008-estimated-cost.md))
 
 ## Next provider increments
 
@@ -41,8 +44,8 @@ its acceptance criteria and validation are complete.
 
 ## Next product increments
 
-- Estimated cost at public API list prices from versioned, bundled pricing, limited to
-  additive token semantics ([ADR 0008](decisions/0008-estimated-cost.md))
+- Estimated cost in the dashboard, its share-safe profile, and exports
+  ([ADR 0008](decisions/0008-estimated-cost.md))
 - Terminal reports, quota windows, a Claude Code status line, and a read-only MCP
   server built on one shared aggregation layer
 - Optional, off-by-default user identity for team sources such as OpenTelemetry

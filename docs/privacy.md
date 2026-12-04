@@ -378,8 +378,19 @@ Detailed output discloses the same operational labels and timestamps as a detail
 dashboard. `quick` writes the default normalized database in the current directory
 and reports collection outcomes with the existing fixed provider messages and the
 same aggregate batch counters as `collect`, never source paths. Its automatic switch
-to bounded batches uses the collection path and limits described above. Token counters are usage metadata, not billing data, and no output
-contains a cost estimate.
+to bounded batches uses the collection path and limits described above. Token counters are usage metadata, not billing data.
+
+`report` and `quick` add an estimated cost at public API list prices to each row and
+total ([ADR 0008](decisions/0008-estimated-cost.md)). It is computed at read time from
+the model name and the already reported token counters of each call, never stored,
+and labelled in every human and JSON output as an estimate, not an invoice. The JSON
+adds only the amount, the priced and unpriced call counts, and the pricing currency,
+version, effective date, and override version; it adds no label, identifier, path, or
+timestamp, so share-safe output keeps its pseudonymized labels. A `--pricing` override
+file is read locally as untrusted input: bounded to 256 KiB, regular files only,
+strictly validated, and reduced to fixed error codes that never echo its path or
+content. Only its validated `version` string reaches the output. Pricing makes no
+network request.
 
 ## Public synthetic demo
 

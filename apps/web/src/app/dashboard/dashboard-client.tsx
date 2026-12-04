@@ -269,7 +269,7 @@ function MetricsView({
         <Metric label="Conversations" value={number(slice.conversations.length)} />
         <Metric
           label="Total tokens"
-          value={short(metrics.tokens)}
+          value={number(metrics.tokens)}
           help="Provider counters; not billing data."
         />
         <Metric
@@ -285,6 +285,7 @@ function MetricsView({
           label="Context pressure p95"
           value={formatPercent(metrics.pressureP95)}
         />
+        <Metric label="Model calls" value={number(slice.calls.length)} />
       </section>
     ),
     activity: (

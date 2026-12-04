@@ -459,7 +459,7 @@ def test_unified_summary_counts_complete_bounded_journal_records(
     snapshot = MistralVibeAdapter().collect([("local", tmp_path)])
     assert snapshot.conversations[0]["event_count"] == 8 + journal_records
     assert snapshot.conversations[0]["total_tokens"] == 125
-    assert snapshot.malformed_records == 0
+    assert snapshot.malformed_records == int(case == "symlink")
     assert CANARY not in json.dumps(snapshot.to_dict())
 
 

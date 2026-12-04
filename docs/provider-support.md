@@ -125,9 +125,10 @@ normalized-record limit, or contains a file over a per-file limit, unless
 `--no-incremental` is passed; `--incremental` forces batches. Each batch is collected
 with fresh aggregate budgets, keeps every conversation within one snapshot, and is
 subdivided only at an indivisible group boundary when an aggregate limit is reached.
-Per-file, per-line, file-identity, symlink, SQLite, and single-conversation limits are
-unchanged: a group holding a file over a per-file limit is skipped alone and counted
-as `oversized`, and `--strict` refuses that skip. Batches are formed per source, so duplicate copies in different batches
+Per-file, per-line, file-type, file-identity, symlink, SQLite, and
+single-conversation limits are unchanged: a group holding a file over a per-file
+limit is skipped alone and counted as `oversized`, and `--strict` refuses that skip.
+Batches are formed per source, so duplicate copies in different batches
 converge through the storage rank of event count then content hash. An adapter opts
 in only when its own duplicate ranking is exactly that storage rank; otherwise the
 stored winner could depend on where a batch boundary falls.

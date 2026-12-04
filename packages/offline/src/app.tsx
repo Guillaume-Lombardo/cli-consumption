@@ -207,7 +207,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         <Metric label="Conversations" value={number(slice.conversations.length)} />
         <Metric
           label="Total tokens"
-          value={short(metrics.tokens)}
+          value={number(metrics.tokens)}
           help="Local provider counters; not billing data."
         />
         <Metric label="Median tokens / turn" value={short(metrics.tokensPerTurn)} />
@@ -223,6 +223,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           label="Context pressure p95"
           value={formatPercent(metrics.pressureP95)}
         />
+        <Metric label="Model calls" value={number(slice.calls.length)} />
       </section>
     ),
     activity: (

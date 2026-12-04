@@ -15,6 +15,7 @@ from cli_consumption.adapters._incremental import (
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
 )
@@ -115,7 +116,11 @@ class QwenAdapter:
         selected: dict[str, tuple[ReadCandidateRank, _Candidate]] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
-            records, invalid, digest = _read_records(path, budget)
+            try:
+                records, invalid, digest = _read_records(path, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             session_id = _session_id(records)
             if session_id is None:

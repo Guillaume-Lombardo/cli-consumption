@@ -138,8 +138,9 @@ unauthenticated non-local bind through the CLI.
 
 Local parsing caps monolithic JSON files at 64 MiB, JSONL files at 256 MiB with an
 8 MiB per-line limit, 512 MiB of actual provider-file reads, and candidate discovery at
-10,000 entries per provider collection. JSON and JSONL descriptors refuse symlinks,
-verify file identity, and count bytes during reading. Untrusted provider SQLite inputs
+10,000 entries per provider collection. Provider files must be regular files and
+direct symlinks are refused. Readers verify the descriptor's type and identity
+before reading. Untrusted provider SQLite inputs
 share 512 MiB cumulatively across databases and active WAL, SHM, or rollback-journal
 sidecars, 250,000 selected rows, 8 MiB per structured field, and 256 MiB for structured
 fields. SQLite length preflights apply before values reach Python. Database and sidecar

@@ -187,9 +187,11 @@ uv run cli-consumption export --output reports \
   --since 2026-08-01 --until 2026-09-01
 ```
 
-Dates denote UTC calendar boundaries; timestamps must include a timezone. An included
-conversation retains its complete child graph. CSV rows use stable primary-key order,
-and spreadsheet formula prefixes in text cells receive a leading apostrophe.
+Dates denote UTC calendar boundaries and timestamps must include a timezone. A bounded
+CSV export retains every row of each overlapping conversation, so its call and token
+sums can include activity outside the window. Bounded terminal and dashboard totals
+apply the activity window described below. CSV rows use stable primary-key order, and
+spreadsheet formula prefixes in text cells receive a leading apostrophe.
 
 Dashboard generation preflights at 250,000 rows and 128 MiB of selected scalar values;
 the final HTML is capped at 128 MiB. Narrow large databases with `--since` and
@@ -238,23 +240,22 @@ any timestamp appears in an `undated` row. With `--by model`, token and call sub
 add up to their period, while turns and conversations that used several models appear
 under each of them.
 
-Token selection is identical to the dashboard for the same window and filters, and an
-automated cross-check runs the dashboard calculations against the report:
+For all history, `report`, `quick`, and the dashboard (offline or backed by the read
+API) use the same call rows as `model_calls.csv` for their call and token totals.
+Each stored call contributes its recorded usage once, including calls from open turns,
+subagents, and calls without a timestamp or turn. Replica ownership is determined
+across the entire database before applying filters, as specified by
+[ADR 0010](decisions/0010-replicated-model-call-deduplication.md). Subagent relationship
+counters and stored turn or conversation counters describe those rows themselves.
 
-- Calls from `additive` providers count when they have a timestamp inside the window
-  and belong to no turn or to a completed or aborted turn that starts inside it.
-- Counters from `conversation-aggregate` and `context-snapshot` providers have no
-  per-call time. They count when their conversation has a start or end timestamp; a
-  conversation without either is excluded, as in the dashboard, unless the selection
-  contains no timestamp at all (including ingestion runs). Period views attribute
-  these counters to their conversation's period and flag the row as `agg` or `snap`.
-- Without `--since` and `--until`, a conversation without any timestamp is counted
-  only when it has a turn, a counted call, or a tool call, again unless the selection
-  contains no timestamp at all. A provider whose token semantics are
-`unavailable` contributes conversation, turn, and call counts, but its token cells
-show `n/a`, never `0`; a row mixing it with measured providers is flagged `partial`.
-Token counters are local usage metadata, not billing data, and the report contains no
-cost estimate.
+With an activity window, timed calls need a timestamp inside it. When a call belongs
+to a turn, the turn must also match the window. Turn status does not affect call or
+token totals. Conversation-aggregate and context-snapshot calls follow the selected
+conversation. Period views attribute these counters to that conversation's period and
+flag the row as `agg` or `snap`; undated calls without a period appear under `undated`.
+Providers with unavailable token data contribute activity counts. Their terminal token
+cells show `n/a`, and a row mixing unavailable and measured usage is flagged `partial`.
+Token counters are local usage metadata, not billing data.
 
 The table fits the terminal width. When it is too narrow, numbers are abbreviated and
 less essential columns are hidden and listed below the table. Colors are used only on

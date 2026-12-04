@@ -644,13 +644,15 @@ def test_adversarial_archive_layouts_stay_within_existing_limits(
     assert sorted(id_ for batch in batches for id_ in _ids(batch.snapshot)) == expected
     assert sum(batch.snapshot.malformed_records for batch in batches) == 2
 
-    # A symlinked rollout file aborts collection, as it does under sessions/.
+    # A symlinked rollout file counts as malformed, as it does under sessions/.
     linked = archive / _file_name("linked-file")
     linked.symlink_to(outside / _file_name("outside"))
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        _collect(home)
-    with pytest.raises(ProviderDataLimitError, match="symlink"):
-        list(CodexAdapter().collect_incrementally([("desktop", home)]))
+    snapshot = _collect(home)
+    batches = list(CodexAdapter().collect_incrementally([("desktop", home)]))
+    assert _ids(snapshot) == expected
+    assert snapshot.malformed_records == 3
+    assert sorted(id_ for batch in batches for id_ in _ids(batch.snapshot)) == expected
+    assert sum(batch.snapshot.malformed_records for batch in batches) == 3
     linked.unlink()
 
     # Oversized archived files and lines keep the per-file and per-line limits in

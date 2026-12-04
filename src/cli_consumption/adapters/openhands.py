@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
+    provider_file_present,
     read_bounded_bytes,
 )
 from cli_consumption.adapters._shared import (
@@ -309,7 +311,7 @@ def _read_conversation(
     path: Path, machine: str, budget: ProviderInputBudget
 ) -> tuple[_Conversation | None, int]:
     base_path = path / "base_state.json"
-    if not base_path.is_file():
+    if not provider_file_present(base_path):
         return None, 0
     digest = hashlib.sha256()
     try:
@@ -317,7 +319,7 @@ def _read_conversation(
         raw_base = read_bounded_bytes(base_path, budget)
         digest.update(raw_base)
         root = json.loads(raw_base)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, ProviderFileTypeError, json.JSONDecodeError, UnicodeDecodeError):
         return None, 1
     if not isinstance(root, dict):
         return None, 1
@@ -335,7 +337,12 @@ def _read_conversation(
                 digest.update(event_path.name.encode())
                 digest.update(raw_event)
                 event = json.loads(raw_event)
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            except (
+                OSError,
+                ProviderFileTypeError,
+                json.JSONDecodeError,
+                UnicodeDecodeError,
+            ):
                 malformed += 1
                 continue
             if not isinstance(event, dict) or not isinstance(event.get("kind"), str):

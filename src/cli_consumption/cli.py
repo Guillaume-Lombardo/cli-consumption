@@ -1026,7 +1026,7 @@ def export_command(
         bool,
         typer.Option(
             "--csv/--no-csv",
-            help="Also write detailed normalized SQL tables as CSV files.",
+            help="Also write CSV tables with all rows of each selected conversation.",
         ),
     ] = False,
     share_safe: Annotated[
@@ -2262,7 +2262,9 @@ def _collection_inputs(
         matched_labels: set[str] = set()
         for candidate in ADAPTER_SPECS:
             matched = [
-                source for source in sources if has_provider_data(candidate, source[1])
+                source
+                for source in sources
+                if has_provider_data(candidate, source[1], for_collection=True)
             ]
             if matched:
                 matched_labels.update(label for label, _ in matched)
@@ -2279,7 +2281,7 @@ def _collection_inputs(
             sources = [
                 (machine, path)
                 for path in default_source_paths(candidate)
-                if has_provider_data(candidate, path)
+                if has_provider_data(candidate, path, for_collection=True)
             ]
             if sources:
                 inputs.append((candidate, sources))
@@ -2458,14 +2460,16 @@ def _parse_sources(
     if not values:
         paths = default_source_paths(spec)
         detected = [
-            (platform.node(), path) for path in paths if has_provider_data(spec, path)
+            (platform.node(), path)
+            for path in paths
+            if has_provider_data(spec, path, for_collection=True)
         ]
         if detected:
             return detected
         values = [f"{platform.node()}={paths[0]}"]
     result = _parse_source_values(values)
     for _, path in result:
-        if not has_provider_data(spec, path):
+        if not has_provider_data(spec, path, for_collection=True):
             expected = ", ".join(spec.markers)
             raise typer.BadParameter(
                 f"Missing provider data ({expected}) under: {path}"

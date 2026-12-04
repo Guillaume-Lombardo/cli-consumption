@@ -10,12 +10,14 @@ from typing import Any, TypeGuard
 
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
+    ProviderFileTypeError,
     ProviderInputBudget,
     add_tokens,
     basic_label,
     counter,
     digest_records,
     finish_turn,
+    glob_provider_files,
     iso,
     iter_bounded_jsonl_bytes,
     mapping,
@@ -108,7 +110,7 @@ def _read_session(
         raise ProviderDataLimitError("provider_directory_symlink_not_allowed")
     try:
         state = mapping(read_json(path, budget))
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ProviderFileTypeError, ValueError, RecursionError):
         state = {}
     session_id = _identifier(state.get("id"))
     custom = mapping(state.get("custom"))
@@ -126,7 +128,9 @@ def _read_session(
     )
     agents = mapping(state.get("agents"))
     agent_rows: dict[str, tuple[dict[str, Any], str]] = {}
-    for wire in budget.sorted_paths((path.parent / "agents").glob("*/wire.jsonl")):
+    for wire in budget.sorted_paths(
+        glob_provider_files(path.parent / "agents", "*/wire.jsonl")
+    ):
         if wire.parent.is_symlink() or wire.parents[1].is_symlink():
             raise ProviderDataLimitError("provider_directory_symlink_not_allowed")
         agent_id = _identifier(wire.parent.name)
@@ -331,6 +335,9 @@ def _read_agent(
                 )
                 result.compaction_events.append(row)
                 digest.append(row)
+    except ProviderFileTypeError:
+        result.malformed_records += 1
+        return None
     except OSError:
         raise ValueError("Could not read Kimi Code wire log") from None
 

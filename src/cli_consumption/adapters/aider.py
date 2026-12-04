@@ -15,8 +15,10 @@ from cli_consumption.adapters._shared import (
     SAFE_BASIC_LABEL as SAFE_LABEL,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
+    provider_file_present,
 )
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
@@ -51,9 +53,13 @@ class AiderAdapter:
         duplicates = malformed = 0
         for machine, home in sources:
             path = budget.candidate(home / "analytics.jsonl")
-            if not path.is_file():
+            if not provider_file_present(path):
                 raise ValueError(f"Missing Aider analytics log: {path}")
-            sessions, invalid = _read_sessions(path, budget)
+            try:
+                sessions, invalid = _read_sessions(path, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             for external_id, events, digest in sessions:
                 candidate = _Candidate(machine, external_id, events, digest)

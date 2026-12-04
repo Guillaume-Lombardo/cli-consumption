@@ -16,6 +16,7 @@ from cli_consumption.adapters._incremental import (
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     read_bounded_bytes,
 )
@@ -115,7 +116,11 @@ class AmpAdapter:
         selected: dict[str, _Thread] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
-            candidate, invalid = _read_thread(path, machine, budget)
+            try:
+                candidate, invalid = _read_thread(path, machine, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             if candidate is None:
                 continue

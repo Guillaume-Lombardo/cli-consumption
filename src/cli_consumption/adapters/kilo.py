@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
     open_provider_sqlite,
+    provider_file_present,
 )
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
@@ -83,9 +85,13 @@ class KiloAdapter:
         duplicates = malformed = 0
         for machine, home in sources:
             database = budget.candidate(home / "kilo.db")
-            if not database.is_file():
+            if not provider_file_present(database):
                 raise ValueError(f"Missing Kilo Code database: {database}")
-            conversations, invalid = _read_database(database, machine, budget)
+            try:
+                conversations, invalid = _read_database(database, machine, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             for candidate in conversations:
                 previous = selected.get(candidate.external_id)

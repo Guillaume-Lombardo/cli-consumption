@@ -16,6 +16,7 @@ from cli_consumption.adapters._incremental import (
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
 )
@@ -118,7 +119,11 @@ class PiAdapter:
         selected: dict[str, _Session] = {}
         duplicates = malformed = 0
         for machine, path in candidates:
-            candidate, invalid = _read_session(path, machine, budget)
+            try:
+                candidate, invalid = _read_session(path, machine, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             if candidate is None:
                 continue

@@ -23,8 +23,10 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
+    ProviderFileTypeError,
     ProviderInputBudget,
     iter_bounded_jsonl_bytes,
+    provider_file_present,
     read_bounded_bytes,
 )
 from cli_consumption.adapters._shared import (
@@ -173,7 +175,13 @@ class ClaudeAdapter:
             return True
 
         for item in sessions:
-            events, content_hash, session_id, invalid = _load_events(item.path, budget)
+            try:
+                events, content_hash, session_id, invalid = _load_events(
+                    item.path, budget
+                )
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             rank = (len(events), content_hash)
             if not could_win(session_id, rank[0]):
@@ -196,7 +204,13 @@ class ClaudeAdapter:
             selected[session_id] = (rank, records, None)
 
         for item in agents:
-            events, content_hash, session_id, invalid = _load_events(item.path, budget)
+            try:
+                events, content_hash, session_id, invalid = _load_events(
+                    item.path, budget
+                )
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
             malformed += invalid
             if item.parent is None and not any(
                 _label(event.get("sessionId"), 512) for event in events
@@ -229,13 +243,18 @@ class ClaudeAdapter:
             del events
             if not choose(external_id, records, edge_count=1):
                 continue
+            try:
+                role = _agent_role(item.path, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                role = "unspecified"
             edge = _subagent_edge(
                 self.name,
                 item.machine,
                 session_id,
                 external_id,
                 records,
-                _agent_role(item.path, budget),
+                role,
             )
             selected[external_id] = (rank, records, edge)
         return selected, duplicates, malformed
@@ -544,7 +563,12 @@ def _transcript_groups(
             raise ProviderDataLimitError("provider_incremental_listing_limit_exceeded")
         for path in paths:
             item = _classify(machine, projects, path)
-            key, parent = _identity(item)
+            try:
+                key, parent = _identity(item)
+            except ProviderFileTypeError:
+                # The batch still processes this isolated candidate so a refusal is
+                # counted and the type is checked again at the actual read.
+                key, parent = None, None
             if key is not None and parent is not None:
                 roots[find(key)] = find(parent)
             members.append((index, path, item, key))
@@ -710,7 +734,7 @@ def _replays(event: dict[str, Any], parent_messages: set[str]) -> bool:
 
 def _agent_role(path: Path, budget: ProviderInputBudget) -> str:
     metadata = path.with_name(f"{path.stem}.meta.json")
-    if not budget.candidate(metadata).is_file():
+    if not provider_file_present(budget.candidate(metadata)):
         return "unspecified"
     try:
         value = json.loads(

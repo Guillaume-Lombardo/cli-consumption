@@ -19,6 +19,12 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Align all-history terminal, dashboard, and model-call CSV totals, including tokens
+  already recorded in open turns and calls with no timestamp.
+
+- Skip non-regular provider files, including FIFOs and direct symlinks, so regular
+  files can still be collected.
+
 - `sync` and `snapshot create` read large provider stores in bounded, restart-safe
   batches like `collect`, instead of failing with `provider_limit_exceeded`. `sync`
   keeps each request within the collector's advertised size; `snapshot create` writes

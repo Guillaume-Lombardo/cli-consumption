@@ -36,9 +36,40 @@ const fixture = JSON.parse(
 ) as { cases: CrosscheckCase[] };
 
 describe("terminal usage report cross-check", () => {
+  it("keeps dateless calls out of an explicit date range", () => {
+    const example = fixture.cases.find((testCase) => testCase.name === "all-dateless")!;
+    const calculations = createDashboardCalculations(example.dataset);
+    for (const dates of [{ from: "2026-08-03" }, { to: "2026-08-04" }]) {
+      const range = calculations.rangeFor("custom", dates);
+      const slice = calculations.selectSlice({ ...example.dashboardFilter, range });
+
+      expect(range).not.toBeNull();
+      expect(slice.calls).toHaveLength(0);
+      expect(calculations.metrics(slice).tokens).toBe(0);
+    }
+  });
+
+  it("counts dateless calls without adding turns to model latency metrics", () => {
+    const example = fixture.cases.find((testCase) => testCase.name === "total-parity")!;
+    const calculations = createDashboardCalculations(example.dataset);
+    const slice = calculations.selectSlice({
+      ...example.dashboardFilter,
+      model: "claude-a",
+      range: calculations.rangeFor("all"),
+    });
+
+    expect(slice.calls).toHaveLength(example.expected.calls);
+    expect(calculations.metrics(slice)).toMatchObject({
+      durationP50: 1000,
+      tokens: example.expected.totalTokens,
+      turns: 2,
+    });
+  });
+
   it("covers every token semantic and filter shape", () => {
     expect(fixture.cases.map((testCase) => testCase.name)).toEqual([
       "all-activity",
+      "total-parity",
       "utc-window",
       "intraday-window-provider",
       "until-only-window",

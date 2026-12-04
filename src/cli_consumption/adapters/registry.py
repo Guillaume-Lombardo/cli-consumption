@@ -9,7 +9,7 @@ from cli_consumption.adapters._incremental import (
     MAX_INCREMENTAL_BATCHES,
     is_batchable_limit,
 )
-from cli_consumption.adapters._shared import ProviderDataLimitError
+from cli_consumption.adapters._shared import ProviderDataLimitError, glob_provider_files
 from cli_consumption.adapters.aider import AiderAdapter
 from cli_consumption.adapters.amazon_q import AmazonQAdapter
 from cli_consumption.adapters.amp import AmpAdapter
@@ -503,12 +503,20 @@ def default_source_paths(
     return tuple(dict.fromkeys(paths))
 
 
-def has_provider_data(spec: AdapterSpec, path: Path) -> bool:
+def has_provider_data(
+    spec: AdapterSpec, path: Path, *, for_collection: bool = False
+) -> bool:
     """Return whether a source contains any of the provider's detection markers."""
-    return any(
-        any(path.glob(marker)) if "*" in marker else (path / marker).exists()
-        for marker in spec.markers
-    )
+    for marker in spec.markers:
+        if for_collection and (Path(marker).suffix or Path(marker).name == "CURRENT"):
+            if any(glob_provider_files(path, marker)):
+                return True
+        elif "*" in marker:
+            if any(path.glob(marker)):
+                return True
+        elif (path / marker).exists():
+            return True
+    return False
 
 
 def diagnose_provider(

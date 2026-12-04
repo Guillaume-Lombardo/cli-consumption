@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     add_tokens,
     digest_records,
@@ -76,7 +77,12 @@ def _read_messages(
     for path in budget.sorted_paths(directory.glob("*.json")):
         try:
             value = read_json(path, budget)
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        except (
+            OSError,
+            ProviderFileTypeError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ):
             malformed += 1
             continue
         if (

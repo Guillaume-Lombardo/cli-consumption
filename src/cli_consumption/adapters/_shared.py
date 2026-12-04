@@ -39,6 +39,10 @@ class ProviderFileDisappearedError(ProviderDataLimitError):
     """The provider removed the path while its descriptor was being verified."""
 
 
+class ProviderFileTypeError(ProviderDataLimitError):
+    """A provider candidate is a symlink or another non-regular file."""
+
+
 class ProviderInputBudget:
     """Bound untrusted discovery and SQLite work across one collection."""
 
@@ -348,10 +352,44 @@ def iter_bounded_jsonl_stream(
         yield line
 
 
+def provider_file_present(path: Path) -> bool:
+    """Distinguish a missing candidate from an entry the reader must validate."""
+    try:
+        path.lstat()
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return False
+        raise
+    return True
+
+
+def glob_provider_files(root: Path, pattern: str) -> Iterator[Path]:
+    """Include dangling file links even on Python versions that follow literal tails."""
+    directory, _, filename = pattern.rpartition("/")
+    if any(wildcard in filename for wildcard in "*?["):
+        yield from root.glob(pattern)
+        return
+    for parent in root.glob(directory) if directory else (root,):
+        path = parent / filename
+        try:
+            present = provider_file_present(path)
+        except PermissionError:
+            # Match pathlib's glob behavior for inaccessible candidates.
+            continue
+        if present:
+            yield path
+
+
+def _require_regular_file(metadata: os.stat_result) -> None:
+    if stat.S_ISLNK(metadata.st_mode):
+        raise ProviderFileTypeError("provider_file_symlink_not_allowed")
+    if not stat.S_ISREG(metadata.st_mode):
+        raise ProviderFileTypeError("provider_file_type_not_allowed")
+
+
 def _open_provider_descriptor(path: Path) -> int:
     before = path.stat(follow_symlinks=False)
-    if stat.S_ISLNK(before.st_mode):
-        raise ProviderDataLimitError("provider_file_symlink_not_allowed")
+    _require_regular_file(before)
     nonblocking = getattr(os, "O_NONBLOCK", 0)
     flags = (
         os.O_RDONLY
@@ -363,12 +401,11 @@ def _open_provider_descriptor(path: Path) -> int:
         descriptor = os.open(path, flags)
     except OSError as error:
         if error.errno == errno.ELOOP:
-            raise ProviderDataLimitError("provider_file_symlink_not_allowed") from None
+            raise ProviderFileTypeError("provider_file_symlink_not_allowed") from None
         raise
     try:
         metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise ProviderDataLimitError("provider_file_type_not_allowed")
+        _require_regular_file(metadata)
         identity = (metadata.st_dev, metadata.st_ino)
         if (before.st_dev, before.st_ino) != identity:
             raise ProviderDataLimitError("provider_file_source_changed")
@@ -426,11 +463,10 @@ def open_provider_sqlite(
     connection: sqlite3.Connection | None = None
     try:
         for candidate in _sqlite_paths(path):
-            if candidate != path and not candidate.exists():
+            if candidate != path and not provider_file_present(candidate):
                 continue
-            item = _hold_sqlite_file(candidate)
-            held[candidate] = item
-            budget.sqlite_files(item.charged_size)
+            held[candidate] = _hold_sqlite_file(candidate)
+        budget.sqlite_files(sum(item.charged_size for item in held.values()))
         connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
         connection.execute("PRAGMA trusted_schema=OFF")
         connection.execute("PRAGMA query_only=ON")
@@ -441,7 +477,7 @@ def open_provider_sqlite(
         raise ProviderDataLimitError("provider_sqlite_field_too_large") from None
     finally:
         try:
-            if held:
+            if connection is not None:
                 _verify_sqlite_files(path, held, budget)
         finally:
             if connection is not None:
@@ -456,7 +492,7 @@ def _verify_sqlite_files(
     for candidate in _sqlite_paths(path):
         item = held.get(candidate)
         if item is None:
-            if candidate != path and candidate.exists():
+            if candidate != path and provider_file_present(candidate):
                 item = _hold_sqlite_file(candidate)
                 held[candidate] = item
                 budget.sqlite_files(item.charged_size)

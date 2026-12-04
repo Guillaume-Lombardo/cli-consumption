@@ -12,8 +12,10 @@ from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
 from cli_consumption.adapters._shared import (
+    ProviderFileTypeError,
     ProviderInputBudget,
     basic_label,
+    glob_provider_files,
     iter_bounded_jsonl_bytes,
 )
 from cli_consumption.adapters._shared import (
@@ -57,8 +59,14 @@ class CopilotAdapter:
                 raise ValueError(
                     f"Missing GitHub Copilot CLI session-state directory: {sessions}"
                 )
-            for path in budget.sorted_paths(sessions.glob("*/events.jsonl")):
-                events, session_id, invalid, digest = _read_events(path, budget)
+            for path in budget.sorted_paths(
+                glob_provider_files(sessions, "*/events.jsonl")
+            ):
+                try:
+                    events, session_id, invalid, digest = _read_events(path, budget)
+                except ProviderFileTypeError:
+                    malformed += 1
+                    continue
                 malformed += invalid
                 if session_id is None:
                     malformed += 1

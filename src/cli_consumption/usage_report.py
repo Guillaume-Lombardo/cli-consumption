@@ -5,15 +5,11 @@ breakdown aggregates. It never renders text and never reads provider files, so t
 terminal report, a status line, a read-only MCP server, or budget checks can reuse
 it unchanged.
 
-Token selection mirrors the dashboard calculation contract
-(``packages/analytics``): a model call from a provider with ``additive`` token
-semantics counts only when it has a timestamp inside the window and belongs to no
-turn or to a closed (completed or aborted) turn inside the window. Calls from
-``conversation-aggregate`` and ``context-snapshot`` providers count once their
-conversation is selected; they have no honest per-call time attribution, so period
-views attribute them to the conversation's period and flag the row. Providers with
-``unavailable`` token semantics contribute activity counts but never token values.
-Token counters are local usage metadata, not billing data.
+All-history totals count each deduplicated model call and its measured tokens,
+including calls from open turns and undated calls. With a time window, timed calls
+and their turns must start inside the window, while aggregate counters follow the
+selected conversation. Providers with ``unavailable`` token semantics contribute
+activity counts. Token counters are local usage metadata, not billing data.
 """
 
 from __future__ import annotations
@@ -49,7 +45,6 @@ REPORT_SCHEMA_VERSION = 1
 BILLING_NOTICE = "Token counters are local usage metadata, not billing data."
 UNAVAILABLE = "unavailable"
 UNTIMED_SEMANTICS = ("conversation-aggregate", "context-snapshot")
-CLOSED_TURN_STATUSES = frozenset({"completed", "aborted"})
 _TOKEN_COLUMNS = (
     ("input", "input_tokens"),
     ("cache_read", "cached_input_tokens"),
@@ -397,8 +392,6 @@ class _Aggregation:
             self.until = (
                 None if window.until is None else canonical_timestamp(window.until)
             )
-        # Whether the dashboard has an analytical range; set by ``run``.
-        self.has_range = window.bounded
         self.selected = (
             report_statement(connection, "conversations", window, filters=query.filters)
             .order_by(None)
@@ -437,18 +430,6 @@ class _Aggregation:
         if not self.untimed_providers:
             return false()
         return self.selected.c.provider.in_(self.untimed_providers)
-
-    def _untimed_admitted(self) -> Any:
-        """Untimed counters need a dated conversation once a range exists."""
-        if not self.has_range:
-            return self._untimed()
-        return and_(
-            self._untimed(),
-            or_(
-                self.selected.c.started_at.is_not(None),
-                self.selected.c.ended_at.is_not(None),
-            ),
-        )
 
     def _has_dates(self) -> bool:
         """Return whether the dashboard dataset would contain any timestamp."""
@@ -492,18 +473,33 @@ class _Aggregation:
             ),
         )
 
-    def _candidate_call(self, call: Any) -> Any:
+    def _candidate_call(self, call: Any, *, for_turn: bool = False) -> Any:
         """Calls matching the model filter and the window (dashboard step one)."""
-        timed = and_(
-            not_(self._untimed()),
-            call.c.timestamp.is_not(None),
-            *self._bounded(call.c.timestamp),
-        )
-        return and_(
-            call.c.id.not_in(self.replica_ids),
-            self._model_condition(call),
-            or_(self._untimed_admitted(), timed),
-        )
+        conditions = [call.c.id.not_in(self.replica_ids), self._model_condition(call)]
+        if self.query.window.bounded or for_turn:
+            untimed = self._untimed()
+            admitted = untimed
+            if self.has_range:
+                # Undated aggregate calls count in all-history totals without
+                # attributing model activity to their turns in a dated range.
+                admitted = and_(
+                    untimed,
+                    or_(
+                        self.selected.c.started_at.is_not(None),
+                        self.selected.c.ended_at.is_not(None),
+                    ),
+                )
+            conditions.append(
+                or_(
+                    admitted,
+                    and_(
+                        not_(untimed),
+                        call.c.timestamp.is_not(None),
+                        *self._bounded(call.c.timestamp),
+                    ),
+                )
+            )
+        return and_(*conditions)
 
     def _selected_call(self, call: Any, turn: Any) -> Any:
         """Candidate calls whose turn, when present, is inside the window."""
@@ -646,7 +642,9 @@ class _Aggregation:
         source = turn.join(selected, selected.c.id == turn.c.conversation_id)
         conditions: list[Any] = [self._turn_in_window(turn.c.started_at)]
         call = ModelCall.__table__.alias("turn_call")
-        candidate = and_(call.c.turn_id == turn.c.id, self._candidate_call(call))
+        candidate = and_(
+            call.c.turn_id == turn.c.id, self._candidate_call(call, for_turn=True)
+        )
         if self.query.filters.models:
             conditions.append(exists(select(1).where(candidate)))
         for row in self._stream(
@@ -667,7 +665,10 @@ class _Aggregation:
                 .select_from(
                     call.join(selected, selected.c.id == call.c.conversation_id)
                 )
-                .where(call.c.turn_id.is_not(None), self._candidate_call(call))
+                .where(
+                    call.c.turn_id.is_not(None),
+                    self._candidate_call(call, for_turn=True),
+                )
                 .distinct()
                 .subquery("turn_models")
             )
@@ -699,8 +700,6 @@ class _Aggregation:
                 selected.c.source_machine,
                 selected.c.started_at,
                 selected.c.ended_at,
-                turn.c.id.label("turn_key"),
-                turn.c.status.label("turn_status"),
             )
             .select_from(
                 call.join(selected, selected.c.id == call.c.conversation_id).outerjoin(
@@ -719,11 +718,6 @@ class _Aggregation:
                 period = self._conversation_period(row["started_at"], row["ended_at"])
             else:
                 period = self._period_key(row["timestamp"])
-            counted = semantics != UNAVAILABLE and (
-                untimed
-                or row["turn_key"] is None
-                or row["turn_status"] in CLOSED_TURN_STATUSES
-            )
             targets = [self.totals, self._period(period)]
             if breakdown is Breakdown.MODEL:
                 targets.append(self._detail(period, self._model_label(row["model"])))
@@ -732,7 +726,7 @@ class _Aggregation:
             for accumulator in targets:
                 accumulator.calls += 1
                 accumulator.semantics.add(semantics)
-                if counted:
+                if semantics != UNAVAILABLE:
                     tokens = accumulator.tokens
                     for index, (_, column) in enumerate(_TOKEN_COLUMNS):
                         tokens[index] += int(row[column])

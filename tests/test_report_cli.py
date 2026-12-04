@@ -70,7 +70,7 @@ def test_report_prints_plain_tables_without_collecting(
 
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[0].startswith("Daily usage, timezone UTC")
-    assert "92,505" in result.stdout
+    assert "171,282" in result.stdout
     assert "\x1b" not in result.stdout
     assert _ingestion_runs(database) == runs
     _assert_private(result.output, database)
@@ -478,7 +478,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
         "claude",
         "codex",
     ]
-    assert result["report"]["totals"]["calls"] == 5
+    assert result["report"]["totals"]["calls"] == 6
     _assert_private(text.output + payload.output, database)
 
 
@@ -765,19 +765,15 @@ def test_quick_switches_to_bounded_batches_on_aggregate_overrun(
 def test_quick_keeps_other_providers_after_a_failed_batch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rollout_factory
 ) -> None:
-    from test_claude_adapter import _agent_events, _write_jsonl
-    from test_incremental_collection import _claude_sessions, _session_events
+    from test_incremental_collection import _claude_sessions, _late_agent_metadata_limit
 
     claude_home = _claude_sessions(tmp_path / "PRIVATE_PATH_CANARY" / "claude", 2)
-    project = claude_home / "projects" / "p"
-    _write_jsonl(project / "z.jsonl", _session_events("z", "m-z"))
-    nested = project / "z" / "subagents"
-    _write_jsonl(nested / "agent-a.jsonl", _agent_events("a", "m-a", session_id="z"))
-    target = tmp_path / "outside.meta.json"
-    target.write_text(json.dumps({"agentType": "Explore"}), encoding="utf-8")
-    (nested / "agent-a.meta.json").symlink_to(target)
+    _late_agent_metadata_limit(claude_home, monkeypatch)
     codex_home = tmp_path / "PRIVATE_PATH_CANARY" / "codex"
-    rollout_factory(codex_home)
+    rollout_factory(codex_home).write_bytes(
+        b'{"timestamp":"2026-08-25T10:00:00Z","type":"session_meta",'
+        b'"payload":{"id":"codex-1"}}\n'
+    )
     _quick_providers(monkeypatch, {"claude": claude_home, "codex": codex_home})
     monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 3)
     monkeypatch.setattr(

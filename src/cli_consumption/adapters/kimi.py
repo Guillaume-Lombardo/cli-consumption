@@ -96,7 +96,7 @@ class KimiAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selector = CopySelector(self.name)
+        selector = CopySelector()
         malformed = 0
         for machine, (kind, path) in candidates:
             if kind == "state":

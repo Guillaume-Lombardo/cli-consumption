@@ -9,6 +9,7 @@ reproduce would make batched and whole collections disagree.
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -26,6 +27,7 @@ from test_kimi_adapter import _code_fixture as kimi_code_session
 from test_kimi_adapter import _fixture as kimi_wire_session
 from test_kimi_adapter import _usage as kimi_usage
 from test_kimi_adapter import _write_code_wire
+from test_mistral_vibe_adapter import publish_unified_projection
 from test_mistral_vibe_adapter import session as vibe_session
 from test_mistral_vibe_adapter import unified_session as vibe_unified_session
 from test_openhands_adapter import conversation as openhands_conversation
@@ -375,6 +377,10 @@ def test_batches_converge_with_one_collection(
         )
     assert {batch.snapshot.provider for batch in batches} == {unit.provider}
     assert sum(batch.oversized_groups for batch in batches) == 0
+    # Losing copies count their malformed records wherever they fall.
+    assert whole.malformed_records == sum(
+        batch.snapshot.malformed_records for batch in batches
+    )
     single = create_database_engine(tmp_path / "single.sqlite")
     batched = create_database_engine(tmp_path / "batched.sqlite")
     try:
@@ -723,6 +729,119 @@ def test_kimi_code_child_relationship_follows_the_winning_child_copy(
         engine.dispose()
 
 
+def _kimi_code_copies(root: Path, states: list[dict[str, Any]]) -> Path:
+    """Copies of one Kimi Code session with identical wires and edited states."""
+    template = kimi_code_session(root / "template")
+    home = root / "home"
+    for index, state in enumerate(states):
+        target = home / "sessions" / "work-key" / f"session_kimi-1{'-copy' * index}"
+        shutil.copytree(template, target)
+        path = target / "state.json"
+        path.write_text(
+            json.dumps({**json.loads(path.read_text()), **state}), encoding="utf-8"
+        )
+    return home
+
+
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_kimi_code_equal_copy_fills_a_missing_relationship(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_size: int
+) -> None:
+    orphan = {"agents": {"main": {"type": "main"}}}
+    sources = [("desktop", _kimi_code_copies(tmp_path, [orphan, {}]))]
+    adapter = KimiAdapter()
+    whole = adapter.collect(sources)
+    monkeypatch.setattr(kimi_module, "INCREMENTAL_CANDIDATES_PER_BATCH", batch_size)
+    batches = list(adapter.collect_incrementally(sources))
+
+    assert [edge["child_thread_id"] for edge in whole.subagents] == [
+        "code:kimi-1:agent:worker"
+    ]
+    single = create_database_engine(tmp_path / "single.sqlite")
+    batched = create_database_engine(tmp_path / "batched.sqlite")
+    try:
+        ingest_snapshot(single, whole)
+        _ingest_batches(batched, batches)
+        assert _tables(batched) == _tables(single)
+        runs = len(read_table(single, "ingestion_runs"))
+        for batch in batches:
+            replay = ingest_snapshot(single, batch.snapshot, record_unchanged=False)
+            assert replay.written == 0
+        # The equal copy adds no relationship either, so no run is recorded.
+        assert len(read_table(single, "ingestion_runs")) == runs
+    finally:
+        single.dispose()
+        batched.dispose()
+
+
+def test_kimi_code_copies_differing_by_project_converge_in_any_order(
+    tmp_path: Path,
+) -> None:
+    home = _kimi_code_copies(tmp_path, [{"cwd": "/work/alpha"}, {"cwd": "/work/beta"}])
+    mappings = [("alpha", "/work/alpha"), ("beta", "/work/beta")]
+    first = home / "sessions" / "work-key" / "session_kimi-1"
+    second = tmp_path / "second" / "sessions" / "work-key" / "session_kimi-1"
+    second.parent.mkdir(parents=True)
+    first.with_name("session_kimi-1-copy").rename(second)
+    projects = []
+    for sources in (
+        [("desktop", home), ("desktop", tmp_path / "second")],
+        [("desktop", tmp_path / "second"), ("desktop", home)],
+    ):
+        snapshot = KimiAdapter().collect(sources, project_mappings=mappings)
+        projects.append({row["project"] for row in snapshot.conversations})
+    assert projects[0] == projects[1]
+    assert len(projects[0]) == 1
+
+
+def _vibe_journal_session(home: Path, session_id: str, records: int) -> None:
+    directory = vibe_unified_session(home, session_id)
+    summary_path = directory / "listing-summary.json"
+    summary = json.loads(summary_path.read_text())
+    entry = summary["entry"]
+    pointer = publish_unified_projection(
+        directory, 7, 125, entry["session"], entry["metadata"]
+    )
+    journal = directory / "journal" / "0000000000000008.jsonl"
+    journal.parent.mkdir()
+    journal.write_text("".join(f'{{"sequence": {n}}}\n' for n in range(records)))
+    entry["key"] = {
+        "current_sha256": pointer,
+        "journal_path": "journal/0000000000000008.jsonl",
+        "journal_size": journal.stat().st_size,
+    }
+    summary_path.write_text(json.dumps(summary))
+
+
+def test_vibe_journal_prefix_over_the_aggregate_budget_splits_the_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    for session_id in ("journal-a", "journal-b"):
+        _vibe_journal_session(home, session_id, 20)
+    sources = [("desktop", home)]
+    reference = MistralVibeAdapter().collect(sources)
+    counts = [row["event_count"] for row in reference.conversations]
+    assert counts == [counts[0]] * 2
+    assert counts[0] > 20
+    journal = home / "logs/session/unified/journal-a/journal/0000000000000008.jsonl"
+    # Enough for one session, not for both: the journal prefix of the second
+    # exhausts the aggregate budget instead of reading as an empty journal.
+    largest = sum(
+        path.stat().st_size for path in journal.parents[1].rglob("*") if path.is_file()
+    )
+    monkeypatch.setattr(
+        "cli_consumption.adapters._shared.MAX_PROVIDER_READ_BYTES", largest
+    )
+    with pytest.raises(ProviderDataLimitError, match="provider_read_limit_exceeded"):
+        MistralVibeAdapter().collect(sources)
+    batches = list(MistralVibeAdapter().collect_incrementally(sources))
+    assert len(batches) == 2
+    assert [
+        row["event_count"] for batch in batches for row in batch.snapshot.conversations
+    ] == counts
+
+
 def test_copilot_chain_is_never_split_between_batches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -776,7 +895,7 @@ def _invalid() -> Snapshot:
 def test_copy_selector_defers_too_large_copies_and_bounds_selected_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    selector = CopySelector("grok")
+    selector = CopySelector()
     selector.offer("a", 2, lambda: _fragment("a", 2))
     # Fewer events: never normalized.
     selector.offer("a", 1, _too_large)
@@ -797,7 +916,7 @@ def test_copy_selector_defers_too_large_copies_and_bounds_selected_records(
         selector.offer("c", 5, lambda: _fragment("c", 4))
 
     monkeypatch.setattr("cli_consumption.models.MAX_SNAPSHOT_RECORDS", 2)
-    bounded = CopySelector("grok")
+    bounded = CopySelector()
     bounded.offer("a", 1, lambda: _fragment("a", 1))
     # A losing equal-count copy spends nothing; a replacement only its difference.
     bounded.offer("a", 1, lambda: _fragment("a", 1, tokens=-1))
@@ -805,3 +924,27 @@ def test_copy_selector_defers_too_large_copies_and_bounds_selected_records(
     bounded.offer("b", 1, lambda: _fragment("b", 1))
     with pytest.raises(SnapshotValidationError, match="snapshot_too_large"):
         bounded.offer("c", 1, lambda: _fragment("c", 1))
+
+
+def test_copy_selector_counts_every_copy_and_fills_equal_relationships() -> None:
+    selector = CopySelector()
+    poorer = _fragment("a", 1)
+    poorer.malformed_records = 2
+    selector.offer("a", 1, lambda: poorer)
+    richer = _fragment("a", 2)
+    richer.malformed_records = 1
+    selector.offer("a", 2, lambda: richer)
+    # Fewer events still count their malformed records, as a separate batch would.
+    selector.offer("a", 1, lambda: poorer)
+    equal = _fragment("a", 2)
+    equal.subagents.append({"child_thread_id": "a"})
+    selector.offer("a", 2, lambda: equal)
+    other = _fragment("a", 2)
+    other.subagents.append({"child_thread_id": "other"})
+    selector.offer("a", 2, lambda: other)
+    merged = Snapshot(provider="grok")
+    selector.merge_into(merged)
+    assert merged.malformed_records == 5
+    assert merged.conversations == richer.conversations
+    # Only a missing relationship is filled; the first one is never replaced.
+    assert merged.subagents == [{"child_thread_id": "a"}]

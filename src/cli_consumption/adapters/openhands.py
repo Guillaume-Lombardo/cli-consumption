@@ -120,7 +120,7 @@ class OpenHandsAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selector = CopySelector(self.name)
+        selector = CopySelector()
         malformed = 0
         for machine, path in candidates:
             if not path.is_dir():

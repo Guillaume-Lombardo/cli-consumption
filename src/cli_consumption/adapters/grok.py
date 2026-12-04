@@ -41,7 +41,6 @@ ABORTED_REASONS = {"cancelled", "error"}
 @dataclass(slots=True)
 class _Candidate:
     machine: str
-    directory: Path
     summary: dict[str, Any]
     external_id: str
     record_count: int
@@ -107,7 +106,7 @@ class GrokAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selector = CopySelector(self.name)
+        selector = CopySelector()
         malformed = 0
         for machine, path in candidates:
             summary = _read_object(path, budget)
@@ -134,7 +133,6 @@ class GrokAdapter:
             digest.update(event_digest.encode())
             candidate = _Candidate(
                 machine=machine,
-                directory=path.parent,
                 summary=summary,
                 external_id=external_id,
                 record_count=len(updates) + len(events),

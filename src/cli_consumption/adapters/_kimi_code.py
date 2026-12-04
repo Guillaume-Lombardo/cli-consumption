@@ -144,6 +144,11 @@ def _read_session(
                 source_machine=machine,
                 project=project_name,
                 project_source=project_source,
+                # The project comes from the state file, not the hashed wire, so
+                # copies that differ only by it must not tie in the copy rank.
+                content_hash=digest_records(
+                    (row["content_hash"], project_name, project_source)
+                ),
             )
             agent_rows[agent_id] = agent
             result.conversations.append(row)

@@ -13,6 +13,7 @@ from cli_consumption.adapters._incremental import (
     INCREMENTAL_CANDIDATES_PER_BATCH,
     bounded_sorted_paths,
     charge_candidates,
+    is_aggregate_limit,
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
@@ -115,7 +116,7 @@ class MistralVibeAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selector = CopySelector(self.name)
+        selector = CopySelector()
         malformed = 0
         for machine, session_path in candidates:
             # Legacy sessions sit directly under logs/session/, unified ones under
@@ -540,7 +541,12 @@ def _summary_journal_records(
         )
     except ProviderFileTypeError:
         raise
-    except (OSError, ProviderDataLimitError):
+    except ProviderDataLimitError as error:
+        # A smaller batch can read this prefix, so the batch is split instead.
+        if is_aggregate_limit(error):
+            raise
+        return 0
+    except OSError:
         return 0
 
 

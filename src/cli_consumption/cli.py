@@ -2287,11 +2287,12 @@ def serve(
     export_token = os.environ.get(export_token_env)
     layout_token = os.environ.get(layout_token_env) or None
     metrics_clients = _metrics_client_tokens(metrics_client or [], METRICS_CLIENT_LABEL)
-    metrics_token = (
-        None
-        if metrics_token_env in metrics_clients.env_names
-        else os.environ.get(metrics_token_env)
-    )
+    if metrics_token_env in metrics_clients.env_names:
+        # Removing such a client would silently re-enable its token as default.
+        raise typer.BadParameter(
+            "--metrics-client cannot use the single metrics token variable."
+        )
+    metrics_token = os.environ.get(metrics_token_env)
     if any(value == "" for value in (token, read_token, export_token, metrics_token)):
         raise typer.BadParameter(
             "Configured token environment variables must be non-empty."

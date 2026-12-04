@@ -462,9 +462,14 @@ def _metrics_clients(
     metrics_token: str | None, metrics_clients: Mapping[str, str] | None
 ) -> dict[str, str]:
     clients = dict(metrics_clients or {})
-    for label in clients:
+    for label, secret in clients.items():
         if not isinstance(label, str) or METRICS_CLIENT_LABEL.fullmatch(label) is None:
             raise ValueError("invalid metrics client label")
+        if not isinstance(secret, str):
+            # A named client without a token must not silently disable auth.
+            raise ValueError(
+                f"invalid API credential configuration for metrics client {label!r}"
+            )
     if metrics_token is not None:
         if DEFAULT_METRICS_CLIENT in clients:
             raise ValueError(
@@ -523,6 +528,9 @@ def _configured_credentials(
             )
         configured_values.add(credential)
         credentials.append(_Credential(_digest(key, credential), scopes, client))
+    if not configured_values.isdisjoint(metrics_clients):
+        # Labels are stored in SQL. A label equal to a token would store it.
+        raise ValueError("invalid API credential configuration")
     return key, credentials
 
 
@@ -775,6 +783,13 @@ def create_app(
     )
 
     if otlp is not None and identity is not None:
-        otlp.install_otlp_routes(app, engine, require_scopes, identity, reporting)
+        otlp.install_otlp_routes(
+            app,
+            engine,
+            require_scopes,
+            identity,
+            reporting,
+            sum("metrics" in item.scopes for item in credentials),
+        )
 
     return SafeExceptionBoundary(app)

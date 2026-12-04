@@ -289,8 +289,8 @@ option, or list the same pairs separated by spaces in
 `CLI_CONSUMPTION_METRICS_CLIENTS`. `ENV_VAR` names the environment variable
 that holds that client's token. The label is 1 to 32 lowercase letters,
 digits, `.`, `_`, or `-` and starts with a letter or digit. `default` is
-reserved for the single token. A client that names
-`CLI_CONSUMPTION_METRICS_TOKEN` itself replaces the `default` client.
+reserved for the single token, and a `--metrics-client` entry cannot name
+`CLI_CONSUMPTION_METRICS_TOKEN`.
 
 ```bash
 export CLI_CONSUMPTION_METRICS_LAPTOP="$(openssl rand -base64 32)"
@@ -301,7 +301,8 @@ cli-consumption serve \
 ```
 
 The collector accepts up to 32 metrics clients. Every token must be distinct
-from every other configured token, of any scope, and startup fails otherwise.
+from every other configured token, of any scope, and from every label. Startup
+fails otherwise.
 Startup errors name the label only, never the token or its variable. The
 collector compares a supplied token with every configured token in constant
 time.
@@ -313,6 +314,10 @@ affected. The global storage caps apply to all clients together and return
 503 with `otlp_storage_full`, without `Retry-After`, until retention or an
 operator frees capacity. The combined rate therefore grows with the number of
 clients, while total storage stays bounded.
+The collector processes four metrics requests at once. With several clients,
+each one may use two of them. A client with two requests in progress receives
+429 `otlp_busy` with `Retry-After: 10`. When all four are busy, any client
+receives 503 `otlp_busy`.
 An admitted prefix may already be committed. Retrying the same payload preserves
 deduplication and consumes budget only for new records. Replaying an
 observation that another client already stored succeeds without a charge.
@@ -326,7 +331,8 @@ client's exact series. See [ADR 0016](decisions/0016-otlp-client-budgets.md).
 To **rotate** a client token, add a new label with the new token, restart the
 collector, move the exporter to the new token, then remove the old label and
 restart again. To rotate the single token without interrupting exporters,
-first move it to a labelled client. To **revoke** a client, remove its `--metrics-client` entry
+add a labelled client with a new token, move the exporters to it, then unset
+`CLI_CONSUMPTION_METRICS_TOKEN`. To **revoke** a client, remove its `--metrics-client` entry
 (or unset `CLI_CONSUMPTION_METRICS_TOKEN` for `default`) and restart. The
 revoked token then receives 401, and its budget rows expire within a minute.
 Data cannot be purged per client because no client is recorded on series or

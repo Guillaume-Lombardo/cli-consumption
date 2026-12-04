@@ -2316,22 +2316,29 @@ def test_serve_passes_labelled_metrics_clients(monkeypatch) -> None:
 
 def test_serve_reads_metrics_clients_from_environment(monkeypatch) -> None:
     observed = _capture_serve(monkeypatch)
-    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", LEGACY_METRICS_VALUE)
-    monkeypatch.setenv(
-        "CLI_CONSUMPTION_METRICS_CLIENTS",
-        "laptop=CLI_CONSUMPTION_METRICS_TOKEN ci=CI_METRICS",
-    )
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_CLIENTS", "laptop=LAPTOP ci=CI_METRICS")
+    monkeypatch.setenv("LAPTOP", "laptop-value")
     monkeypatch.setenv("CI_METRICS", "ci-value")
 
     result = runner.invoke(app, ["serve"])
 
     assert result.exit_code == 0, result.output
-    # A client that names the single-token variable replaces the default client.
     assert observed["metrics_token"] is None
-    assert observed["metrics_clients"] == {
-        "laptop": LEGACY_METRICS_VALUE,
-        "ci": "ci-value",
-    }
+    assert observed["metrics_clients"] == {"laptop": "laptop-value", "ci": "ci-value"}
+
+
+def test_serve_refuses_a_client_on_the_single_token_variable(monkeypatch) -> None:
+    _capture_serve(monkeypatch)
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", "synthetic-canary-legacy")
+
+    result = runner.invoke(
+        app, ["serve", "--metrics-client", "laptop=CLI_CONSUMPTION_METRICS_TOKEN"]
+    )
+
+    assert result.exit_code == 2
+    output = normalized_cli_output(result.output)
+    assert "single metrics token" in output
+    assert "synthetic-canary" not in output
 
 
 def test_serve_single_metrics_token_is_unchanged(monkeypatch) -> None:

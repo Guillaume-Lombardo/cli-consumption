@@ -643,8 +643,9 @@ The default `--otlp-identity off` drops identity attributes before inspecting
 their values. HMAC mode uses a domain and field-specific HMAC-SHA-256 of the
 identity keyed by `CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes). This key
 and the bearer tokens are supplied to the process and never stored or logged.
-The process keeps only a keyed digest of each token, under a random key
-generated at startup. A client label links budget buckets to the operator's
+The authorization table keeps only a keyed digest of each token, under a random
+key generated at startup. The tokens stay in the process environment while
+`serve` runs. A client label links budget buckets to the operator's
 naming for a client. Series and intervals carry no client label.
 A pseudonym is linkable across observations under the same key. Raw mode stores
 personal identifiers. Changing the setting affects new series. Existing data follows the same

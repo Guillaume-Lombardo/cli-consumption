@@ -179,20 +179,19 @@ def _store_batch(engine: Engine, points: list[MetricPoint], client: str) -> int:
                 existing.end_ns = point.end_ns
                 existing.value = point.value
                 continue
-            if interval_count + new_intervals >= MAX_INTERVALS:
+            creates_series = session.get(MetricSeries, point.series_id) is None
+            # Shared storage caps take precedence over the client's own budget.
+            if interval_count + new_intervals >= MAX_INTERVALS or (
+                creates_series and series_count + new_series >= MAX_SERIES
+            ):
                 limit = "otlp_storage_full"
                 break
-            if used_intervals + new_intervals >= MAX_NEW_INTERVALS_PER_WINDOW:
+            if used_intervals + new_intervals >= MAX_NEW_INTERVALS_PER_WINDOW or (
+                creates_series and used_series + new_series >= MAX_NEW_SERIES_PER_WINDOW
+            ):
                 limit = "otlp_write_rate_exceeded"
                 break
-            series = session.get(MetricSeries, point.series_id)
-            if series is None:
-                if series_count + new_series >= MAX_SERIES:
-                    limit = "otlp_storage_full"
-                    break
-                if used_series + new_series >= MAX_NEW_SERIES_PER_WINDOW:
-                    limit = "otlp_write_rate_exceeded"
-                    break
+            if creates_series:
                 session.add(
                     MetricSeries(
                         id=point.series_id,

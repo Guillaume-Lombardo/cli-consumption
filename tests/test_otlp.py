@@ -11,7 +11,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -1223,3 +1223,73 @@ def test_client_budget_migration_round_trip(sqlite: Engine, postgresql: bool):
                     "(client, second, intervals, series) VALUES ('', 1, 1, 1)"
                 )
             )
+
+
+def test_shared_series_cap_wins_over_client_interval_budget(
+    sqlite: Engine, monkeypatch
+):
+    monkeypatch.setattr(otlp_storage, "MAX_SERIES", 1)
+    monkeypatch.setattr(otlp_storage, "MAX_NEW_INTERVALS_PER_WINDOW", 1)
+    with TestClient(multi_client_app(sqlite, ("laptop", "ci-runner"))) as client:
+        assert send(client, CLIENT_SECRETS["laptop"], request()[0]).status_code == 200
+        # Both clients see the same storage error for a new series.
+        for label in ("laptop", "ci-runner"):
+            response = send(client, CLIENT_SECRETS[label], request(session=OTHER)[0])
+            assert response.status_code == 503
+            assert "retry-after" not in response.headers
+            assert Status.FromString(response.content).message == "otlp_storage_full"
+
+
+def test_named_metrics_client_requires_a_distinct_token(sqlite: Engine):
+    with pytest.raises(ValueError, match="for metrics client 'build'"):
+        create_app(sqlite, metrics_clients=cast(Any, {"build": None}))
+    # A label equal to a configured token would store that token in SQL.
+    label_shaped = "synthetic-token-shaped-as-label"
+    with pytest.raises(ValueError, match="invalid API credential") as raised:
+        create_app(
+            sqlite, metrics_clients={"laptop": label_shaped, label_shaped: "x" * 32}
+        )
+    assert label_shaped not in str(raised.value)
+
+
+@pytest.mark.anyio
+async def test_one_client_cannot_hold_every_request_slot(sqlite: Engine):
+    release = asyncio.Event()
+    started = asyncio.Event()
+    waiting = 0
+
+    async def held_body():
+        nonlocal waiting
+        waiting += 1
+        if waiting == otlp.MAX_CONCURRENT_PER_CLIENT:
+            started.set()
+        await release.wait()
+        yield request()[0].SerializeToString()
+
+    app = multi_client_app(sqlite, ("laptop", "ci-runner"))
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        laptop = bearer(CLIENT_SECRETS["laptop"]) | PROTO
+        held = [
+            asyncio.create_task(
+                client.post("/v1/metrics", headers=laptop, content=held_body())
+            )
+            for _ in range(otlp.MAX_CONCURRENT_PER_CLIENT)
+        ]
+        await asyncio.wait_for(started.wait(), 5)
+        busy = await client.post(
+            "/v1/metrics", headers=laptop, content=request()[0].SerializeToString()
+        )
+        other = await client.post(
+            "/v1/metrics",
+            headers=bearer(CLIENT_SECRETS["ci-runner"]) | PROTO,
+            content=request(session=OTHER)[0].SerializeToString(),
+        )
+        release.set()
+        responses = await asyncio.gather(*held)
+    assert busy.status_code == 429
+    assert busy.headers["retry-after"] == "10"
+    assert Status.FromString(busy.content).message == "otlp_busy"
+    assert other.status_code == 200
+    assert [response.status_code for response in responses] == [200, 200]

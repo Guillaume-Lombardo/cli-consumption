@@ -21,15 +21,18 @@ revoke one exporter without rotating the token for all of them.
 - The existing `CLI_CONSUMPTION_METRICS_TOKEN` remains the `default` client.
   Single-token deployments need no configuration change. Further clients use
   `--metrics-client LABEL=ENV_VAR` or `CLI_CONSUMPTION_METRICS_CLIENTS`, so each
-  token stays in its own environment variable. At most 32 clients are accepted.
+  token stays in its own environment variable. A labelled client cannot name
+  `CLI_CONSUMPTION_METRICS_TOKEN`, so removing it cannot re-enable its token as
+  `default`. At most 32 clients are accepted.
 - Configured tokens of every scope must be pairwise distinct. A shared token
   would make scopes or budgets ambiguous, so startup fails and names only the
-  label.
+  label. A label equal to a configured token is refused, because labels are
+  stored in SQL.
 - Authorization computes an HMAC-SHA-256 of the supplied token under a key
   generated at startup and compares it with the digest of every configured token
   using `hmac.compare_digest`, without an early exit. Fixed-length digests keep
-  the comparison independent of token lengths. The process does not keep the
-  tokens in its credential table.
+  the comparison independent of token lengths. The credential table holds no
+  token.
 - Revision `0016` adds `client` to the primary key of `metric_write_budget`.
   Each client has the existing limits of 1,024 new intervals and 128 new series
   per rolling minute. Exhausting them returns 429 with `Retry-After: 61` for
@@ -37,7 +40,10 @@ revoke one exporter without rotating the token for all of them.
   processes on SQLite and PostgreSQL.
 - The global limits of 50,000 series and 1,000,000 intervals are unchanged and
   shared. Reaching them returns 503 `otlp_storage_full` without `Retry-After`
-  for every client.
+  for every client. They are checked before the client's budget.
+- With several clients, each one may hold two of the four concurrent request
+  slots. A client over that limit receives 429 `otlp_busy` with
+  `Retry-After: 10`. A single-client deployment keeps all four slots.
 - A replay of an existing observation, from any client, succeeds without a
   charge. Deduplication, overlap checks and the first-writer rule are unchanged.
 - Revocation removes the label from the configuration and restarts the

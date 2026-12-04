@@ -904,7 +904,7 @@ def test_git_migration_converges_from_0012(tmp_path: Path, backend: str) -> None
                 verify_current_database_schema(connection)
                 assert (
                     connection.scalar(text("SELECT version_num FROM alembic_version"))
-                    == "0014"
+                    == "0015"
                 )
             for snapshot in reversed(snapshots):
                 ingest_snapshot(upgraded, snapshot)

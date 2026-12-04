@@ -323,6 +323,69 @@ class StatuslineQuotaObservation(Base):
     resets_at: Mapped[str] = mapped_column(String(64))
 
 
+class MetricSeries(Base):
+    __tablename__ = "metric_series"
+    __table_args__ = (
+        CheckConstraint("length(id) = 64", name="ck_metric_series_id"),
+        CheckConstraint(
+            "session_key IS NULL OR length(session_key) = 64",
+            name="ck_metric_series_session",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))
+    stream_key: Mapped[str] = mapped_column(String(64))
+    session_key: Mapped[str | None] = mapped_column(String(64))
+
+
+class MetricIdentity(Base):
+    __tablename__ = "metric_identities"
+
+    series_id: Mapped[str] = mapped_column(
+        ForeignKey("metric_series.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(260))
+
+
+class MetricInterval(Base):
+    __tablename__ = "metric_intervals"
+    __table_args__ = (
+        CheckConstraint(
+            "start_ns > 0 AND end_ns >= start_ns "
+            "AND (delta_end_ns = 0 OR (delta_end_ns = end_ns AND end_ns > start_ns))",
+            name="ck_metric_interval_times",
+        ),
+        CheckConstraint(
+            "baseline IS NULL OR (delta_end_ns = 0 AND baseline BETWEEN 0 AND value)",
+            name="ck_metric_interval_baseline",
+        ),
+        CheckConstraint(
+            "value BETWEEN 0 AND 1000000000000", name="ck_metric_interval_value"
+        ),
+    )
+
+    series_id: Mapped[str] = mapped_column(
+        ForeignKey("metric_series.id", ondelete="CASCADE"), primary_key=True
+    )
+    start_ns: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Delta windows store their end in the key. A cumulative run uses zero.
+    delta_end_ns: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    end_ns: Mapped[int] = mapped_column(BigInteger, index=True)
+    value: Mapped[int] = mapped_column(BigInteger)
+    baseline: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class MetricRetention(Base):
+    __tablename__ = "metric_retention"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_metric_retention_singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    cutoff_ns: Mapped[int] = mapped_column(BigInteger)
+
+
 class Subagent(Base):
     __tablename__ = "subagents"
 
@@ -429,6 +492,10 @@ SCHEMA_TABLES = {
     "rate_limit_samples": RateLimitSample,
     "git_commits": GitCommit,
     QUOTA_TABLE: StatuslineQuotaObservation,
+    "metric_series": MetricSeries,
+    "metric_identities": MetricIdentity,
+    "metric_intervals": MetricInterval,
+    "metric_retention": MetricRetention,
 }
 
 

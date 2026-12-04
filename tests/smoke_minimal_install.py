@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from importlib.util import find_spec
 from pathlib import Path
+from secrets import token_urlsafe
 
 
 def run_cli(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
@@ -18,8 +20,19 @@ def run_cli(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
     return result
 
 
-for package in ("cryptography", "httpx", "mcp", "psycopg"):
-    if find_spec(package) is not None:
+for package in (
+    "cryptography",
+    "httpx",
+    "mcp",
+    "psycopg",
+    "opentelemetry.proto",
+    "google.protobuf",
+):
+    try:
+        specification = find_spec(package)
+    except ModuleNotFoundError:
+        specification = None
+    if specification is not None:
         raise AssertionError(f"optional dependency unexpectedly installed: {package}")
 
 run_cli("providers")
@@ -52,7 +65,9 @@ with tempfile.TemporaryDirectory() as temporary_directory:
         str(root / "reports"),
     )
 
+    os.environ["CLI_CONSUMPTION_METRICS_TOKEN"] = token_urlsafe()
     optional_commands = (
+        ("serve", ("--database", str(database)), "otlp"),
         ("mcp", ("--database", str(database)), "mcp"),
         ("sync", ("--endpoint", "https://collector.test"), "sync"),
         (

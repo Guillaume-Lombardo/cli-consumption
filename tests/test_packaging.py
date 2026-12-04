@@ -28,6 +28,11 @@ def test_python_support_and_optional_dependencies_are_declared() -> None:
     ]
     assert project["optional-dependencies"] == {
         "mcp": ["mcp==1.30.0"],
+        "otlp": [
+            "googleapis-common-protos==1.76.0",
+            "opentelemetry-proto==1.45.3",
+            "protobuf==7.36.2",
+        ],
         "postgres": ["psycopg[binary]>=3.2"],
         "server": [],
         "snapshots": ["cryptography>=45"],

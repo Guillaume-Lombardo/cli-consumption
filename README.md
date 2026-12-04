@@ -40,6 +40,7 @@ HTTP server. Install only the optional runtime capabilities you use:
 - `cli-consumption[postgres]` for PostgreSQL;
 - `cli-consumption[snapshots]` for signed, compressed offline snapshot files;
 - `cli-consumption[mcp]` for read-only local usage tools over MCP stdio.
+- `cli-consumption[otlp]` for [OTLP/HTTP metrics](docs/deployment.md#receive-otlp-metrics).
 
 Extras can be combined, for example `cli-consumption[postgres]` on a central collector.
 

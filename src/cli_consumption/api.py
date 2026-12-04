@@ -7,15 +7,18 @@ import re
 import secrets
 import threading
 import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cli_consumption import __version__
@@ -48,14 +51,17 @@ from cli_consumption.reporting_api import (
     REPORTING_TIMEOUT_SECONDS,
     install_reporting_routes,
 )
-from cli_consumption.schema import CURRENT_DATABASE_REVISION
+from cli_consumption.schema import CURRENT_DATABASE_REVISION, TABLES_ADDED_IN_0015
 from cli_consumption.storage import (
+    MissingOptionalDependencyError,
     create_postgresql_readiness_engine,
     ingest_snapshot,
     initialize_database,
 )
 
 MAX_REQUEST_BYTES = 32 * 1024 * 1024
+METRICS_PATH = "/v1/metrics"
+MetricsErrorResponse = Callable[[Scope, int, str, dict[str, str] | None], Response]
 REQUEST_ID_HEADER = b"x-request-id"
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}\Z")
 IDEMPOTENCY_KEY_PATTERN = (
@@ -77,6 +83,7 @@ READINESS_TABLES = (
     "ingestion_runs",
     "sync_receipts",
     "dashboard_layouts",
+    *sorted(TABLES_ADDED_IN_0015),
 )
 READINESS_RESPONSE_TIMEOUT_SECONDS = 2.0
 READINESS_CONNECT_TIMEOUT_SECONDS = 2
@@ -103,6 +110,8 @@ SAFE_ROUTES = frozenset(
         "/api/v1/reporting/conversation",
         "/api/v1/reporting/export",
         "/api/v1/reporting/layout",
+        "/api/v1/reporting/otlp",
+        METRICS_PATH,
     }
 )
 SAFE_EXCEPTION_TYPES = frozenset(
@@ -355,9 +364,18 @@ class SafeExceptionBoundary:
 class RequestSizeLimitMiddleware:
     """Reject oversized bodies even when Transfer-Encoding is chunked."""
 
-    def __init__(self, app: ASGIApp, maximum: int = MAX_REQUEST_BYTES) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        maximum: int = MAX_REQUEST_BYTES,
+        *,
+        metrics_maximum: int | None = None,
+        metrics_error: MetricsErrorResponse | None = None,
+    ) -> None:
         self.app = app
         self.maximum = maximum
+        self.metrics_maximum = metrics_maximum
+        self.metrics_error = metrics_error
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -365,7 +383,9 @@ class RequestSizeLimitMiddleware:
             return
         path = str(scope.get("path", ""))
         maximum = (
-            EXPORT_REQUEST_BYTES
+            self.metrics_maximum
+            if path == METRICS_PATH and self.metrics_maximum is not None
+            else EXPORT_REQUEST_BYTES
             if path == "/api/v1/reporting/export"
             else REPORTING_REQUEST_BYTES
             if path.startswith("/api/v1/reporting/")
@@ -398,8 +418,11 @@ class RequestSizeLimitMiddleware:
         except RequestTooLarge:
             await self._reject(scope, receive, send)
 
-    @staticmethod
-    async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
+    async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("path") == METRICS_PATH and self.metrics_error is not None:
+            response = self.metrics_error(scope, 413, "request_too_large", None)
+            await response(scope, receive, send)
+            return
         headers = (
             CACHE_HEADERS
             if str(scope.get("path", "")).startswith("/api/v1/reporting/")
@@ -418,6 +441,7 @@ def _configured_credentials(
     read_token: str | None,
     export_token: str | None,
     layout_token: str | None,
+    metrics_token: str | None,
 ) -> list[tuple[str, frozenset[str]]]:
     credentials: list[tuple[str, frozenset[str]]] = []
     configured_values: set[str] = set()
@@ -426,6 +450,7 @@ def _configured_credentials(
         (read_token, frozenset({"read"})),
         (export_token, frozenset({"read", "export"})),
         (layout_token, frozenset({"layout"})),
+        (metrics_token, frozenset({"metrics"})),
     ):
         if credential is None:
             continue
@@ -451,9 +476,25 @@ def create_app(
     read_token: str | None = None,
     export_token: str | None = None,
     layout_token: str | None = None,
+    metrics_token: str | None = None,
+    metrics_identity: str = "off",
+    identity_key: str | None = None,
 ) -> SafeExceptionBoundary:
     credentials = _configured_credentials(
-        api_token, read_token, export_token, layout_token
+        api_token, read_token, export_token, layout_token, metrics_token
+    )
+    if metrics_token is None and metrics_identity != "off":
+        raise ValueError("OTLP identity requires a dedicated metrics token")
+    otlp = None
+    if metrics_token is not None:
+        try:
+            from cli_consumption import otlp
+        except ModuleNotFoundError:
+            raise MissingOptionalDependencyError(
+                "OTLP metrics require installing cli-consumption[otlp]."
+            ) from None
+    identity = (
+        otlp.Identity(metrics_identity, (identity_key or "").encode()) if otlp else None
     )
     initialize_database(engine)
     if engine.dialect.name == "postgresql":
@@ -469,8 +510,23 @@ def create_app(
     app = FastAPI(title="CLI Consumption collector", version=__version__)
     app.state.readiness = readiness
     app.router.add_event_handler("shutdown", readiness.close)
-    app.add_middleware(RequestSizeLimitMiddleware)
+    app.add_middleware(
+        RequestSizeLimitMiddleware,
+        metrics_maximum=otlp.MAX_BYTES if otlp else None,
+        metrics_error=otlp.error_response if otlp else None,
+    )
     app.add_middleware(RequestIdMiddleware)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, error: StarletteHTTPException) -> Response:
+        if otlp is not None and request.url.path == METRICS_PATH:
+            return otlp.error_response(
+                request.scope,
+                error.status_code,
+                str(error.detail),
+                dict(error.headers) if error.headers is not None else None,
+            )
+        return await http_exception_handler(request, error)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(
@@ -496,8 +552,15 @@ def create_app(
         return JSONResponse(status_code=422, content={"detail": "invalid_snapshot"})
 
     @app.exception_handler(Exception)
-    async def internal_error(request: Request, error: Exception) -> JSONResponse:
+    async def internal_error(request: Request, error: Exception) -> Response:
         headers = {"X-Request-ID": request.state.request_id}
+        if otlp is not None and request.url.path == METRICS_PATH:
+            return otlp.error_response(
+                request.scope,
+                500,
+                "internal_server_error",
+                headers,
+            )
         if request.url.path.startswith("/api/v1/reporting/"):
             headers.update(CACHE_HEADERS)
         return JSONResponse(
@@ -517,7 +580,7 @@ def create_app(
                 supplied = ""
             matched_scopes: set[str] = set()
             for credential, scopes in credentials:
-                if secrets.compare_digest(supplied, credential):
+                if secrets.compare_digest(supplied.encode(), credential.encode()):
                     matched_scopes.update(scopes)
             if not matched_scopes:
                 raise HTTPException(
@@ -617,12 +680,15 @@ def create_app(
             "skipped": result.skipped,
         }
 
-    install_reporting_routes(
+    reporting = install_reporting_routes(
         app,
         engine,
         authorize_read=require_scopes("read"),
         authorize_export=require_scopes("read", "export"),
         authorize_layout=require_scopes("layout"),
     )
+
+    if otlp is not None and identity is not None:
+        otlp.install_otlp_routes(app, engine, require_scopes, identity, reporting)
 
     return SafeExceptionBoundary(app)

@@ -8,6 +8,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from cli_consumption.otlp_storage import lock_metric_retention, retain_metrics
 from cli_consumption.schema import upgrade_database
 from cli_consumption.statusline_quota import RETENTION
 from cli_consumption.storage import (
@@ -16,6 +17,7 @@ from cli_consumption.storage import (
     FileParseCache,
     GitCommit,
     IngestionRun,
+    MetricInterval,
     StatuslineQuotaObservation,
     Subagent,
 )
@@ -31,6 +33,7 @@ class RetentionResult:
     applied: bool
     git_commits: int = 0
     statusline_quota_observations: int = 0
+    metric_intervals: int = 0
 
 
 def retain_before(
@@ -42,6 +45,15 @@ def retain_before(
     normalized = cutoff.astimezone(UTC)
     canonical_cutoff = canonical_timestamp(normalized)
     cutoff_ms = int(normalized.timestamp() * 1000)
+    elapsed = normalized - datetime(1970, 1, 1, tzinfo=UTC)
+    cutoff_ns = max(
+        0,
+        min(
+            (elapsed.days * 86400 + elapsed.seconds) * 10**9
+            + elapsed.microseconds * 1000,
+            2**63 - 1,
+        ),
+    )
     conversation_filter = or_(
         Conversation.ended_at < canonical_cutoff,
         and_(
@@ -61,6 +73,13 @@ def retain_before(
 
     upgrade_database(engine)
     with Session(engine) as session, session.begin():
+        if apply:
+            lock_metric_retention(session)
+        metric_intervals = session.scalar(
+            select(func.count())
+            .select_from(MetricInterval)
+            .where(MetricInterval.end_ns < cutoff_ns)
+        )
         conversations = session.scalar(
             select(func.count()).select_from(Conversation).where(conversation_filter)
         )
@@ -80,6 +99,7 @@ def retain_before(
         )
         if apply:
             session.execute(delete(StatuslineQuotaObservation).where(quota_filter))
+            retain_metrics(session, cutoff_ns)
             session.execute(delete(FileParseCache))
             if engine.dialect.name == "sqlite":
                 # Reject pending writes created before this retention transaction.
@@ -104,4 +124,5 @@ def retain_before(
         statusline_quota_observations=quota_observations or 0,
         applied=apply,
         git_commits=git_commits or 0,
+        metric_intervals=metric_intervals or 0,
     )

@@ -239,3 +239,134 @@ tests, storage capacity, retention, upgrades, and incident response. The example
 not provide high availability, horizontal scaling, off-host backups, a web application
 firewall, denial-of-service protection, or a secrets manager integration. Normalized
 metadata and backups remain private even though prompts and responses are excluded.
+
+## Receive OTLP metrics
+
+Install `cli-consumption[otlp]` (combine with `postgres` for PostgreSQL).
+Supply separate `CLI_CONSUMPTION_METRICS_TOKEN` and
+`CLI_CONSUMPTION_READ_TOKEN` values via your deployment environment and run
+`cli-consumption serve`. The metrics token grants only
+`POST /v1/metrics`. Publish it through your TLS ingress with the same body and
+log protections as the snapshot API. Keep authorization headers and request
+bodies out of proxy logs. The bound is 1 MiB both before and after gzip
+decompression, 2,048 points, 512 series per request and 32 attributes per
+attribute list. The database holds up to 50,000 series and 1,000,000 intervals.
+Schedule `retention --keep-days N --apply` before hitting those limits.
+Identity defaults to off. To opt in, use `--otlp-identity hmac` with
+`CLI_CONSUMPTION_IDENTITY_KEY`. Use `--otlp-identity raw` only if you require
+plaintext identifiers in SQL. See [field retention and identity](privacy.md#opentelemetry-metrics).
+
+Send `application/x-protobuf` or `application/json` with standard OTLP
+envelopes. The receiver uses a strict profile and rejects unknown envelope fields.
+Unknown metric points in an otherwise valid batch produce a generic
+`partialSuccess` response. A batch with zero recognized points is rejected.
+Unsupported content types get 415, malformed envelopes get 400, and bodies
+or batches exceeding limits get 413. A body that takes longer than ten seconds
+to arrive gets 408. Errors on the metrics route use the request's OTLP encoding.
+Logs and traces routes return 404.
+
+### Claude Code
+
+Use a metrics-only exporter and keep the standard session attribute enabled.
+Supply a secret via your client environment, represented below by
+`CLI_CONSUMPTION_METRICS_TOKEN`.
+
+```sh
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_METRICS_EXPORTER=otlp
+export OTEL_LOGS_EXPORTER=none
+export OTEL_TRACES_EXPORTER=none
+export OTEL_LOG_USER_PROMPTS=0
+export OTEL_METRICS_INCLUDE_SESSION_ID=true
+export OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=https://usage.example.test/v1/metrics
+export OTEL_EXPORTER_OTLP_METRICS_HEADERS="Authorization=Bearer%20${CLI_CONSUMPTION_METRICS_TOKEN}"
+```
+
+[Claude Code monitoring](https://code.claude.com/docs/en/monitoring-usage)
+documents these settings. Claude Code sends the transcript's `session.id`
+with metric points. Leave beta tracing, extra resource attributes, and custom
+tool-detail telemetry disabled for this receiver.
+
+### Codex
+
+Set the metrics exporter in the user configuration and supply the
+`OTEL_EXPORTER_OTLP_METRICS_HEADERS` environment variable shown above.
+
+```toml
+[otel]
+exporter = "none"
+trace_exporter = "none"
+log_user_prompt = false
+
+[otel.metrics_exporter.otlp-http]
+endpoint = "https://usage.example.test/v1/metrics"
+protocol = "binary"
+```
+
+The [metrics exporter implementation](https://github.com/openai/codex/blob/main/codex-rs/otel/src/metrics/client.rs)
+reads headers from the environment, and the [metric tags](https://github.com/openai/codex/blob/main/codex-rs/otel/src/metrics/tags.rs)
+omit `conversation.id` on native token histograms. The current turn cost
+counter does carry that attribute. A trusted relay can add it to token points
+if it can match the actual thread ID from another source. Keep logs and traces
+disabled. Delta is the native exporter default.
+
+### Gemini CLI
+
+Gemini's SDK configures all three signals for its OTLP endpoint. Send it to
+a local OpenTelemetry Collector configured with only a metrics pipeline:
+
+```sh
+export GEMINI_TELEMETRY_ENABLED=true
+export GEMINI_TELEMETRY_TARGET=local
+export GEMINI_TELEMETRY_OTLP_PROTOCOL=http
+export GEMINI_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318
+export GEMINI_TELEMETRY_TRACES_ENABLED=false
+export GEMINI_TELEMETRY_LOG_PROMPTS=false
+export OTEL_NODE_RESOURCE_DETECTORS=env
+```
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+exporters:
+  otlphttp:
+    metrics_endpoint: https://usage.example.test/v1/metrics
+    headers:
+      Authorization: "Bearer ${env:CLI_CONSUMPTION_METRICS_TOKEN}"
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [otlphttp]
+```
+
+The [Gemini CLI SDK](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/telemetry/sdk.ts)
+adds the same `session.id` to the resource that its transcripts call
+`sessionId`. The receiver accepts it on the resource or point.
+
+### Read the totals
+
+Use the read token on `GET /api/v1/reporting/otlp`. The response contains:
+
+- `file_tokens`, the existing file-derived total (or null when unavailable).
+- `otlp_tokens`, eligible OTLP token counters by provider and kind.
+- `otlp_token_total` and `total_tokens`, the eligible OTLP sum and the
+  deduplicated combined total. The provider counters have different token
+  semantics, so summing the raw fields can count tokens twice.
+- `otlp_tokens_with_unknown_overlap`, token counters without a session link
+  when that provider also has collected files. These are excluded from
+  `total_tokens` because they may duplicate file-derived tokens.
+- `otlp_activity`, other OTLP counters by provider, including tool-reported
+  commits and changed lines. `report git` remains the report for observed
+  committed history. The collector does not add one source to the other.
+  Reported OTLP costs are vendor metrics, not invoice totals.
+
+Matching always uses the provider and emitted session UUID. Token counters from
+a matching session are excluded even when the file arrives later. A session
+missing from the files contributes its OTLP tokens. OTLP-only deployments can
+count anonymous streams. The summary covers all retained observations. The
+existing dashboard, exports and terminal reports still use file data.

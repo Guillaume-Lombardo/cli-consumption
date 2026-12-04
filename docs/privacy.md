@@ -607,3 +607,48 @@ already-documented operational project, provider, model, and tool labels, while
 share-safe exports retain their existing pseudonymized or grouped forms. Charts never
 contain prompt or response text, tool arguments, raw events, paths, environment values,
 credentials, or provider payloads, and token counts are not billing data.
+
+## OpenTelemetry metrics
+
+`serve` accepts metric counters at `POST /v1/metrics` only with the optional
+`otlp` extra and a configured `CLI_CONSUMPTION_METRICS_TOKEN`. JSON and protobuf
+are decoded within a bounded request. Logs, events, and traces have no receiving
+route. Unknown metrics or attributes are rejected with generic errors. The
+[metric and attribute allowlist](../src/cli_consumption/adapters/otlp.py) admits
+only the named CLI instruments and dimensions. Known exporter metadata such as
+service names, OS, installation IDs, and process information is discarded. SDK
+description, schema, bucket, and exemplar data is discarded as well. The
+collector never logs payloads or rejected values.
+
+| Field | Source | Enabled by | Retention |
+| --- | --- | --- | --- |
+| `metric_series.id` | SHA-256 over a domain tag, allowlisted instrument and counter kind, optional session fingerprint, and the derived stream key | metrics receiver | until its last interval expires |
+| `metric_series.stream_key` | SHA-256 over an instrument, session fingerprint, bounded approved labels and optional normalized identities. Groups alternate token counters for one stream | metrics receiver | same as the series |
+| `metric_series.provider`, `kind` | fixed normalized labels from the instrument and its finite discriminator | metrics receiver | same as the series |
+| `metric_series.session_key` | provider-qualified SHA-256 of the session UUID from Claude Code or Gemini `session.id`, or Codex `conversation.id` when supplied. Raw session UUIDs are discarded after hashing. | metrics receiver, if present | same as the series |
+| `metric_intervals.series_id` | series foreign key | metrics receiver | until its end precedes the retention cutoff |
+| `metric_intervals.start_ns`, `end_ns`, `delta_end_ns` | OTLP epoch nanoseconds, with zero used in the delta key for cumulative runs | metrics receiver | same as the interval |
+| `metric_intervals.baseline` | optional initial value from an unknown-start cumulative reset | metrics receiver | same as the interval |
+| `metric_intervals.value` | nonnegative integer count, duration in milliseconds, or cost in microdollars derived from a sum or histogram sum | metrics receiver | same as the interval |
+| `metric_identities.series_id`, `kind` | series foreign key and one of the three allowed identity keys | `--otlp-identity hmac` or `--otlp-identity raw` | same as the series |
+| `metric_identities.value` for `user.email` | printable email, lowercased, keyed HMAC by default when opting in or plaintext in raw mode | same | same as the series |
+| `metric_identities.value` for `user.account_uuid` | account UUID, keyed HMAC or plaintext | same | same as the series |
+| `metric_identities.value` for `organization.id` | organization UUID, keyed HMAC or plaintext | same | same as the series |
+| `metric_retention.id`, `cutoff_ns` | fixed singleton and latest applied retention cutoff in epoch nanoseconds | metrics schema. The cutoff advances on `retention --apply` | until schema downgrade, to prevent late replay |
+
+The default `--otlp-identity off` drops identity attributes before inspecting
+their values. HMAC mode uses a domain and field-specific HMAC-SHA-256 of the
+identity keyed by `CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes). This key
+and the bearer token are supplied to the process and never stored or logged.
+A pseudonym is linkable across observations under the same key. Raw mode stores
+personal identifiers. Changing the setting affects new series. Existing data follows the same
+retention schedule. Use operator-managed retention and backups
+appropriate for precise timestamps, correlatable session IDs and opt-in
+identities. Series digests can be matched against known session, metric and
+dimension combinations.
+
+The authenticated summary returns provider and counter labels, sums, and a
+file-derived token total. It omits series keys, identities, timestamps and
+session UUIDs. Snapshots, CSV, HTML, and existing reports, including share-safe
+outputs, omit all OTLP fields. See [receiver configuration and overlap
+rules](deployment.md#receive-otlp-metrics).

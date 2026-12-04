@@ -114,7 +114,7 @@ changed between releases.
 | `amazon-q` | CLI 1.19.7 / conversation state (unversioned) | `2026-12-03` | SQLite conversations and serialized state | [fixture](../tests/test_amazon_q_adapter.py) | [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a) | Persistent conversations only; token counters unavailable; successor Kiro CLI not read. |
 | `amp` | thread mirror (unversioned) | `2026-12-03` | thread JSON | [fixture](../tests/test_amp_adapter.py) | [Amp manual](https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual) | No subthreads, compactions, reasoning split, or latency. |
 | `codex` | rollout schema (unversioned) | `2026-12-03` | active and archived session rollout JSONL, plain or Zstandard-compressed | [fixture](../tests/test_codex_adapter.py), [compressed fixtures](../tests/test_codex_zstd_rollouts.py) | [Codex](https://github.com/openai/codex/tree/2f761ae8210082c21cdd471131fa2118680a6059) | Local rollout metadata from plain JSONL or one dictionary-free Zstandard frame. |
-| `copilot` | CLI 1.0.119 / event schema v1 | `2026-12-03` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.119) | Shutdown aggregates only; no per-turn token attribution; split-journal archives not followed. |
+| `copilot` | CLI 1.0.119 / event schema v1 | `2026-12-03` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.119) | Shutdown aggregates only; no per-turn token attribution; bounded split-journal history. |
 | `continue` | session schema (unversioned) | `2026-12-03` | session JSON | [fixture](../tests/test_continue_adapter.py) | [Continue](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470) | No reliable message timing, context windows, compaction timing, or latency. |
 | `crush` | CLI 0.105.0 | `2026-12-03` | project registry and additive SQLite migrations | [fixture](../tests/test_crush_adapter.py) | [Crush](https://github.com/charmbracelet/crush/tree/v0.105.0) | Latest context snapshot only; no additive per-call usage. |
 | `cursor` | CLI 2026.12.02-8b70b6c | `2026-12-03` | transcript JSONL and chat SQLite | [fixture](../tests/test_cursor_adapter.py) | [Cursor CLI](https://web.archive.org/web/20260815113223id_/https://cursor.com/docs/cli/overview) | No per-message timing or tokens; model attribution is incomplete; subagent stores excluded. |
@@ -170,7 +170,7 @@ stored winner could depend on where a batch boundary falls.
 | `gemini` | yes | One session file. |
 | `pi` | yes | One session file. |
 | `qwen` | yes | One chat file. |
-| `copilot` | no | Duplicate ranking breaks event-count and hash ties by file path, which storage cannot compare. |
+| `copilot` | yes | One session journal, including its linked archives. |
 | `grok` | no | Duplicate ranking uses the summary `updated_at` before the hash. |
 | `kimi` | no | Legacy duplicate ranking uses file modification time. Kimi Code keeps each session and its agent wires together. |
 | `mistral-vibe` | no | Unified event counts use the saved projection sequence when available. Duplicate ranking uses the session end time before the hash. |
@@ -647,10 +647,16 @@ request identifiers, costs, quotas, code-change metrics, subagent events, and
 arbitrary event data are discarded. Working directories are inspected only for
 explicit project mappings.
 
-For split journals, the adapter reads the current `events.jsonl`. It excludes
-replayed checkpoint records from activity and usage and can recover the session ID
-from `session.journal_link` when the current journal has no original `session.start`.
-Activity present only in numbered archives is outside the collected history.
+For split journals, `session.journal_link.data.previousFile` names a numbered
+predecessor in the same session directory. The adapter starts at `events.jsonl`
+or, if it is absent, the highest numbered archive. It reads at most 32 files per
+chain, follows only same-session links, and records an invalid or unavailable
+predecessor as malformed. It processes history from oldest to newest, skipping
+replayed checkpoints and repeated event IDs across files. The session ID comes
+from the original start event or the journal link. The local SQLite cache uses
+the digest of all files in the chain. The Linux x64 executable embeds
+`package/schemas/session-events.schema.json` in its application payload.
+[Copilot CLI 1.0.119 Linux x64 distribution](https://www.npmjs.com/package/@github/copilot-linux-x64/v/1.0.119)
 
 Per-call `assistant.usage` events are ephemeral and are not written to the local
 event log. Consequently, each latest shutdown aggregate is represented as one

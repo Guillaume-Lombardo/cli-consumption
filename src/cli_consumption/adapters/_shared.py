@@ -29,6 +29,8 @@ MAX_PROVIDER_SQLITE_FIELD_BYTES = 8 * 1024 * 1024
 MAX_PROVIDER_SQLITE_FIELDS_BYTES = 256 * 1024 * 1024
 SAFE_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+@-]*")
 SAFE_BASIC_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]*")
+# IO_REPARSE_TAG_MOUNT_POINT is only exposed by stat on Windows.
+_WINDOWS_JUNCTION_TAG = 0xA0000003
 
 
 class ProviderDataLimitError(RuntimeError):
@@ -318,8 +320,15 @@ def iter_bounded_jsonl_bytes(
     budget: ProviderInputBudget | None = None,
     maximum_line: int = MAX_PROVIDER_JSONL_LINE_BYTES,
     maximum_file: int = MAX_PROVIDER_JSONL_BYTES,
+    *,
+    directory_fd: int | None = None,
 ) -> Iterator[bytes]:
-    with _open_provider_file(path) as handle:
+    stream = (
+        _open_provider_file(path)
+        if directory_fd is None
+        else _open_provider_file(path, directory_fd=directory_fd)
+    )
+    with stream as handle:
         yield from iter_bounded_jsonl_stream(
             handle, budget or ProviderInputBudget(), maximum_line, maximum_file
         )
@@ -387,8 +396,15 @@ def _require_regular_file(metadata: os.stat_result) -> None:
         raise ProviderFileTypeError("provider_file_type_not_allowed")
 
 
-def _open_provider_descriptor(path: Path) -> int:
-    before = path.stat(follow_symlinks=False)
+def _open_provider_descriptor(path: Path, *, directory_fd: int | None = None) -> int:
+    target = path.name if directory_fd is not None else path
+
+    def stat_target() -> os.stat_result:
+        if directory_fd is None:
+            return path.stat(follow_symlinks=False)
+        return os.stat(target, dir_fd=directory_fd, follow_symlinks=False)
+
+    before = stat_target()
     _require_regular_file(before)
     nonblocking = getattr(os, "O_NONBLOCK", 0)
     flags = (
@@ -398,7 +414,7 @@ def _open_provider_descriptor(path: Path) -> int:
         | getattr(os, "O_NOFOLLOW", 0)
     )
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(target, flags, dir_fd=directory_fd)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise ProviderFileTypeError("provider_file_symlink_not_allowed") from None
@@ -410,7 +426,7 @@ def _open_provider_descriptor(path: Path) -> int:
         if (before.st_dev, before.st_ino) != identity:
             raise ProviderDataLimitError("provider_file_source_changed")
         try:
-            after = path.stat(follow_symlinks=False)
+            after = stat_target()
         except FileNotFoundError:
             raise ProviderFileDisappearedError("provider_file_source_changed") from None
         except OSError:
@@ -425,8 +441,36 @@ def _open_provider_descriptor(path: Path) -> int:
     return descriptor
 
 
-def _open_provider_file(path: Path) -> Any:
-    return os.fdopen(_open_provider_descriptor(path), "rb")
+def _open_provider_file(path: Path, *, directory_fd: int | None = None) -> Any:
+    descriptor = (
+        _open_provider_descriptor(path)
+        if directory_fd is None
+        else _open_provider_descriptor(path, directory_fd=directory_fd)
+    )
+    return os.fdopen(descriptor, "rb")
+
+
+@contextmanager
+def hold_provider_subdirectory(path: Path) -> Iterator[int | None]:
+    """Pin one direct child of the resolved store while opening relative files."""
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or (
+        getattr(metadata, "st_reparse_tag", 0) == _WINDOWS_JUNCTION_TAG
+    ):
+        raise ProviderFileTypeError("provider_directory_link_not_allowed")
+    if os.stat not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        yield None
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root = os.open(path.parent, flags)
+    try:
+        directory = os.open(path.name, flags, dir_fd=root)
+        try:
+            yield directory
+        finally:
+            os.close(directory)
+    finally:
+        os.close(root)
 
 
 def provider_file_stamp(path: Path) -> tuple[int, int, int, int, int]:

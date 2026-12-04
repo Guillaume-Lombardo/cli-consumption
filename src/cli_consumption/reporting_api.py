@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request, Response
@@ -26,7 +27,7 @@ from pydantic import (
 )
 from sqlalchemy.engine import Engine
 
-from cli_consumption.budget import BudgetConfig, collector_budget_status
+from cli_consumption.budget import BudgetConfig, Status, collector_budget_status
 from cli_consumption.dashboard import (
     DASHBOARD_CONTRACT_VERSION,
     MAX_DASHBOARD_ESTIMATED_BYTES,
@@ -72,6 +73,7 @@ MAX_DASHBOARD_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_EXPORT_RESPONSE_BYTES = MAX_DASHBOARD_HTML_BYTES
 MAX_CONVERSATION_PAGE_SIZE = 200
 REPORTING_TIMEOUT_SECONDS = 15.0
+BUDGET_CACHE_SECONDS = 30.0
 EXPORT_TIMEOUT_SECONDS = 60.0
 MAX_CONCURRENT_REPORTS = 4
 MAX_CONCURRENT_EXPORTS = 1
@@ -651,6 +653,8 @@ def install_reporting_routes(
 ) -> ReportingRuntime:
     runtime = ReportingRuntime(engine)
     app.state.reporting = runtime
+    budget_cache: tuple[float, tuple[Status | None, Status | None]] | None = None
+    budget_refresh = threading.Lock()
 
     @app.exception_handler(ReportingError)
     async def reporting_error(_request: Any, error: ReportingError) -> JSONResponse:
@@ -681,6 +685,7 @@ def install_reporting_routes(
         "/api/v1/reporting/budgets", dependencies=[Depends(authorize_private_read)]
     )
     def budget_summary(request: Request) -> Response:
+        nonlocal budget_cache
         params = request.query_params.multi_items()
         if params == [("profile", "share-safe")]:
             return Response(status_code=204, headers=CACHE_HEADERS)
@@ -691,12 +696,28 @@ def install_reporting_routes(
         if budgets is not None:
             # A read credential covers the whole collector database. Client
             # input never narrows the dataset that an operator rule evaluates.
-            with runtime.report_slot():
-                calendar, quota = collector_budget_status(
-                    engine,
-                    budgets,
-                    timeout_seconds=REPORTING_TIMEOUT_SECONDS,
-                )
+            cached = budget_cache
+            if cached is not None and monotonic() < cached[0]:
+                calendar, quota = cached[1]
+            else:
+                # Only one request refreshes the cache. Contending requests
+                # leave worker threads and shared reporting slots available.
+                if not budget_refresh.acquire(blocking=False):
+                    raise ReportingError("reporting_busy", 503)
+                try:
+                    cached = budget_cache
+                    if cached is None or monotonic() >= cached[0]:
+                        with runtime.report_slot():
+                            status = collector_budget_status(
+                                engine,
+                                budgets,
+                                timeout_seconds=REPORTING_TIMEOUT_SECONDS,
+                            )
+                        cached = (monotonic() + BUDGET_CACHE_SECONDS, status)
+                        budget_cache = cached
+                    calendar, quota = cached[1]
+                finally:
+                    budget_refresh.release()
         return _bounded_json(
             {
                 "schema": "cli-consumption/budget-summary",

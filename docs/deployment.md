@@ -106,8 +106,9 @@ Pass `serve --budgets-config PATH` to publish a budget summary. Use the
 [version 1 budget format](usage.md#check-local-budgets) in a regular file of at
 most 64 KiB. The collector refuses a symbolic link as the final path component but
 does not check file permissions: keep the file readable only by the collector user,
-and mount it read-only when running the collector in a container. Budgets are only
-readable with a `read` token, so configure one when you pass `--budgets-config`.
+and mount it read-only when running the collector in a container. Configure a
+`read` or `export` token, or use `--front` to provision credentials for the
+bundled dashboard. Otherwise startup emits `budget_summary_requires_read_token`.
 The collector loads the file once at startup and reports `budget_config_invalid`
 if it cannot read or validate the file. Restart the collector to apply changes.
 
@@ -184,7 +185,11 @@ date range or data filters. A detailed response contains exactly these fields.
 `exceeded`, `warning`, `unavailable`, and `ok` are ordered from highest to lowest
 within each family. `unavailable` means the applicable measurement is incomplete or absent. A
 complete rule can still raise a warning or exceed its limit. `profile=share-safe`
-returns HTTP 204 with an empty body. Responses include `Cache-Control: no-store`.
+returns HTTP 204 with an empty body. The collector keeps detailed statuses in
+process memory for 30 seconds after each successful evaluation and authorizes
+every request before reading them. While it refreshes an expired or empty
+cache, concurrent detailed requests can receive `reporting_busy` (HTTP 503).
+Responses include `Cache-Control: no-store`.
 The summary is separate from dashboard datasets, HTML, CSV and MCP.
 
 ## Run the persistent dashboard

@@ -21,7 +21,7 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 6
+CURRENT_SNAPSHOT_SCHEMA = 7
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
@@ -35,6 +35,12 @@ NORMALIZATION_VERSION_SCHEMA = 4
 PARTIAL_SNAPSHOT_SCHEMA = 5
 RATE_LIMIT_SAMPLE_SCHEMA = 6
 MAX_RATE_LIMIT_WINDOW_MINUTES = 366 * 24 * 60
+# Snapshot schema 7 adds optional per-commit git activity counters (ADR 0014).
+GIT_ACTIVITY_SCHEMA = 7
+MAX_GIT_LINES = 1_000_000_000
+MAX_GIT_FILES = 10_000_000
+GIT_FINGERPRINT_PATTERN = r"^[0-9a-f]{32}$"
+GIT_AUTHOR_PATTERN = r"^(hmac-sha256:[0-9a-f]{64}|raw:[!-?A-~]{1,256}@[!-?A-~]{1,63})$"
 MAX_SNAPSHOT_RECORDS = 250_000
 MAX_SNAPSHOT_CONVERSATIONS = 10_000
 MAX_MODELS_PER_CONVERSATION = 256
@@ -283,6 +289,28 @@ class RateLimitSampleRecord(StrictRecord):
         return self
 
 
+class GitCommitRecord(StrictRecord):
+    """Content-free counters of one commit, keyed by project and fingerprint."""
+
+    project: Identifier512
+    fingerprint: Annotated[StrictStr, Field(pattern=GIT_FINGERPRINT_PATTERN)]
+    committed_at: Timestamp
+    additions: Annotated[StrictInt, Field(ge=0, le=MAX_GIT_LINES)]
+    deletions: Annotated[StrictInt, Field(ge=0, le=MAX_GIT_LINES)]
+    files_changed: Annotated[StrictInt, Field(ge=0, le=MAX_GIT_FILES)]
+    author_identity: (
+        Annotated[StrictStr, Field(max_length=332, pattern=GIT_AUTHOR_PATTERN)] | None
+    ) = None
+
+    @model_validator(mode="after")
+    def validate_hour(self) -> GitCommitRecord:
+        # Commit times are coarsened to the UTC hour before they leave the machine.
+        instant = datetime.fromisoformat(self.committed_at)
+        if instant.minute or instant.second or instant.microsecond:
+            raise ValueError("commit time must be an hour")
+        return self
+
+
 class SubagentRecord(StrictRecord):
     id: Identifier1024
     provider: Normalized64
@@ -300,7 +328,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2, 3, 4, 5, 6] = 1
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -314,6 +342,8 @@ class SnapshotPayload(StrictRecord):
     compaction_events: list[CompactionEventRecord] = Field(default_factory=list)
     rate_limit_samples: list[RateLimitSampleRecord] = Field(default_factory=list)
     subagents: list[SubagentRecord] = Field(default_factory=list)
+    # Provider-neutral git counters; they travel only in partial snapshots.
+    git_commits: list[GitCommitRecord] = Field(default_factory=list)
     malformed_records: NonNegativeInt = 0
     duplicate_conversations: NonNegativeInt = 0
     # One bounded batch of a larger collection: it never replaces a scope-owned
@@ -331,6 +361,7 @@ class SnapshotPayload(StrictRecord):
         "compaction_events",
         "rate_limit_samples",
         "subagents",
+        "git_commits",
     )
     @classmethod
     def bound_collection(cls, value: list[object]) -> list[object]:
@@ -353,10 +384,21 @@ class SnapshotPayload(StrictRecord):
                 self.compaction_events,
                 self.rate_limit_samples,
                 self.subagents,
+                self.git_commits,
             )
         )
         if total > MAX_SNAPSHOT_RECORDS:
             raise ValueError("too many records")
+        return self
+
+    @model_validator(mode="after")
+    def validate_git_commits(self) -> SnapshotPayload:
+        # Git counters are provider-neutral: they travel only in partial snapshots,
+        # which never replace a scope-owned graph, and each commit appears once.
+        if self.git_commits:
+            keys = {(commit.project, commit.fingerprint) for commit in self.git_commits}
+            if not self.partial or len(keys) != len(self.git_commits):
+                raise ValueError("invalid git commits")
         return self
 
     @model_validator(mode="after")
@@ -389,6 +431,11 @@ class SnapshotPayload(StrictRecord):
                 and "rate_limit_samples" in self.model_fields_set
             ):
                 raise ValueError("field requires a newer snapshot schema")
+            if (
+                self.schema_version < GIT_ACTIVITY_SCHEMA
+                and "git_commits" in self.model_fields_set
+            ):
+                raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA
         return self
 
@@ -417,6 +464,7 @@ class Snapshot:
     compaction_events: list[dict[str, Any]] = field(default_factory=list)
     rate_limit_samples: list[dict[str, Any]] = field(default_factory=list)
     subagents: list[dict[str, Any]] = field(default_factory=list)
+    git_commits: list[dict[str, Any]] = field(default_factory=list)
     malformed_records: int = 0
     duplicate_conversations: int = 0
     schema_version: int = CURRENT_SNAPSHOT_SCHEMA
@@ -439,7 +487,7 @@ class Snapshot:
             **{
                 name: [deepcopy(record) for record in getattr(self, name)]
                 for name in _SNAPSHOT_COLLECTIONS
-                if name != "rate_limit_samples" or self.rate_limit_samples
+                if name not in _OPTIONAL_COLLECTIONS or getattr(self, name)
             },
             "malformed_records": self.malformed_records,
             "duplicate_conversations": self.duplicate_conversations,
@@ -474,7 +522,10 @@ _SNAPSHOT_COLLECTIONS = (
     "compaction_events",
     "rate_limit_samples",
     "subagents",
+    "git_commits",
 )
+# Collections emitted only when non-empty, keeping earlier payload shapes.
+_OPTIONAL_COLLECTIONS = frozenset({"rate_limit_samples", "git_commits"})
 
 
 class _SnapshotRecordList(list[dict[str, Any]]):

@@ -88,6 +88,12 @@ An exact unversioned `0011` layout can be adopted before upgrading. Downgrading 
 receipts for affected providers so the same upload can restore observations after an
 upgrade. See [ADR 0013](0013-rate-limit-samples.md).
 
+Revision `0013` adds content-free commit counters in `git_commits`, keyed by project
+and commit fingerprint. An exact unversioned `0012` layout can be adopted before
+upgrading. Downgrading to `0012` drops the counters and preserves all other data;
+recollecting or replaying a transfer restores them. See
+[ADR 0014](0014-git-activity-counters.md).
+
 Schema inspection, adoption, and migration are serialized for concurrent processes of
 the same application version in one outer transaction. SQLite waits at most 15 seconds
 for `BEGIN IMMEDIATE`, then holds that transaction across the decision and migration.

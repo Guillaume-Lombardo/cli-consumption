@@ -55,6 +55,14 @@ from cli_consumption.file_parse_cache import (
     ACTIVE_NORMALIZATION_VERSION,
     local_file_cache,
 )
+from cli_consumption.git_activity import (
+    GitActivityError,
+    GitActivityResult,
+    GitActivitySettings,
+    collect_git_activity,
+    git_activity_snapshots,
+    settings_from_options,
+)
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.reporting import parse_export_window
 from cli_consumption.retention import retain_before
@@ -85,6 +93,7 @@ if TYPE_CHECKING:
     from cli_consumption.sync import SyncClient
 
 MAX_INCREMENTAL_STAGING_BYTES = 4 * 1024 * 1024 * 1024
+GIT_ACTIVITY_LABEL = "git-activity"
 
 app = typer.Typer(
     name="cli-consumption",
@@ -96,6 +105,144 @@ snapshot_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(snapshot_app, name="snapshot")
+
+
+class _GitAuthors(StrEnum):
+    MINE = "mine"
+    ALL = "all"
+
+
+class _GitIdentity(StrEnum):
+    OFF = "off"
+    HMAC = "hmac"
+    RAW = "raw"
+
+
+GitRepoOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--git-repo",
+        help=(
+            "Git work tree root whose commit counters are collected; its label "
+            "comes from --project or the origin URL. Repeatable."
+        ),
+    ),
+]
+GitActivityOption = Annotated[
+    bool,
+    typer.Option(
+        "--git-activity",
+        help="Also collect commit counters from --project prefixes that are git roots.",
+    ),
+]
+GitDaysOption = Annotated[
+    int,
+    typer.Option("--git-days", min=1, max=366, help="Commit window in days."),
+]
+GitAuthorsOption = Annotated[
+    _GitAuthors,
+    typer.Option(
+        "--git-authors",
+        help="Count only commits by the local user.email, or every author.",
+    ),
+]
+GitIdentityOption = Annotated[
+    _GitIdentity,
+    typer.Option(
+        "--git-identity",
+        help=(
+            "Store no commit author (off), a keyed pseudonym from "
+            "CLI_CONSUMPTION_IDENTITY_KEY (hmac), or the author email (raw)."
+        ),
+    ),
+]
+_GIT_SETTING_MESSAGES = {
+    "git_identity_key_missing": (
+        "--git-identity hmac requires CLI_CONSUMPTION_IDENTITY_KEY with at least "
+        "32 bytes."
+    ),
+}
+
+
+def _git_settings(
+    repositories: list[str] | None,
+    activity: bool,
+    days: int,
+    authors: _GitAuthors,
+    identity: _GitIdentity,
+) -> GitActivitySettings:
+    try:
+        return settings_from_options(
+            repositories,
+            include_mappings=activity,
+            days=days,
+            authors=authors.value,
+            identity=identity.value,
+        )
+    except GitActivityError as error:
+        raise typer.BadParameter(
+            _GIT_SETTING_MESSAGES.get(error.code, "Invalid git activity options.")
+        ) from None
+
+
+def _git_plans(
+    plans: list[_PlannedCollection],
+    mappings: list[tuple[str, str]],
+    settings: GitActivitySettings,
+) -> tuple[list[_PlannedCollection], GitActivityResult | None]:
+    """Collect git counters and wrap them as already collected partial plans."""
+    if not settings.enabled:
+        return [], None
+    try:
+        result = collect_git_activity(settings, mappings)
+    except Exception:  # Repository errors are untrusted and stay generic.
+        result = GitActivityResult()
+        result.skip("git_collection_failed")
+    # The envelope provider is any collected one; git counters are provider-neutral.
+    spec = plans[0].spec if plans else ADAPTER_SPECS[0]
+    return [
+        _PlannedCollection(spec, [], snapshot, False, git=True)
+        for snapshot in git_activity_snapshots(spec.name, result.commits)
+    ], result
+
+
+def _git_summary_line(result: GitActivityResult) -> str:
+    skipped = ", ".join(
+        f"{count} {code}" for code, count in sorted(result.skipped.items())
+    )
+    return (
+        f"Git activity: {len(result.commits)} commit(s) from "
+        f"{result.repositories} repositor{'y' if result.repositories == 1 else 'ies'}"
+        + (f"; skipped {skipped}" if skipped else "")
+        + ("; bounded, older commits omitted" if result.truncated else "")
+        + "."
+    )
+
+
+def _bounded_git_parts(snapshots: list[Snapshot], client: Any) -> list[Snapshot]:
+    """Split git counter snapshots to the collector's request bound.
+
+    Each commit fits alone, so a git snapshot never fails for its size.
+    """
+    from cli_consumption.snapshot_split import split_partial_snapshot
+    from cli_consumption.sync import request_size
+
+    if not any(snapshot.git_commits for snapshot in snapshots):
+        return snapshots
+    max_bytes = client.max_request_bytes
+    return [
+        part
+        for snapshot in snapshots
+        for part in (
+            split_partial_snapshot(snapshot, max_bytes, measure=request_size)
+            if snapshot.git_commits
+            else [snapshot]
+        )
+    ]
+
+
+def _snapshot_label(snapshot: Snapshot) -> str:
+    return GIT_ACTIVITY_LABEL if snapshot.git_commits else snapshot.provider
 
 
 class CollectionFailure(RuntimeError):
@@ -145,6 +292,12 @@ class _PlannedCollection:
     sources: list[tuple[str, Path]]
     snapshot: Snapshot | None
     batched: bool
+    # Git counters ride in partial snapshots under the first planned provider.
+    git: bool = False
+
+    @property
+    def label(self) -> str:
+        return GIT_ACTIVITY_LABEL if self.git else self.spec.name
 
 
 class _ServerProcess(Protocol):
@@ -279,11 +432,17 @@ def collect(
         bool,
         typer.Option("--cache-stats", help="Print the reused file count to stderr."),
     ] = False,
+    git_repo: GitRepoOption = None,
+    git_activity: GitActivityOption = False,
+    git_days: GitDaysOption = 30,
+    git_authors: GitAuthorsOption = _GitAuthors.MINE,
+    git_identity: GitIdentityOption = _GitIdentity.OFF,
 ) -> None:
     """Collect one or more local/copied CLI data directories into SQL storage."""
+    git = _git_settings(git_repo, git_activity, git_days, git_authors, git_identity)
     with local_file_cache(database, full=full) as cache:
         _collect_local(
-            source, database, provider, project, strict, incremental, json_output
+            source, database, provider, project, strict, incremental, json_output, git
         )
         if cache is not None:
             cache.publish()
@@ -300,16 +459,20 @@ def _collect_local(
     strict: bool,
     incremental: bool | None,
     json_output: bool,
+    git: GitActivitySettings | None = None,
 ) -> None:
+    git = git or GitActivitySettings()
     if incremental:
         plans, mappings = _plan_collection(provider, source, project, mode="forced")
+        git_plans, git_result = _git_plans(plans, mappings, git)
         _collect_incrementally(
-            plans,
+            plans + git_plans,
             mappings,
             database,
             strict=strict,
             json_output=json_output,
             trigger="requested",
+            git_result=git_result,
         )
         return
     try:
@@ -318,16 +481,19 @@ def _collect_local(
         )
     except CollectionFailure as error:
         _abort_collection(error, json_output=json_output)
+    git_plans, git_result = _git_plans(plans, mappings, git)
     if any(plan.batched for plan in plans):
         _collect_incrementally(
-            plans,
+            plans + git_plans,
             mappings,
             database,
             strict=strict,
             json_output=json_output,
             trigger="automatic",
+            git_result=git_result,
         )
         return
+    plans = plans + git_plans
     snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
     if strict and any(snapshot.malformed_records for snapshot in snapshots):
         raise typer.BadParameter(
@@ -362,7 +528,13 @@ def _collect_local(
                             "duplicates": snapshot.duplicate_conversations,
                         }
                         for snapshot, result in results
-                    ]
+                        if not snapshot.git_commits
+                    ],
+                    **(
+                        {"git_activity": git_result.summary()}
+                        if git_result is not None
+                        else {}
+                    ),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -370,12 +542,16 @@ def _collect_local(
         )
         return
     for snapshot, result in results:
+        if snapshot.git_commits:
+            continue
         run_label = f" {result.run_id}" if result.run_id is not None else ""
         typer.echo(
             f"Ingestion {snapshot.provider}{run_label}: "
             f"{result.written} written, {result.skipped} unchanged, "
             f"{snapshot.malformed_records} malformed skipped."
         )
+    if git_result is not None:
+        typer.echo(_git_summary_line(git_result))
 
 
 @snapshot_app.command("create")
@@ -415,6 +591,11 @@ def snapshot_create(
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
+    git_repo: GitRepoOption = None,
+    git_activity: GitActivityOption = False,
+    git_days: GitDaysOption = 30,
+    git_authors: GitAuthorsOption = _GitAuthors.MINE,
+    git_identity: GitIdentityOption = _GitIdentity.OFF,
 ) -> None:
     """Collect metadata and write authenticated offline snapshot files.
 
@@ -427,6 +608,7 @@ def snapshot_create(
         write_snapshot_file,
     )
 
+    git = _git_settings(git_repo, git_activity, git_days, git_authors, git_identity)
     if is_part_name(output.name):
         _abort_snapshot("snapshot_file_invalid", json_output=json_output)
     try:
@@ -437,6 +619,8 @@ def snapshot_create(
         _abort_snapshot(error.code, json_output=json_output)
     except Exception:
         _abort_snapshot("local_collection_failed", json_output=json_output)
+    git_plans, git_result = _git_plans(plans, mappings, git)
+    plans = plans + git_plans
     if any(plan.snapshot is None for plan in plans):
         _create_snapshot_files(
             plans,
@@ -446,6 +630,7 @@ def snapshot_create(
             strict=strict,
             json_output=json_output,
             trigger="requested" if incremental else "automatic",
+            git_result=git_result,
         )
         return
     snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
@@ -458,14 +643,18 @@ def snapshot_create(
             getattr(error, "code", "snapshot_file_invalid"),
             json_output=json_output,
         )
-    result = {
-        "providers": [snapshot.provider for snapshot in snapshots],
+    result: dict[str, Any] = {
+        "providers": list(dict.fromkeys(_snapshot_label(item) for item in snapshots)),
         "snapshots": len(snapshots),
     }
+    if git_result is not None:
+        result["git_activity"] = git_result.summary()
     if json_output:
         typer.echo(json.dumps(result, sort_keys=True, separators=(",", ":")))
     else:
         typer.echo(f"Wrote {len(snapshots)} signed metadata snapshots.")
+        if git_result is not None:
+            typer.echo(_git_summary_line(git_result))
 
 
 @snapshot_app.command("ingest")
@@ -647,8 +836,14 @@ def sync(
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
+    git_repo: GitRepoOption = None,
+    git_activity: GitActivityOption = False,
+    git_days: GitDaysOption = 30,
+    git_authors: GitAuthorsOption = _GitAuthors.MINE,
+    git_identity: GitIdentityOption = _GitIdentity.OFF,
 ) -> None:
     """Collect locally and send metadata-only records to a central collector."""
+    git = _git_settings(git_repo, git_activity, git_days, git_authors, git_identity)
     try:
         from cli_consumption.sync import SyncClient
     except ModuleNotFoundError:
@@ -683,6 +878,8 @@ def sync(
             raise typer.Exit(code=2) from None
         typer.echo("Local provider collection failed.", err=True)
         raise typer.Exit(code=2) from None
+    git_plans, git_result = _git_plans(plans, mappings, git)
+    plans = plans + git_plans
     if any(plan.snapshot is None for plan in plans):
         _sync_incrementally(
             plans,
@@ -693,6 +890,7 @@ def sync(
             strict=strict,
             json_output=json_output,
             trigger="requested" if incremental else "automatic",
+            git_result=git_result,
         )
         return
     snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
@@ -716,7 +914,7 @@ def sync(
     failures = 0
     try:
         with SyncClient(endpoint, token, allow_insecure=allow_insecure) as sync_client:
-            for snapshot in snapshots:
+            for snapshot in _bounded_git_parts(snapshots, sync_client):
                 try:
                     result = sync_client.send_snapshot(snapshot)
                 except Exception:  # Remote errors are untrusted and stay generic.
@@ -729,7 +927,8 @@ def sync(
                     )
                     if not json_output:
                         typer.echo(
-                            f"Remote ingestion {snapshot.provider} failed.", err=True
+                            f"Remote ingestion {_snapshot_label(snapshot)} failed.",
+                            err=True,
                         )
                     continue
                 outcomes.append(
@@ -743,7 +942,8 @@ def sync(
                 )
                 if not json_output:
                     typer.echo(
-                        f"Remote ingestion {snapshot.provider} {result['run_id']}: "
+                        f"Remote ingestion {_snapshot_label(snapshot)} "
+                        f"{result['run_id']}: "
                         f"{result['written']} written, {result['skipped']} unchanged, "
                         f"{snapshot.malformed_records} malformed, "
                         f"{snapshot.duplicate_conversations} duplicates."
@@ -761,7 +961,7 @@ def sync(
 
     complete = failures == 0
     if json_output:
-        _emit_sync_json(outcomes, complete=complete)
+        _emit_sync_json(outcomes, complete=complete, git_result=git_result)
     elif failures:
         succeeded = len(outcomes) - failures
         typer.echo(
@@ -769,6 +969,8 @@ def sync(
             f"{failures} failed.",
             err=True,
         )
+    if git_result is not None and not json_output:
+        typer.echo(_git_summary_line(git_result))
     if not complete:
         raise typer.Exit(code=2)
 
@@ -860,6 +1062,7 @@ def upload_database(
             endpoint, token, allow_insecure=allow_insecure
         ) as upload_client:
             upload_client.require_idempotent_uploads()
+            ordered_snapshots = _bounded_git_parts(ordered_snapshots, upload_client)
             for index, snapshot in enumerate(ordered_snapshots):
                 try:
                     result = upload_client.send_snapshot(
@@ -869,19 +1072,20 @@ def upload_database(
                 except Exception:
                     outcomes.append(
                         {
-                            "provider": snapshot.provider,
+                            "provider": _snapshot_label(snapshot),
                             "status": "failed",
                             "error": {"code": "remote_upload_failed"},
                         }
                     )
                     if not json_output:
                         typer.echo(
-                            f"Database upload {snapshot.provider} failed.", err=True
+                            f"Database upload {_snapshot_label(snapshot)} failed.",
+                            err=True,
                         )
                     if strict:
                         outcomes.extend(
                             {
-                                "provider": remaining.provider,
+                                "provider": _snapshot_label(remaining),
                                 "status": "skipped",
                                 "error": {"code": "strict_upload_stopped"},
                             }
@@ -891,7 +1095,7 @@ def upload_database(
                     continue
                 outcomes.append(
                     {
-                        "provider": snapshot.provider,
+                        "provider": _snapshot_label(snapshot),
                         "status": "succeeded",
                         "run_id": result["run_id"],
                         "received": result["received"],
@@ -901,7 +1105,7 @@ def upload_database(
                 )
                 if not json_output:
                     typer.echo(
-                        f"Uploaded {snapshot.provider} {result['run_id']}: "
+                        f"Uploaded {_snapshot_label(snapshot)} {result['run_id']}: "
                         f"{result['written']} written, "
                         f"{result['skipped']} unchanged."
                     )
@@ -936,7 +1140,7 @@ def upload_database(
 def _sync_diagnostics(snapshot: Snapshot, *, status: str) -> dict[str, object]:
     """Return the bounded local diagnostics allowed in sync results."""
     return {
-        "provider": snapshot.provider,
+        "provider": _snapshot_label(snapshot),
         "status": status,
         "malformed": snapshot.malformed_records,
         "duplicates": snapshot.duplicate_conversations,
@@ -949,12 +1153,15 @@ def _emit_sync_json(
     complete: bool,
     error_code: str | None = None,
     trigger: IncrementalTrigger | None = None,
+    git_result: GitActivityResult | None = None,
 ) -> None:
     """Emit one deterministic sync result without external error details."""
     payload: dict[str, object] = {
         "complete": complete,
         "synchronizations": outcomes,
     }
+    if git_result is not None:
+        payload["git_activity"] = git_result.summary()
     if trigger is not None:
         payload["incremental"] = True
         payload["incremental_trigger"] = trigger
@@ -1232,6 +1439,7 @@ def retention_command(
                     "conversations": result.conversations,
                     "subagents": result.subagents,
                     "ingestion_runs": result.ingestion_runs,
+                    "git_commits": result.git_commits,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1242,7 +1450,8 @@ def retention_command(
         typer.echo(
             f"{mode} retention before {result.cutoff.isoformat()}: "
             f"{result.conversations} conversations, {result.subagents} subagents, "
-            f"{result.ingestion_runs} ingestion runs."
+            f"{result.ingestion_runs} ingestion runs, "
+            f"{result.git_commits} git commits."
         )
 
 
@@ -1278,6 +1487,10 @@ _REPORT_ERROR_MESSAGES = {
         "Invalid report window; use dates or timezone-aware timestamps with "
         "--since earlier than --until."
     ),
+    "unsupported_git_options": (
+        "report git accepts --since, --until, --timezone, --project, --pricing, "
+        "and --json only."
+    ),
     "report_limit_exceeded": (
         "Share-safe labels exceed safe limits; narrow the report with --since "
         "and/or --until."
@@ -1305,6 +1518,7 @@ class _ReportCommandView(StrEnum):
     SESSION = ReportView.SESSION.value
     BLOCKS = "blocks"
     INSIGHTS = "insights"
+    GIT = "git"
 
 
 @app.command("mcp")
@@ -1345,8 +1559,8 @@ def report_command(
         _ReportCommandView,
         typer.Argument(
             help=(
-                "Daily, ISO weekly, monthly, session, active quota blocks, or "
-                "usage insights."
+                "Daily, ISO weekly, monthly, session, active quota blocks, usage "
+                "insights, or the git activity correlation."
             ),
         ),
     ] = _ReportCommandView.DAILY,
@@ -1476,13 +1690,16 @@ def report_command(
 
     from cli_consumption.pricing import PricingError, load_pricing
 
+    git_view = view is _ReportCommandView.GIT
+    if git_view and (provider or machine or model or by or share_safe):
+        _abort_report("unsupported_git_options", json_output=json_output)
     try:
         prices = load_pricing(pricing)
     except PricingError as error:
         _abort_report(error.code, json_output=json_output)
     try:
         query = UsageQuery(
-            view=ReportView(view.value),
+            view=ReportView.DAILY if git_view else ReportView(view.value),
             window=parse_report_window(since, until, timezone),
             filters=report_filters(
                 providers=provider or (),
@@ -1497,6 +1714,20 @@ def report_command(
         )
     except UsageQueryError as error:
         _abort_report(error.code, json_output=json_output)
+    if git_view:
+        from cli_consumption.git_report import aggregate_git_activity, render_git_report
+
+        with _usage_database(
+            database, json_output=json_output, require_existing=True
+        ) as engine:
+            git_report = aggregate_git_activity(engine, query)
+        typer.echo(
+            json.dumps(git_report.to_dict(), sort_keys=True, separators=(",", ":"))
+            if json_output
+            else render_git_report(git_report),
+            nl=json_output,
+        )
+        return
     with _usage_database(
         database, json_output=json_output, require_existing=True
     ) as engine:
@@ -2120,6 +2351,7 @@ def _collect_incrementally(
     strict: bool,
     json_output: bool,
     trigger: IncrementalTrigger,
+    git_result: GitActivityResult | None = None,
 ) -> None:
     summaries: dict[str, IncrementalIngestion] = {}
     batched = {plan.spec.name for plan in plans if plan.batched}
@@ -2152,6 +2384,11 @@ def _collect_incrementally(
                     "incremental": True,
                     "incremental_trigger": trigger,
                     "ingestions": outcomes,
+                    **(
+                        {"git_activity": git_result.summary()}
+                        if git_result is not None
+                        else {}
+                    ),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -2180,6 +2417,8 @@ def _collect_incrementally(
             + _oversized_note(summary["oversized"])
             + "."
         )
+    if git_result is not None:
+        typer.echo(_git_summary_line(git_result))
 
 
 def _oversized_note(oversized: int) -> str:
@@ -2327,6 +2566,7 @@ def _carries_records(snapshot: Snapshot) -> bool:
             "compaction_events",
             "rate_limit_samples",
             "subagents",
+            "git_commits",
         )
     )
 
@@ -2355,6 +2595,7 @@ def _sync_incrementally(
     strict: bool,
     json_output: bool,
     trigger: IncrementalTrigger,
+    git_result: GitActivityResult | None = None,
 ) -> None:
     """Send every planned provider, batched providers as partial snapshots.
 
@@ -2400,7 +2641,7 @@ def _sync_incrementally(
             client_factory() as client,
         ):
             for plan, batches in streams:
-                item = outcome(plan.spec.name)
+                item = outcome(plan.label)
                 try:
                     for batch in batches:
                         snapshot = _wire_snapshot(batch)
@@ -2448,14 +2689,14 @@ def _sync_incrementally(
                             else "failed"
                         )
                         typer.echo(
-                            f"Remote ingestion {plan.spec.name} {reason} after "
+                            f"Remote ingestion {plan.label} {reason} after "
                             f"{item['batches']} batch(es); rerun is safe.",
                             err=True,
                         )
                     continue
                 if not json_output:
                     typer.echo(
-                        f"Remote ingestion {plan.spec.name}: "
+                        f"Remote ingestion {plan.label}: "
                         f"{item['batches']} batches, {item['written']} written, "
                         f"{item['skipped']} unchanged, "
                         f"{item['malformed']} malformed"
@@ -2472,6 +2713,7 @@ def _sync_incrementally(
                 complete=False,
                 error_code=error.code,
                 trigger=trigger,
+                git_result=git_result,
             )
             raise typer.Exit(code=2) from None
         sent = sum(item["batches"] for item in outcomes.values())
@@ -2492,13 +2734,20 @@ def _sync_incrementally(
 
     complete = failures == 0
     if json_output:
-        _emit_sync_json(list(outcomes.values()), complete=complete, trigger=trigger)
+        _emit_sync_json(
+            list(outcomes.values()),
+            complete=complete,
+            trigger=trigger,
+            git_result=git_result,
+        )
     elif failures:
         typer.echo(
             f"Synchronization partially completed: {len(outcomes) - failures} "
             f"succeeded, {failures} failed.",
             err=True,
         )
+    if git_result is not None and not json_output:
+        typer.echo(_git_summary_line(git_result))
     if not complete:
         raise typer.Exit(code=2)
 
@@ -2512,6 +2761,7 @@ def _create_snapshot_files(
     strict: bool,
     json_output: bool,
     trigger: IncrementalTrigger,
+    git_result: GitActivityResult | None = None,
 ) -> None:
     """Write planned providers as signed files, batched providers as partial ones."""
     from cli_consumption.snapshot_files import SnapshotFileError, SnapshotFileSetWriter
@@ -2526,7 +2776,8 @@ def _create_snapshot_files(
     try:
         with _provider_batches(plans, mappings, strict=strict) as streams:
             for plan, batches in streams:
-                providers.append(plan.spec.name)
+                if plan.label not in providers:
+                    providers.append(plan.label)
                 for batch in batches:
                     snapshot = _wire_snapshot(batch)
                     malformed += snapshot.malformed_records
@@ -2559,6 +2810,8 @@ def _create_snapshot_files(
         "providers": providers,
         "snapshots": writer.snapshots,
     }
+    if git_result is not None:
+        result["git_activity"] = git_result.summary()
     if json_output:
         typer.echo(json.dumps(result, sort_keys=True, separators=(",", ":")))
         return
@@ -2568,6 +2821,8 @@ def _create_snapshot_files(
         + _oversized_note(oversized)
         + "."
     )
+    if git_result is not None:
+        typer.echo(_git_summary_line(git_result))
 
 
 def _ingest_batch(
@@ -2587,6 +2842,8 @@ def _ingest_batch(
         )
     except SnapshotValidationError as error:
         raise _snapshot_failure(snapshot.provider, error) from None
+    if snapshot.git_commits:
+        return
     summary = summaries.setdefault(
         snapshot.provider,
         {

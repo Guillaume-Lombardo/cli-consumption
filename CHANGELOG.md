@@ -28,6 +28,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Mistral Vibe collection honors `MISTRAL_VIBE_SESSION_ROOT`, links subagent
+  conversations to their parents, and diagnoses unsupported Unified log layouts.
 - Grok Build, Kimi, Mistral Vibe, and OpenHands switch to bounded batches when a
   store exceeds an aggregate limit or holds an oversized file, like the other
   session-file providers. Their duplicate copies are now selected with the storage

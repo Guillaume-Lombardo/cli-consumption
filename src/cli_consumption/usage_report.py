@@ -10,6 +10,10 @@ including calls from open turns and undated calls. With a time window, timed cal
 and their turns must start inside the window, while aggregate counters follow the
 selected conversation. Providers with ``unavailable`` token semantics contribute
 activity counts. Token counters are local usage metadata, not billing data.
+
+Each deduplicated call of a provider with ``additive`` token semantics is priced at
+read time from the bundled price table (ADR 0008). The result is an estimate at
+public API list prices, never an invoice, and it is not persisted.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from decimal import ROUND_HALF_EVEN, Decimal
 from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,6 +33,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.adapters.registry import ADAPTER_SPECS, resolve_adapter_spec
 from cli_consumption.dashboard import share_safe_labels
+from cli_consumption.pricing import CallTokens, PriceTable, bundled_pricing
 from cli_consumption.reporting import (
     DATE_VALUE,
     ExportWindow,
@@ -44,6 +50,8 @@ REPORT_SCHEMA = "cli-consumption/usage-report"
 REPORT_SCHEMA_VERSION = 1
 BILLING_NOTICE = "Token counters are local usage metadata, not billing data."
 UNAVAILABLE = "unavailable"
+ADDITIVE = "additive"
+COST_QUANTUM = Decimal("0.000001")
 UNTIMED_SEMANTICS = ("conversation-aggregate", "context-snapshot")
 _TOKEN_COLUMNS = (
     ("input", "input_tokens"),
@@ -88,6 +96,8 @@ class UsageQuery:
     timezone: str = "UTC"
     breakdown: Breakdown | None = None
     share_safe: bool = False
+    # None selects the price table bundled with this release.
+    pricing: PriceTable | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +123,10 @@ class UsageMetrics:
     calls: int
     tokens: TokenCounts | None
     token_semantics: tuple[str, ...]
+    # Sum of the priced calls, or None when no call could be priced.
+    estimated_cost: Decimal | None = None
+    priced_calls: int = 0
+    unpriced_calls: int = 0
 
     @property
     def cache_rate(self) -> float | None:
@@ -141,6 +155,13 @@ class UsageMetrics:
             "cache_rate": None if rate is None else round(rate, 6),
             "token_semantics": list(self.token_semantics),
             "flags": list(self.flags),
+            "estimated_cost": (
+                None
+                if self.estimated_cost is None
+                else float(self.estimated_cost.quantize(COST_QUANTUM, ROUND_HALF_EVEN))
+            ),
+            "priced_calls": self.priced_calls,
+            "unpriced_calls": self.unpriced_calls,
         }
 
 
@@ -188,6 +209,7 @@ class UsageReport:
     share_safe: bool
     rows: tuple[UsageRow, ...]
     totals: UsageMetrics
+    pricing: PriceTable
 
     def to_dict(self) -> dict[str, Any]:
         """Return the deterministic, versioned report contract."""
@@ -211,6 +233,7 @@ class UsageReport:
             "breakdown": None if self.breakdown is None else self.breakdown.value,
             "share_safe": self.share_safe,
             "notice": BILLING_NOTICE,
+            "pricing": self.pricing.metadata(),
             "rows": rows,
             "totals": self.totals.to_dict(),
         }
@@ -322,7 +345,16 @@ def _read_snapshot(engine: Engine) -> Iterator[Connection]:
 
 
 class _Accumulator:
-    __slots__ = ("calls", "conversations", "semantics", "tokens", "turns")
+    __slots__ = (
+        "calls",
+        "conversations",
+        "cost",
+        "priced_calls",
+        "semantics",
+        "tokens",
+        "turns",
+        "unpriced_calls",
+    )
 
     def __init__(self) -> None:
         self.conversations = 0
@@ -330,6 +362,9 @@ class _Accumulator:
         self.calls = 0
         self.tokens = [0] * len(_TOKEN_COLUMNS)
         self.semantics: set[str] = set()
+        self.cost = Decimal(0)
+        self.priced_calls = 0
+        self.unpriced_calls = 0
 
     def metrics(self) -> UsageMetrics:
         semantics = tuple(sorted(self.semantics))
@@ -352,6 +387,9 @@ class _Accumulator:
             calls=self.calls,
             tokens=tokens,
             token_semantics=semantics,
+            estimated_cost=self.cost if self.priced_calls else None,
+            priced_calls=self.priced_calls,
+            unpriced_calls=self.unpriced_calls,
         )
 
 
@@ -370,6 +408,7 @@ class _Aggregation:
         self.connection = connection
         self.query = query
         self.zone = resolve_timezone(query.timezone)
+        self.pricing = query.pricing or bundled_pricing()
         self.semantics = {spec.name: spec.token_semantics for spec in ADAPTER_SPECS}
         self.untimed_providers = tuple(
             sorted(
@@ -536,6 +575,7 @@ class _Aggregation:
             share_safe=query.share_safe,
             rows=self._rows(),
             totals=self.totals.metrics(),
+            pricing=self.pricing,
         )
 
     def _aggregate_conversations(self) -> None:
@@ -695,6 +735,7 @@ class _Aggregation:
                 call.c.timestamp,
                 call.c.model,
                 *token_columns,
+                call.c.cache_write_1h_input_tokens,
                 selected.c.provider,
                 selected.c.project,
                 selected.c.source_machine,
@@ -723,13 +764,37 @@ class _Aggregation:
                 targets.append(self._detail(period, self._model_label(row["model"])))
             elif breakdown is not None:
                 targets.append(self._detail(period, self._dimension_label(row)))
+            cost = self._call_cost(row, semantics)
             for accumulator in targets:
                 accumulator.calls += 1
                 accumulator.semantics.add(semantics)
+                if cost is None:
+                    accumulator.unpriced_calls += 1
+                else:
+                    accumulator.priced_calls += 1
+                    accumulator.cost += cost
                 if semantics != UNAVAILABLE:
                     tokens = accumulator.tokens
                     for index, (_, column) in enumerate(_TOKEN_COLUMNS):
                         tokens[index] += int(row[column])
+
+    def _call_cost(self, row: Any, semantics: str) -> Decimal | None:
+        """Price one call; only additive token counters measure per-call usage."""
+        if semantics != ADDITIVE:
+            return None
+        one_hour = row["cache_write_1h_input_tokens"]
+        tokens = CallTokens(
+            input=int(row["input_tokens"]),
+            cache_read=int(row["cached_input_tokens"]),
+            cache_write=int(row["cache_write_input_tokens"]),
+            uncached_input=int(row["uncached_input_tokens"]),
+            output=int(row["output_tokens"]),
+            reasoning=int(row["reasoning_output_tokens"]),
+            visible_output=int(row["visible_output_tokens"]),
+            unattributed=int(row["unattributed_tokens"]),
+            cache_write_1h=None if one_hour is None else int(one_hour),
+        )
+        return self.pricing.call_cost(row["model"], tokens)
 
     # Helpers.
 

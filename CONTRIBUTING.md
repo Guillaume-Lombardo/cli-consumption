@@ -82,6 +82,26 @@ request. The pull request must explain the behavior, privacy impact, storage
 compatibility, tests, and any remaining limitation. Merge by squash after required
 checks pass and review is complete.
 
+## Refresh model prices
+
+`src/cli_consumption/pricing.json` is generated; do not edit it by hand. The scheduled
+provider qualification workflow fails once its effective date is more than 90 days
+old (`uv run python -m cli_consumption.pricing`). To refresh it:
+
+1. Re-read each vendor pricing page listed under `sources` in
+   `tools/pricing_selection.json` and update the transcribed `expect` rates, the
+   `verified_on` dates, `version`, and `effective_date`. Leave out a model whose
+   official price is ambiguous, scheduled to change, or not listed: it then displays
+   as `n/a`.
+2. Pin a newer upstream LiteLLM commit and the SHA-256 of its
+   `model_prices_and_context_window.json` in the selection file.
+3. Run `uv run python tools/update_pricing.py`. It refuses to write when an upstream
+   rate disagrees with a transcription or an alias has different prices. Commit the
+   selection and the regenerated `pricing.json` together, and add a changelog entry.
+
+`uv run python tools/update_pricing.py --upstream <file> --check` reproduces the
+bundled file from a local copy of the pinned snapshot without network access.
+
 ## Release
 
 The source distribution is deliberately limited to the project metadata, README,

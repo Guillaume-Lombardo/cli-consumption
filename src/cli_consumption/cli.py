@@ -1244,6 +1244,14 @@ _REPORT_ERROR_MESSAGES = {
         "sqlite:///<path> without uri parameters."
     ),
     "invalid_timezone": "Unknown timezone; use an IANA name such as Europe/Paris.",
+    "pricing_currency_mismatch": (
+        "The pricing override must use the bundled pricing currency."
+    ),
+    "pricing_file_invalid": (
+        "The pricing override is not a valid cli-consumption/pricing-override file."
+    ),
+    "pricing_file_too_large": "The pricing override exceeds the 256 KiB size limit.",
+    "pricing_file_unreadable": "The pricing override is not a readable regular file.",
     "invalid_window": (
         "Invalid report window; use dates or timezone-aware timestamps with "
         "--since earlier than --until."
@@ -1316,11 +1324,24 @@ def report_command(
             help="Pseudonymize project, machine, and model labels.",
         ),
     ] = False,
+    pricing: Annotated[
+        Path | None,
+        typer.Option(
+            "--pricing",
+            help="Local price override file merged over the bundled prices.",
+        ),
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit the versioned JSON report.")
     ] = False,
 ) -> None:
-    """Show token usage tables from the database without collecting."""
+    """Show token usage and estimated cost tables without collecting."""
+    from cli_consumption.pricing import PricingError, load_pricing
+
+    try:
+        prices = load_pricing(pricing)
+    except PricingError as error:
+        _abort_report(error.code, json_output=json_output)
     try:
         query = UsageQuery(
             view=view,
@@ -1334,6 +1355,7 @@ def report_command(
             timezone=timezone,
             breakdown=by,
             share_safe=share_safe,
+            pricing=prices,
         )
     except UsageQueryError as error:
         _abort_report(error.code, json_output=json_output)

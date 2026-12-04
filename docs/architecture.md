@@ -93,8 +93,8 @@ directory beside the output, checks that every target is a regular file or absen
 then replaces the previous single file or set and removes stale higher parts.
 Replacement is per file, so an interrupted install can leave a mixed set, which
 `snapshot ingest` refuses: it expands a base name to its contiguous parts, requires
-one set identifier per input and, per set, parts 1 to n and a single final part n, and
-verifies every
+one set identifier per base name and one base name per set, and, per set, parts 1 to
+n and a single final part n, and verifies every
 file before opening the database. It then re-reads each file, ingests it only if its
 SHA-256 digest is unchanged, and keeps only counters in memory. Unchanged partial
 snapshots record no ingestion run.

@@ -37,7 +37,7 @@ MAX_SNAPSHOT_PARTS = 9_999
 # Envelope version 2 binds each numbered part to its set, position, and end.
 SET_FORMAT_VERSION = 2
 _SET_ID = re.compile(r"[0-9a-f]{32}")
-_PART_NAME = re.compile(re.escape(PART_SUFFIX) + r"([0-9]{4})$")
+_PART_NAME = re.compile(re.escape(PART_SUFFIX) + r"([0-9]{4})\Z")
 
 _SNAPSHOT_COLLECTIONS = (
     "conversations",
@@ -127,6 +127,9 @@ class SnapshotFileSetWriter:
     """
 
     def __init__(self, output: Path, signing_key: Path) -> None:
+        if _PART_NAME.search(output.name):
+            # A part name is reserved for set members, which ``finish`` manages.
+            raise SnapshotFileError("snapshot_file_invalid")
         self._output = output
         self._signing_key = signing_key
         self._set_id = secrets.token_hex(16)
@@ -262,36 +265,37 @@ def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapsho
     return _read_snapshot_contents(input_path, verification_key)[0]
 
 
-def verify_snapshot_inputs(
-    inputs: list[list[Path]], verification_key: Path
-) -> list[str]:
+def verify_snapshot_inputs(paths: list[Path], verification_key: Path) -> list[str]:
     """Verify every file and every numbered set they form, keeping no snapshot.
 
-    ``inputs`` holds the files of each input, as ``snapshot_input_files`` expands
-    them. A file at a part name must be the signed part of that number, all files
-    of one input must belong to one set, and each set must be given whole: parts 1
-    to N of one set identifier, each once, with only part N marked final. Returns
-    one content digest per file, in order, which ``iter_verified_snapshots``
-    requires when the files are read again.
+    A file at a part name must be the signed part of that number, and a set member
+    must stand at a part name. One base name holds one set and one set holds one
+    base name, so parts cannot be swapped between sets, whether given by base name
+    or one by one. Each set must be given whole: parts 1 to N of one set
+    identifier, each once, with only part N marked final. Returns one content
+    digest per path, which ``iter_verified_snapshots`` requires when the files are
+    read again.
     """
     digests: list[str] = []
     sets: dict[str, list[SetPart]] = {}
-    for paths in inputs:
-        input_sets: set[str | None] = set()
-        for path in paths:
-            _, set_part, digest = _read_snapshot_contents(path, verification_key)
-            digests.append(digest)
-            name = _PART_NAME.search(path.name)
-            number = None if name is None else int(name.group(1))
-            # Only the signed part of that number may stand at a part name, so a
-            # renamed, reordered, or standalone file cannot join an expanded set.
-            if number != (None if set_part is None else set_part.part):
-                raise SnapshotFileError("snapshot_file_invalid")
-            if set_part is not None:
-                sets.setdefault(set_part.set_id, []).append(set_part)
-            input_sets.add(None if set_part is None else set_part.set_id)
-        if len(input_sets) > 1:
+    bases: dict[str, set[Path]] = {}
+    sets_of_base: dict[Path, set[str]] = {}
+    for path in paths:
+        _, set_part, digest = _read_snapshot_contents(path, verification_key)
+        digests.append(digest)
+        name = _PART_NAME.search(path.name)
+        if (name is None) != (set_part is None):
             raise SnapshotFileError("snapshot_file_invalid")
+        if name is None or set_part is None:
+            continue
+        if int(name.group(1)) != set_part.part:
+            raise SnapshotFileError("snapshot_file_invalid")
+        base = Path(os.path.abspath(path.with_name(path.name[: name.start()])))
+        sets.setdefault(set_part.set_id, []).append(set_part)
+        bases.setdefault(set_part.set_id, set()).add(base)
+        sets_of_base.setdefault(base, set()).add(set_part.set_id)
+    if any(len(found) > 1 for found in [*bases.values(), *sets_of_base.values()]):
+        raise SnapshotFileError("snapshot_file_invalid")
     for members in sets.values():
         numbers = sorted(member.part for member in members)
         finals = [member.part for member in members if member.final]

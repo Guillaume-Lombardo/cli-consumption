@@ -34,9 +34,9 @@ true. Earlier schemas must omit it.
    file bounds; a file set uses numbered `.part-NNNN` files. Each part is a
    `format_version` 2 envelope that signs its set identifier, part number, and final
    flag. A reader ingests a set only when each file stands at the name of its signed
-   part, the parts of one input share one identifier, they are numbered 1 to n, and
-   only part n is final, so an incomplete, mixed, reordered, or renamed set is
-   refused before anything is ingested.
+   part, one base name holds one set and one set one base name, the parts are
+   numbered 1 to n, and only part n is final, so an incomplete, mixed, reordered, or
+   renamed set is refused before anything is ingested.
 
 ## Consequences
 

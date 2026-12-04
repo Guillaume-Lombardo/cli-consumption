@@ -167,8 +167,9 @@ any file.
 `snapshot ingest --input` accepts the base name of a numbered set, which expands to
 its contiguous parts, and can be repeated. Every file, and every set's numbering and
 final part, is verified before the database is opened: a file at a part name must be
-the signed part of that number, the parts of one input must belong to one set, and
-one invalid, missing, foreign, or renamed file refuses the whole command. Each file is then read again and ingested
+the signed part of that number, one base name holds the parts of one set only, and
+one invalid, missing, foreign, or renamed file refuses the whole command. Parts may
+also be given one by one; they are ingested in the order given. Each file is then read again and ingested
 only if its bytes match the verified digest; a file replaced in between stops the
 command, and a rerun is safe. The JSON result lists only counters per snapshot.
 Partial snapshots are idempotent: ingesting the same parts again writes nothing and

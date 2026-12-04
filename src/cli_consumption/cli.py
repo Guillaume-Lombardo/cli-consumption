@@ -469,9 +469,12 @@ def snapshot_ingest(
     )
 
     try:
-        inputs = [snapshot_input_files(input_path) for input_path in input_paths]
-        files = [path for paths in inputs for path in paths]
-        digests = verify_snapshot_inputs(inputs, verification_key)
+        files = [
+            path
+            for input_path in input_paths
+            for path in snapshot_input_files(input_path)
+        ]
+        digests = verify_snapshot_inputs(files, verification_key)
     except (OSError, SnapshotFileError, SnapshotValidationError) as error:
         _abort_snapshot(
             getattr(error, "code", "snapshot_file_invalid"),
@@ -2170,7 +2173,10 @@ def _create_snapshot_files(
     """Write planned providers as signed files, batched providers as partial ones."""
     from cli_consumption.snapshot_files import SnapshotFileError, SnapshotFileSetWriter
 
-    writer = SnapshotFileSetWriter(output, signing_key)
+    try:
+        writer = SnapshotFileSetWriter(output, signing_key)
+    except SnapshotFileError as error:
+        _abort_snapshot(error.code, json_output=json_output)
     providers: list[str] = []
     malformed = oversized = 0
     placeholder: Snapshot | None = None

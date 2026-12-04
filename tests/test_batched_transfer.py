@@ -882,10 +882,14 @@ def test_incomplete_mixed_or_renamed_part_sets_are_refused(
     # Two complete sets whose members were swapped between their base names.
     part_path(other, 2).write_bytes(own)
     _refused(public_key, database, output, other)
+    each = [part_path(base, n) for base in (output, other) for n in (1, 2, 3)]
+    _refused(public_key, database, *each)
     second.write_bytes(own)
     part_path(other, 2).write_bytes(foreign)
     restored = _snapshot_ingest(public_key, tmp_path / "ok.sqlite", output, other)
     assert restored.exit_code == 0, restored.output
+    one_by_one = _snapshot_ingest(public_key, tmp_path / "each.sqlite", *each)
+    assert one_by_one.exit_code == 0, one_by_one.output
 
     # Members of one set swapped between part names keep their signed position.
     second.write_bytes(last.read_bytes())
@@ -904,12 +908,18 @@ def test_incomplete_mixed_or_renamed_part_sets_are_refused(
     shutil.copyfile(single, tmp_path / "out" / "lonely.part-0001")
     _refused(public_key, database, tmp_path / "out" / "lonely")
 
-    # Nor can one be written there.
-    named = _snapshot_create(
-        private_key, tmp_path / "out" / "named.part-0001", other_home, "--json"
-    )
-    assert named.exit_code == 2
-    assert json.loads(named.stdout) == {"error": {"code": "snapshot_file_invalid"}}
+    second.write_bytes(own)
+
+    # Nor can any output be written there, as one file or as a set of parts,
+    # and the member already standing there is left untouched.
+    for limit in (64, 1):
+        monkeypatch.setattr(snapshot_files_module, "MAX_SNAPSHOTS", limit)
+        named = _snapshot_create(private_key, first, other_home, "--json")
+        assert named.exit_code == 2
+        assert json.loads(named.stdout) == {"error": {"code": "snapshot_file_invalid"}}
+        assert snapshot_input_files(output) == [first, second, last]
+        assert not part_path(first, 1).exists()
+    assert _snapshot_ingest(public_key, database, output).exit_code == 0
 
 
 def test_a_part_changed_after_verification_is_never_ingested(
@@ -918,7 +928,7 @@ def test_a_part_changed_after_verification_is_never_ingested(
     output, _, public_key = _three_part_set(tmp_path, monkeypatch)
     other, _, _ = _three_part_set(tmp_path, monkeypatch, "other.snapshot")
     files = snapshot_input_files(output)
-    digests = snapshot_files_module.verify_snapshot_inputs([files], public_key)
+    digests = snapshot_files_module.verify_snapshot_inputs(files, public_key)
     # Same key, valid signature, but not the bytes that were verified.
     shutil.copyfile(part_path(other, 3), files[2])
     snapshots = snapshot_files_module.iter_verified_snapshots(

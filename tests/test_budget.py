@@ -2,18 +2,24 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from report_fixtures import CANARY, PATH_CANARY, _Builder, tokens
-from sqlalchemy import create_engine, text, update
+from sqlalchemy import create_engine, event, func, select, text, update
+from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.schema import CreateSchema, DropSchema
 from typer.testing import CliRunner
 
-from cli_consumption import budget
+from cli_consumption import budget, reporting_api
+from cli_consumption.api import create_app
 from cli_consumption.cli import app
-from cli_consumption.schema import downgrade_database
+from cli_consumption.schema import SchemaCompatibilityError, downgrade_database
 from cli_consumption.storage import ModelCall, create_database_engine, ingest_snapshot
 from cli_consumption.usage_report import UsageQueryError
 
@@ -21,6 +27,9 @@ PROJECT = f"private\u00a0project {CANARY}"
 MODEL = f"private-model-{CANARY}"
 NOW = datetime.fromisoformat("2026-03-29T10:00:00+00:00")
 BASE_RULE = {"period": "day", "metric": "tokens", "warning": 100, "limit": 150}
+BUDGET_URL = "/api/v1/reporting/budgets"
+READ_VALUE = f"read-{CANARY}"
+READ_HEADERS = {"Authorization": f"Bearer {READ_VALUE}"}
 
 
 def _config(path: Path, *rules: dict[str, Any], **options: Any) -> Path:
@@ -32,7 +41,7 @@ def _config(path: Path, *rules: dict[str, Any], **options: Any) -> Path:
 
 
 def _seed(
-    path: Path,
+    database: Path | Engine,
     calls: list[tuple[str | None, str, int]],
     *,
     provider: str = "codex",
@@ -57,12 +66,71 @@ def _seed(
             model=model,
             usage=tokens(count),
         )
-    engine = create_database_engine(path)
+    if isinstance(database, Engine):
+        for snapshot in build.snapshots.values():
+            ingest_snapshot(database, snapshot)
+        return
+    engine = create_database_engine(database)
     try:
         for snapshot in build.snapshots.values():
             ingest_snapshot(engine, snapshot)
     finally:
         engine.dispose()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def budget_engine(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Engine]:
+    if request.param == "sqlite":
+        engine = create_database_engine(tmp_path / "budgets.sqlite")
+        try:
+            yield engine
+        finally:
+            engine.dispose()
+        return
+
+    url = os.environ.get("TEST_POSTGRESQL_URL")
+    if url is None:
+        pytest.skip("TEST_POSTGRESQL_URL is not configured")
+    schema = f"budget_test_{uuid.uuid4().hex}"
+    admin = create_engine(url)
+    try:
+        with admin.begin() as connection:
+            connection.execute(CreateSchema(schema))
+        try:
+            engine = create_engine(
+                make_url(url).update_query_dict({"options": f"-csearch_path={schema}"})
+            )
+            try:
+                yield engine
+            finally:
+                engine.dispose()
+        finally:
+            with admin.begin() as connection:
+                connection.execute(DropSchema(schema, cascade=True))
+    finally:
+        admin.dispose()
+
+
+def _collector_status(engine: Engine, config: budget.BudgetConfig) -> str:
+    with TestClient(
+        create_app(engine, read_token=READ_VALUE, budgets=config)
+    ) as client:
+        result = client.get(BUDGET_URL, headers=READ_HEADERS)
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    assert CANARY not in result.text
+    assert result.json() == {
+        "schema": "cli-consumption/budget-summary",
+        "schema_version": 1,
+        "calendar": result.json()["calendar"],
+        "notice": (
+            "Budgets describe recorded usage. Estimated USD uses public API "
+            "list prices, "
+            "including API-equivalent estimates for subscriptions. "
+            "These figures cannot establish a bill, payment, balance or plan limit."
+        ),
+    }
+    return result.json()["calendar"]
 
 
 @pytest.mark.parametrize(
@@ -139,7 +207,9 @@ def test_budget_cli_thresholds_and_privacy(
 class _FixedDateTime(datetime):
     @classmethod
     def now(cls, tz: Any = None) -> datetime:
-        return NOW.astimezone(tz)
+        return cls.instant.astimezone(tz)
+
+    instant = NOW
 
 
 @pytest.mark.parametrize(
@@ -152,11 +222,15 @@ class _FixedDateTime(datetime):
     ],
 )
 def test_calendar_windows(
-    tmp_path: Path, timezone: str, now: str, expected: tuple[int, int, int]
+    tmp_path: Path,
+    budget_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    timezone: str,
+    now: str,
+    expected: tuple[int, int, int],
 ) -> None:
-    database = tmp_path / "calendar.sqlite"
     _seed(
-        database,
+        budget_engine,
         [
             ("2026-03-01T00:00:00+00:00", MODEL, 4),
             ("2026-03-28T22:59:59.999999+00:00", MODEL, 8),
@@ -172,27 +246,32 @@ def test_calendar_windows(
             ("2026-10-25T23:00:00+00:00", MODEL, 32),
         ],
     )
-    config = _config(
-        tmp_path / "budgets.json",
-        *({**BASE_RULE, "period": period} for period in ("day", "week", "month")),
-        timezone=timezone,
+    instant = datetime.fromisoformat(now)
+    monkeypatch.setattr(_FixedDateTime, "instant", instant)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    rules = [
+        {**BASE_RULE, "period": period, "warning": count - 1, "limit": count}
+        for period, count in zip(("day", "week", "month"), expected, strict=True)
+    ]
+    config = budget.load_budgets(
+        _config(tmp_path / "budgets.json", *rules, timezone=timezone)
     )
-    engine = create_database_engine(database)
-    try:
-        _, report = budget.check_budgets(
-            engine, budget.load_budgets(config), as_of=datetime.fromisoformat(now)
-        )
-    finally:
-        engine.dispose()
+    _, report = budget.check_budgets(budget_engine, config, as_of=instant)
     assert tuple(row["value"] for row in report["budgets"]) == expected
+    for rule in rules:
+        single_rule = budget.load_budgets(
+            _config(tmp_path / "budgets.json", rule, timezone=timezone)
+        )
+        assert _collector_status(budget_engine, single_rule) == "exceeded"
 
 
 def test_cost_budget_uses_exact_bundled_estimates_and_refuses_partial_total(
     tmp_path: Path,
+    budget_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database = tmp_path / "cost.sqlite"
     _seed(
-        database,
+        budget_engine,
         [
             (NOW.isoformat(), "gpt-5", 800_000),
             (NOW.isoformat(), MODEL, 10),
@@ -212,13 +291,12 @@ def test_cost_budget_uses_exact_bundled_estimates_and_refuses_partial_total(
         {**cost, "model": "gpt-5", "warning": "1", "limit": "1.000001"},
         {**BASE_RULE, "provider": "claude-code"},
     )
-    engine = create_database_engine(database)
-    try:
-        status, report = budget.check_budgets(
-            engine, budget.load_budgets(config), as_of=NOW
-        )
-    finally:
-        engine.dispose()
+    parsed = budget.load_budgets(config)
+    status, report = budget.check_budgets(budget_engine, parsed, as_of=NOW)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    assert _collector_status(budget_engine, parsed) == "exceeded"
+    unpriced = budget.load_budgets(_config(config, cost))
+    assert _collector_status(budget_engine, unpriced) == "unavailable"
     assert status is budget.Status.EXCEEDED
     assert [row["status"] for row in report["budgets"]] == [
         "unavailable",
@@ -248,28 +326,28 @@ def test_cost_budget_uses_exact_bundled_estimates_and_refuses_partial_total(
 
 @pytest.mark.parametrize("with_untimed", [True, False])
 def test_unmeasured_calls_never_produce_a_partial_token_alert(
-    tmp_path: Path, with_untimed: bool
+    tmp_path: Path,
+    budget_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    with_untimed: bool,
 ) -> None:
-    database = tmp_path / "partial.sqlite"
     calls: list[tuple[str | None, str, int]] = [(NOW.isoformat(), "gpt-5", 500)]
     if with_untimed:
         calls.append((None, "gpt-5", 200))
-    _seed(database, calls)
+    _seed(budget_engine, calls)
     if not with_untimed:
-        _seed(database, [(NOW.isoformat(), "gpt-5", 200)], provider="copilot")
-    config = _config(tmp_path / "budgets.json", BASE_RULE)
-    engine = create_database_engine(database)
-    try:
-        status, report = budget.check_budgets(
-            engine, budget.load_budgets(config), as_of=NOW
-        )
-    finally:
-        engine.dispose()
+        _seed(budget_engine, [(NOW.isoformat(), "gpt-5", 200)], provider="copilot")
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    status, report = budget.check_budgets(budget_engine, config, as_of=NOW)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    assert _collector_status(budget_engine, config) == "unavailable"
     assert status is budget.Status.UNAVAILABLE
     assert report["budgets"][0]["value"] is None
 
 
-def test_replica_ownership_precedes_budget_scope(tmp_path: Path) -> None:
+def test_replica_ownership_precedes_budget_scope(
+    tmp_path: Path, budget_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
     build = _Builder()
     earlier = "2026-03-28T23:59:59+00:00"
     for project, when in (("owner", earlier), ("copy", NOW.isoformat())):
@@ -305,14 +383,18 @@ def test_replica_ownership_precedes_budget_scope(tmp_path: Path) -> None:
         {**BASE_RULE, "project": "copy", "provider": "claude-code", "model": MODEL},
         {**BASE_RULE, "project": "owner"},
     )
-    engine = create_database_engine(tmp_path / "replicas.sqlite")
-    try:
-        ingest_snapshot(engine, build.snapshot("claude"))
-        status, report = budget.check_budgets(
-            engine, budget.load_budgets(config), as_of=NOW
+    ingest_snapshot(budget_engine, build.snapshot("claude"))
+    parsed = budget.load_budgets(config)
+    status, report = budget.check_budgets(budget_engine, parsed, as_of=NOW)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    assert _collector_status(budget_engine, parsed) == "unavailable"
+    assert (
+        _collector_status(
+            budget_engine,
+            budget.load_budgets(_config(config, {**BASE_RULE, "project": "copy"})),
         )
-    finally:
-        engine.dispose()
+        == "ok"
+    )
     assert status is budget.Status.UNAVAILABLE
     assert [row["value"] for row in report["budgets"]] == [40, 40, None]
 
@@ -364,7 +446,11 @@ def test_budget_schema_rejects_bad_values(
     ],
 )
 def test_budget_file_errors_are_bounded_and_private(
-    tmp_path: Path, kind: str, code: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kind: str,
+    code: str,
 ) -> None:
     config = tmp_path / f"{CANARY}.json"
     if kind == "malformed":
@@ -397,7 +483,355 @@ def test_budget_file_errors_are_bounded_and_private(
             assert "budget file" in result.stderr
         assert CANARY not in result.output
         assert str(tmp_path) not in result.output
+    monkeypatch.setenv("BUDGET_TEST_READ", READ_VALUE)
+    result = runner.invoke(
+        app,
+        [
+            "serve",
+            "--read-token-env",
+            "BUDGET_TEST_READ",
+            "--budgets-config",
+            str(config),
+            "--database",
+            str(database),
+        ],
+    )
+    assert result.exit_code == 2, result.output
+    assert "budget_config_invalid" in result.stderr
+    assert CANARY not in result.output + caplog.text
+    assert str(tmp_path) not in result.output + caplog.text
     assert not database.exists()
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_serve_budget_file_is_explicit_and_loaded_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: bool
+) -> None:
+    config = _config(tmp_path / "budgets.json", {**BASE_RULE, "project": PROJECT})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BUDGET_TEST_READ", READ_VALUE)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    _seed(tmp_path / "usage.sqlite", [(NOW.isoformat(), MODEL, 100)])
+
+    def run(application: Any, **kwargs: Any) -> None:
+        assert kwargs["access_log"] is False
+        config.write_text(CANARY)
+        with TestClient(application) as client:
+            response = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert response.status_code == 200
+            assert response.json()["calendar"] == (
+                "warning" if configured else "disabled"
+            )
+            assert CANARY not in response.text
+
+    monkeypatch.setattr("uvicorn.run", run)
+    arguments = ["serve", "-d", "usage.sqlite", "--read-token-env", "BUDGET_TEST_READ"]
+    if configured:
+        arguments += ["--budgets-config", str(config)]
+    result = CliRunner().invoke(app, arguments)
+    assert result.exit_code == 0, result.exception
+    assert CANARY not in result.output
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_budget_summary_requires_credentials_even_on_localhost(
+    tmp_path: Path, configured: bool
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        with TestClient(
+            create_app(engine, budgets=config if configured else None)
+        ) as client:
+            response = client.get(BUDGET_URL)
+        assert response.status_code == 401
+        assert response.json() == {"detail": "authentication_required"}
+        assert response.headers["cache-control"] == "no-store"
+    finally:
+        engine.dispose()
+
+
+def test_budget_summary_auth_and_omission(
+    budget_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    _seed(budget_engine, [(NOW.isoformat(), "gpt-5", 150)])
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    tokens = {
+        scope: f"{scope}-{CANARY}"
+        for scope in ("ingest", "export", "metrics", "layout")
+    }
+    application = create_app(
+        budget_engine,
+        tokens["ingest"],
+        read_token=READ_VALUE,
+        export_token=tokens["export"],
+        metrics_token=tokens["metrics"],
+        layout_token=tokens["layout"],
+        budgets=config,
+    )
+    export_headers = {"Authorization": f"Bearer {tokens['export']}"}
+    with TestClient(application) as client:
+        for token, status, code in (
+            (f"unknown-{CANARY}", 401, "authentication_required"),
+            *(
+                (tokens[scope], 403, "authorization_denied")
+                for scope in ("ingest", "metrics", "layout")
+            ),
+        ):
+            response = client.get(
+                BUDGET_URL, headers={"Authorization": f"Bearer {token}"}
+            )
+            assert response.status_code == status
+            assert response.json() == {"detail": code}
+            assert response.headers["cache-control"] == "no-store"
+
+        assert (
+            client.get(BUDGET_URL, headers=READ_HEADERS).json()["calendar"]
+            == "exceeded"
+        )
+        assert (
+            client.get(
+                BUDGET_URL, params={"profile": "detailed"}, headers=export_headers
+            ).json()["calendar"]
+            == "exceeded"
+        )
+
+        # A request without an authorized detailed profile cannot run evaluation.
+        def unexpected(*args: Any, **kwargs: Any) -> None:
+            pytest.fail("unexpected budget evaluation")
+
+        monkeypatch.setattr(budget, "_measure", unexpected)
+        omitted = client.get(
+            BUDGET_URL, params={"profile": "share-safe"}, headers=READ_HEADERS
+        )
+        assert omitted.status_code == 204
+        assert not omitted.content
+        assert omitted.headers["cache-control"] == "no-store"
+
+        for query in (
+            f"?profile={CANARY}",
+            "?profile=share-safe&profile=detailed",
+            f"?project={CANARY}",
+        ):
+            invalid = client.get(BUDGET_URL + query, headers=READ_HEADERS)
+            assert invalid.status_code == 422
+            assert invalid.json() == {"detail": "invalid_reporting_request"}
+            assert invalid.headers["cache-control"] == "no-store"
+
+        export_url = "/api/v1/reporting/export"
+        denied = client.post(export_url, json={}, headers=READ_HEADERS)
+        assert denied.status_code == 403
+        assert denied.json() == {"detail": "authorization_denied"}
+        for profile in ("detailed", "share-safe"):
+            query = {
+                "version": 1,
+                "window": {
+                    "since": "2026-03-29T00:00:00Z",
+                    "until": "2026-03-30T00:00:00Z",
+                },
+                "filters": {},
+                "profile": profile,
+            }
+            dashboard = client.post(
+                "/api/v1/reporting/dashboard", json=query, headers=READ_HEADERS
+            )
+            export = client.post(export_url, json=query, headers=export_headers)
+            assert dashboard.status_code == export.status_code == 200
+            for response in (dashboard, export):
+                assert "cli-consumption/budget-summary" not in response.text
+                assert "Budgets describe recorded usage" not in response.text
+                assert '"calendar":' not in response.text
+            if profile == "share-safe":
+                assert CANARY not in dashboard.text + export.text
+    assert CANARY not in caplog.text
+
+
+def test_budget_summary_reads_one_snapshot(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(budget_engine, [(NOW.isoformat(), MODEL, 100)])
+    if budget_engine.dialect.name == "sqlite":
+        with budget_engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    config = budget.load_budgets(
+        _config(tmp_path / "budgets.json", BASE_RULE, BASE_RULE)
+    )
+    measure = budget._measure
+    seen: list[Connection] = []
+
+    def measure_during_write(connection: Connection, *args: Any) -> Any:
+        value = measure(connection, *args)
+        seen.append(connection)
+        if len(seen) == 1:
+            with budget_engine.begin() as writer:
+                writer.execute(update(ModelCall).values(total_tokens=150))
+        return value
+
+    monkeypatch.setattr(budget, "_measure", measure_during_write)
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    assert _collector_status(budget_engine, config) == "warning"
+    assert len(seen) == 2
+    assert seen[0] is seen[1]
+    assert _collector_status(budget_engine, config) == "exceeded"
+
+
+def test_budget_summary_accepts_an_extra_database_index(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    _seed(budget_engine, [(NOW.isoformat(), MODEL, 100)])
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    with budget_engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE INDEX budget_test_timestamp ON model_calls (timestamp)"
+        )
+
+    assert _collector_status(budget_engine, config) == "warning"
+    with pytest.raises(SchemaCompatibilityError):
+        budget.check_budgets(budget_engine, config, as_of=NOW)
+
+
+@pytest.mark.parametrize("budget_engine", ["postgresql"], indirect=True)
+def test_postgresql_budget_summary_applies_one_deadline_to_all_rules(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(
+        _config(tmp_path / "budgets.json", BASE_RULE, BASE_RULE)
+    )
+    _seed(budget_engine, [(NOW.isoformat(), MODEL, 100)])
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    monkeypatch.setattr(reporting_api, "REPORTING_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(reporting_api, "MAX_CONCURRENT_REPORTS", 1)
+    measure = budget._measure
+    timeouts = []
+
+    def measure_with_slow_sql(connection: Connection, *args: Any) -> Any:
+        timeout = connection.exec_driver_sql(
+            "SELECT setting::integer FROM pg_settings WHERE name = 'statement_timeout'"
+        ).scalar_one()
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            connection.exec_driver_sql("SELECT pg_sleep(0.6)")
+        else:
+            connection.exec_driver_sql("SELECT pg_sleep(2)")
+        return measure(connection, *args)
+
+    monkeypatch.setattr(budget, "_measure", measure_with_slow_sql)
+    with TestClient(
+        create_app(budget_engine, read_token=READ_VALUE, budgets=config)
+    ) as client:
+        response = client.get(BUDGET_URL, headers=READ_HEADERS)
+        assert response.status_code == 503
+        assert response.json() == {"detail": "reporting_timeout"}
+        assert response.headers["cache-control"] == "no-store"
+        assert len(timeouts) == 2
+        assert 0 < timeouts[1] < timeouts[0] - 500
+
+        monkeypatch.setattr(budget, "_measure", measure)
+        retry = client.get(BUDGET_URL, headers=READ_HEADERS)
+        assert retry.status_code == 200
+        assert retry.json()["calendar"] == "warning"
+
+
+@pytest.mark.parametrize("budget_engine", ["postgresql"], indirect=True)
+def test_postgresql_budget_first_fetch_gets_remaining_time(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    monkeypatch.setattr(reporting_api, "REPORTING_TIMEOUT_SECONDS", 1.0)
+    remaining = []
+
+    def observe_statement(
+        connection: Connection,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: bool,
+    ) -> None:
+        if statement.startswith("DECLARE budget_summary_rows"):
+            # Simulate time spent by DECLARE before PostgreSQL can fetch a row.
+            connection.exec_driver_sql("SELECT pg_sleep(0.6)")
+        if statement.startswith("FETCH"):
+            remaining.append(
+                connection.exec_driver_sql(
+                    "SELECT setting::integer FROM pg_settings "
+                    "WHERE name = 'statement_timeout'"
+                ).scalar_one()
+            )
+
+    def slow_rows(
+        connection: Connection,
+        _rule: budget.BudgetRule,
+        _since: datetime,
+        _now: datetime,
+        _prices: Any,
+        deadline: float,
+    ) -> Any:
+        with budget._budget_rows(
+            connection, select(func.pg_sleep(2)), deadline
+        ) as rows:
+            return next(rows)
+
+    event.listen(budget_engine, "before_cursor_execute", observe_statement)
+    monkeypatch.setattr(budget, "_measure", slow_rows)
+    with TestClient(
+        create_app(budget_engine, read_token=READ_VALUE, budgets=config)
+    ) as client:
+        response = client.get(BUDGET_URL, headers=READ_HEADERS)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "reporting_timeout"}
+    assert len(remaining) == 1
+    assert 0 < remaining[0] <= 400
+
+
+def test_sqlite_budget_checks_deadline_before_next_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(budget, "monotonic", lambda: now[0])
+    source = func.json_each(json.dumps(list(range(2500)))).table_valued("value")
+    engine = create_engine("sqlite://")
+    try:
+        with (
+            engine.connect() as connection,
+            budget._budget_rows(connection, select(source.c.value), 1.0) as rows,
+        ):
+            assert [next(rows)["value"] for _ in range(1000)] == list(range(1000))
+            now[0] = 1.0
+            with pytest.raises(TimeoutError):
+                next(rows)
+    finally:
+        engine.dispose()
+
+
+def test_budget_summary_failure_is_fixed_and_private(
+    budget_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / f"{CANARY}.json", BASE_RULE))
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(CANARY)
+
+    monkeypatch.setattr(budget, "_measure", fail)
+    with TestClient(
+        create_app(budget_engine, read_token=READ_VALUE, budgets=config)
+    ) as client:
+        response = client.get(BUDGET_URL, headers=READ_HEADERS)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "internal_server_error"}
+    assert response.headers["cache-control"] == "no-store"
+    assert CANARY not in response.text + caplog.text
+    log = json.loads(caplog.records[-1].getMessage())
+    assert log["route"] == BUDGET_URL
+    assert log["code"] == "internal_server_error"
 
 
 def test_missing_budget_database_is_not_created(tmp_path: Path) -> None:

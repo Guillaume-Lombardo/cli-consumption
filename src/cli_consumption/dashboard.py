@@ -5,7 +5,6 @@ import json
 import math
 import os
 import tempfile
-import time as time_module
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -35,6 +34,7 @@ from cli_consumption.reporting import (
     iter_report_rows,
     report_statement,
 )
+from cli_consumption.reporting import report_snapshot as _dashboard_snapshot
 from cli_consumption.storage import (
     ContextSample,
     Conversation,
@@ -248,46 +248,6 @@ def _enforce_estimate(estimate: ReportEstimate) -> None:
         raise DashboardLimitError("dashboard_record_limit_exceeded")
     if estimate.scalar_bytes > MAX_DASHBOARD_ESTIMATED_BYTES:
         raise DashboardLimitError("dashboard_estimated_size_limit_exceeded")
-
-
-@contextmanager
-def _dashboard_snapshot(
-    engine: Engine,
-    *,
-    timeout_seconds: float | None = None,
-) -> Iterator[Connection]:
-    with engine.connect() as original_connection:
-        connection = original_connection
-        if connection.dialect.name == "postgresql":
-            connection = connection.execution_options(isolation_level="REPEATABLE READ")
-        if connection.dialect.name == "sqlite":
-            connection.exec_driver_sql("BEGIN DEFERRED")
-            driver_connection = connection.connection.driver_connection
-            set_progress_handler = getattr(
-                driver_connection,
-                "set_progress_handler",
-                None,
-            )
-            if timeout_seconds is not None and set_progress_handler is not None:
-                deadline = time_module.monotonic() + timeout_seconds
-                set_progress_handler(
-                    lambda: int(time_module.monotonic() >= deadline),
-                    10_000,
-                )
-            try:
-                yield connection
-            finally:
-                if timeout_seconds is not None and set_progress_handler is not None:
-                    set_progress_handler(None, 0)
-                connection.rollback()
-            return
-        with connection.begin():
-            if timeout_seconds is not None and connection.dialect.name == "postgresql":
-                connection.exec_driver_sql(
-                    "SET LOCAL statement_timeout = "
-                    f"{max(1, int(timeout_seconds * 1_000))}"
-                )
-            yield connection
 
 
 def _atomic_write(output: Path, writer: Callable[[Any], None]) -> None:

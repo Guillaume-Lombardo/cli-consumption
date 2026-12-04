@@ -539,6 +539,26 @@ keeps only token counters, the model name used for pricing, the timestamp, and t
 deduplication digest computed by the Claude adapter; content is parsed transiently
 and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
 
+## Collector calendar budget status
+
+The collector loads budget rule metrics, periods, selectors and thresholds, and
+the evaluation timezone from an explicitly configured operator file at startup.
+The evaluator uses existing call timestamps, normalized labels and counters, and
+replica ownership to measure recorded usage and estimated USD. Rules and results
+stay in memory. The collector adds no database or snapshot fields.
+
+The dedicated endpoint requires a configured credential with database-wide
+`read` access even on localhost. A detailed response contains two fixed schema
+fields, a fixed usage notice, and one derived status for all published calendar
+rules. That status can disclose that usage crossed an operator-defined threshold.
+The response carries no labels, selectors, thresholds, observed values, rule
+identifiers or counts, timestamps, file paths or credentials.
+
+Share-safe requests omit the entire summary, including its status. Dashboard
+datasets, standalone HTML, CSV and MCP also omit it. Configuration failures and
+request errors use fixed diagnostics without file paths, configuration fields,
+bearer headers or SQL parameters.
+
 ## MCP usage tools
 
 `cli-consumption mcp` reads an existing local SQLite usage database in read-only

@@ -5,15 +5,19 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal
 from enum import IntEnum, StrEnum
+from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy import Select, and_, or_, select
+from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
@@ -31,6 +35,7 @@ from cli_consumption.reporting import (
     COUNTER_TOKEN_COLUMNS,
     ReportFilters,
     replicated_calls,
+    report_snapshot,
 )
 from cli_consumption.schema import verify_current_database_schema
 from cli_consumption.storage import Conversation, ModelCall
@@ -205,6 +210,7 @@ def _measure(
     start: datetime,
     as_of: datetime,
     prices: PriceTable,
+    deadline: float | None = None,
 ) -> int | Decimal | None:
     call = ModelCall.__table__
     conversation = Conversation.__table__
@@ -251,8 +257,8 @@ def _measure(
 
     total: int | Decimal | None = None
     complete = True
-    with connection.execute(statement.execution_options(yield_per=1000)) as result:
-        for row in result.mappings():
+    with _budget_rows(connection, statement, deadline) as rows:
+        for row in rows:
             if any(type(row[name]) is not int or row[name] < 0 for name in counters):
                 raise ValueError("Invalid stored token counter")
             one_hour = row.get("cache_write_1h_input_tokens")
@@ -281,6 +287,68 @@ def _measure(
     return total if complete else None
 
 
+def _apply_budget_deadline(connection: Connection, deadline: float) -> None:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("budget evaluation timed out")
+    if connection.dialect.name == "postgresql":
+        # PostgreSQL applies statement_timeout independently to each FETCH.
+        connection.exec_driver_sql(
+            f"SET LOCAL statement_timeout = {max(1, int(remaining * 1_000))}"
+        )
+
+
+@contextmanager
+def _budget_rows(
+    connection: Connection, statement: Select, deadline: float | None
+) -> Iterator[Iterator[RowMapping]]:
+    if deadline is None or connection.dialect.name != "postgresql":
+        with connection.execute(statement.execution_options(yield_per=1000)) as result:
+            mappings = result.mappings()
+            yield (
+                iter(mappings)
+                if deadline is None
+                else _fetch_budget_rows(
+                    connection, deadline, partial(mappings.fetchmany, 1000)
+                )
+            )
+        return
+
+    # Keep DECLARE and the first FETCH separate. SQLAlchemy's streaming result
+    # fetches the first row during execute, before we could renew the timeout.
+    compiled = statement.compile(
+        dialect=connection.dialect, compile_kwargs={"render_postcompile": True}
+    )
+    _apply_budget_deadline(connection, deadline)
+    connection.exec_driver_sql(
+        f"DECLARE budget_summary_rows NO SCROLL CURSOR FOR {compiled}", compiled.params
+    )
+    yield _fetch_budget_rows(
+        connection, deadline, partial(_fetch_postgresql, connection)
+    )
+    connection.exec_driver_sql("CLOSE budget_summary_rows")
+
+
+def _fetch_postgresql(connection: Connection) -> Sequence[RowMapping]:
+    with connection.exec_driver_sql(
+        "FETCH FORWARD 1000 FROM budget_summary_rows"
+    ) as result:
+        return result.mappings().all()
+
+
+def _fetch_budget_rows(
+    connection: Connection,
+    deadline: float,
+    fetch: Callable[[], Sequence[RowMapping]],
+) -> Iterator[RowMapping]:
+    while True:
+        _apply_budget_deadline(connection, deadline)
+        rows = fetch()
+        if not rows:
+            return
+        yield from rows
+
+
 def _status(rule: BudgetRule, value: int | Decimal | None) -> Status:
     if value is None:
         return Status.UNAVAILABLE
@@ -304,32 +372,12 @@ def check_budgets(
 ) -> tuple[Status, dict[str, Any]]:
     """Evaluate every rule at one instant and from one coherent SQL snapshot."""
     now = datetime.now(UTC) if as_of is None else as_of.astimezone(UTC)
-    day = now.astimezone(config.zone).date()
     prices = bundled_pricing()
-    status = Status.OK
-    rows = []
     with _read_snapshot(engine) as connection:
         verify_current_database_schema(connection)
-        for number, rule in enumerate(config.rules, 1):
-            start, end = rule.period.dates(day)
-            since = datetime.combine(start, time.min, tzinfo=config.zone)
-            value = _measure(connection, rule, since, now, prices)
-            state = _status(rule, value)
-            status = max(status, state)
-            if not share_safe:
-                rows.append(
-                    {
-                        "rule": number,
-                        "metric": rule.metric.value,
-                        "period": rule.period.value,
-                        "start_date": start.isoformat(),
-                        "end_date_exclusive": end.isoformat(),
-                        "value": _json_amount(value),
-                        "warning": _json_amount(rule.warning),
-                        "limit": _json_amount(rule.limit),
-                        "status": state.name.lower(),
-                    }
-                )
+        status, rows = _evaluate_budgets(
+            connection, config, now, prices, detailed=not share_safe
+        )
     report = {
         "schema": "cli-consumption/budget-check",
         "schema_version": 1,
@@ -345,6 +393,57 @@ def check_budgets(
                 "version": prices.version,
             }
     return status, report
+
+
+def collector_budget_status(
+    engine: Engine, config: BudgetConfig, *, timeout_seconds: float
+) -> Status:
+    """Evaluate status on the running collector's initialized schema."""
+    deadline = monotonic() + timeout_seconds
+    now = datetime.now(UTC)
+    prices = bundled_pricing()
+    with report_snapshot(engine, timeout_seconds=timeout_seconds) as connection:
+        status, _ = _evaluate_budgets(
+            connection, config, now, prices, detailed=False, deadline=deadline
+        )
+    return status
+
+
+def _evaluate_budgets(
+    connection: Connection,
+    config: BudgetConfig,
+    now: datetime,
+    prices: PriceTable,
+    *,
+    detailed: bool,
+    deadline: float | None = None,
+) -> tuple[Status, list[dict[str, Any]]]:
+    day = now.astimezone(config.zone).date()
+    status = Status.OK
+    rows = []
+    for number, rule in enumerate(config.rules, 1):
+        if deadline is not None:
+            _apply_budget_deadline(connection, deadline)
+        start, end = rule.period.dates(day)
+        since = datetime.combine(start, time.min, tzinfo=config.zone)
+        value = _measure(connection, rule, since, now, prices, deadline)
+        state = _status(rule, value)
+        status = max(status, state)
+        if detailed:
+            rows.append(
+                {
+                    "rule": number,
+                    "metric": rule.metric.value,
+                    "period": rule.period.value,
+                    "start_date": start.isoformat(),
+                    "end_date_exclusive": end.isoformat(),
+                    "value": _json_amount(value),
+                    "warning": _json_amount(rule.warning),
+                    "limit": _json_amount(rule.limit),
+                    "status": state.name.lower(),
+                }
+            )
+    return status, rows
 
 
 def render_budgets(report: dict[str, Any]) -> str:

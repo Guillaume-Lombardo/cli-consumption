@@ -8,6 +8,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Publish an authenticated calendar budget status from an explicit
+  `serve --budgets-config` file. The collector reports one aggregate status
+  for recorded tokens and estimated USD and omits it from share-safe reports
+  and exports.
+
 - Declare which usage insight signals each adapter can report. The dashboard and
   `report insights` can show zero measured events for a supported signal even
   when it has never appeared in storage. Unsupported signals remain unavailable.

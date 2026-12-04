@@ -7,16 +7,17 @@ const demoMode = process.env.MOCK_COLLECTOR_DATASET === "demo";
 const port = Number(process.env.MOCK_COLLECTOR_PORT ?? 4311);
 
 // Screenshots show the product's default layout; e2e assertions use a custom one.
+const defaultLayout = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../tests/fixtures/dashboard_layout_v1_contract.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+).default;
 const layout = demoMode
-  ? JSON.parse(
-      readFileSync(
-        new URL(
-          "../../../tests/fixtures/dashboard_layout_v1_contract.json",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    ).default
+  ? defaultLayout
   : JSON.parse(
       readFileSync(
         new URL(
@@ -274,6 +275,12 @@ createServer((request, response) => {
   if (request.method === "POST" && request.url === "/__e2e/echo-window") {
     echoWindow = true;
     send(response, 200, { status: "echoing" });
+    return;
+  }
+  if (request.method === "POST" && request.url === "/__e2e/default-layout") {
+    savedLayout = structuredClone(defaultLayout);
+    layoutRevision += 1;
+    send(response, 200, { status: "default" });
     return;
   }
   if (request.method === "POST" && request.url?.startsWith("/__e2e/activity-width/")) {

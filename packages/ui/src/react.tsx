@@ -19,7 +19,6 @@ import {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import {
   COST_ESTIMATE_LABEL,
@@ -101,10 +100,13 @@ export function useOverflowEdges<T extends HTMLElement>() {
  * headline trend and the token series never show days beside weeks.
  */
 const trendFigures = new Set<HTMLElement>();
-const trendListeners = new Set<() => void>();
 let trendObserver: ResizeObserver | null = null;
-let trendsCoarse = false;
 
+/*
+ * The attribute is set on the DOM, not through React state, so a trend mounted
+ * in a narrow slot is coarse from its first frame: React attaches refs during
+ * the commit, before the browser paints.
+ */
 function updateTrendDensity() {
   let narrowest = Number.POSITIVE_INFINITY;
   for (const figure of trendFigures) {
@@ -115,9 +117,7 @@ function updateTrendDensity() {
   const rem =
     Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const coarse = narrowest <= 30 * rem;
-  if (coarse === trendsCoarse) return;
-  trendsCoarse = coarse;
-  for (const listener of trendListeners) listener();
+  for (const figure of trendFigures) figure.toggleAttribute("data-coarse", coarse);
 }
 
 /** Callback ref registering a trend figure; React calls the cleanup on detach. */
@@ -132,13 +132,6 @@ function trackTrend(figure: HTMLElement | null) {
     trendObserver?.unobserve(figure);
     trendFigures.delete(figure);
     updateTrendDensity();
-  };
-}
-
-function subscribeTrendDensity(listener: () => void) {
-  trendListeners.add(listener);
-  return () => {
-    trendListeners.delete(listener);
   };
 }
 
@@ -1303,11 +1296,6 @@ export function TrendColumns({
   /** A hidden daily table; off when the caller already shows one. */
   table?: boolean;
 }) {
-  const coarseShown = useSyncExternalStore(
-    subscribeTrendDensity,
-    () => trendsCoarse,
-    () => false,
-  );
   if (!points.some((point) => point.value > 0)) {
     return (
       <figure className="trend trend-empty">
@@ -1319,12 +1307,7 @@ export function TrendColumns({
   const fine = trendGrain(points.length, 120);
   const coarse = trendGrain(points.length, 36);
   return (
-    <figure
-      className="trend"
-      data-coarse={coarseShown ? "true" : undefined}
-      data-stack={parts ? "true" : undefined}
-      ref={trackTrend}
-    >
+    <figure className="trend" data-stack={parts ? "true" : undefined} ref={trackTrend}>
       <figcaption className="sr-only">{`${label}, ${points.length} UTC days`}</figcaption>
       <TrendPlot
         buckets={bucketTrend(points, fine)}

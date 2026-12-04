@@ -451,12 +451,16 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
 
 test("draws the headline trend and the token series at one grain", async ({ page }) => {
   await collectorAction("reset");
-  // A real 90-day window: daily columns when every trend is wider than 30rem,
-  // weekly ones for all of them as soon as one is narrower.
+  // A real 90-day window on the default layout (Activity full width): daily
+  // columns when every trend is wider than 30rem, weekly ones for all of them as
+  // soon as one is narrower. At 850 px the side-by-side headline trend is the
+  // narrow one while the full-width token series is not.
   await collectorAction("echo-window");
+  await collectorAction("default-layout");
   await page.goto("/login");
   await page.getByLabel("Dashboard password").fill("e2e dashboard password");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/dashboard\?range=30$/);
   const grainsAt = async (width: number) => {
     await page.setViewportSize({ width, height: 900 });
     const trends = page.locator(".trend:not(.trend-empty)");
@@ -501,12 +505,18 @@ test("draws the headline trend and the token series at one grain", async ({ page
     seen.add(grains[0] ?? "");
     expect(grains, `${width} px, narrowest trend ${narrowest} px`).toHaveLength(2);
   }
+  // At 850 px the narrow headline trend makes the full-width series weekly too.
+  expect((await grainsAt(850)).grains).toEqual(["week", "week"]);
   // The sweep crosses the threshold, so both grains are exercised.
   expect([...seen].sort()).toEqual(["day", "week"]);
 
   // A three-column Activity widget on a wide page keeps both trends weekly.
   await collectorAction("activity-width/3");
   await open();
+  await expect(page.locator('[data-widget-type="activity"]')).toHaveAttribute(
+    "data-size-width",
+    "3",
+  );
   await page.setViewportSize({ width: 960, height: 900 });
   await expect.poll(async () => (await grainsAt(960)).grains).toEqual(["week", "week"]);
 });

@@ -440,16 +440,19 @@ describe("one grain for every trend", () => {
     );
     const figures = () => [...container.querySelectorAll<HTMLElement>("figure.trend")];
     // A 200 px trend makes both weekly, including the 800 px one.
-    expect(figures().map((figure) => figure.dataset.coarse)).toEqual(["true", "true"]);
+    expect(figures().map((figure) => figure.hasAttribute("data-coarse"))).toEqual([
+      true,
+      true,
+    ]);
 
     // Once the narrow one widens past 30rem, both go back to days.
     widths.set("narrow", 600);
     act(() => {
       for (const callback of resized) callback();
     });
-    expect(figures().map((figure) => figure.dataset.coarse)).toEqual([
-      undefined,
-      undefined,
+    expect(figures().map((figure) => figure.hasAttribute("data-coarse"))).toEqual([
+      false,
+      false,
     ]);
   });
 });

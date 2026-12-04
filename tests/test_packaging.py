@@ -27,6 +27,7 @@ def test_python_support_and_optional_dependencies_are_declared() -> None:
         "uvicorn>=0.34",
     ]
     assert project["optional-dependencies"] == {
+        "mcp": ["mcp==1.30.0"],
         "postgres": ["psycopg[binary]>=3.2"],
         "server": [],
         "snapshots": ["cryptography>=45"],

@@ -16,9 +16,20 @@ from io import BufferedReader
 from pathlib import Path
 from typing import IO, Any
 
+from cli_consumption.adapters._primitives import (
+    MAX_BIGINT as MAX_BIGINT,
+)
+from cli_consumption.adapters._primitives import (
+    SAFE_BASIC_LABEL as SAFE_BASIC_LABEL,
+)
+from cli_consumption.adapters._primitives import (
+    basic_label as basic_label,
+)
+from cli_consumption.adapters._primitives import (
+    counter as counter,
+)
 from cli_consumption.models import empty_tokens
 
-MAX_BIGINT = 9_223_372_036_854_775_807
 MAX_PROVIDER_JSON_BYTES = 64 * 1024 * 1024
 MAX_PROVIDER_JSONL_BYTES = 256 * 1024 * 1024
 MAX_PROVIDER_JSONL_LINE_BYTES = 8 * 1024 * 1024
@@ -29,7 +40,6 @@ MAX_PROVIDER_SQLITE_ROWS = 250_000
 MAX_PROVIDER_SQLITE_FIELD_BYTES = 8 * 1024 * 1024
 MAX_PROVIDER_SQLITE_FIELDS_BYTES = 256 * 1024 * 1024
 SAFE_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+@-]*")
-SAFE_BASIC_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]*")
 # IO_REPARSE_TAG_MOUNT_POINT is only exposed by stat on Windows.
 _WINDOWS_JUNCTION_TAG = 0xA0000003
 
@@ -125,25 +135,6 @@ def label(value: object, maximum: int = 512) -> str | None:
         return None
     value = value.strip()
     return value if 0 < len(value) <= maximum and SAFE_LABEL.fullmatch(value) else None
-
-
-def basic_label(value: object, maximum: int = 512) -> str | None:
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    return (
-        value
-        if 0 < len(value) <= maximum and SAFE_BASIC_LABEL.fullmatch(value)
-        else None
-    )
-
-
-def counter(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0
-    if isinstance(value, float) and not math.isfinite(value):
-        return 0
-    return min(MAX_BIGINT, max(0, int(value)))
 
 
 def bounded_sum(*values: int) -> int:

@@ -16,6 +16,17 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   local `user.email` by default, deduplicated across clones by a truncated
   fingerprint, and authors are stored only with `--git-identity hmac|raw`. Snapshot
   schema 7 and database revision `0013` carry the counters; upgrade collectors first.
+
+- `statusline` prints one Claude Code status line in well under 100 ms: session and
+  daily Claude Code tokens, cache rate, estimated cost, and the quota windows that
+  Claude Code passes on stdin. It reads the database read-only plus a bounded tail of
+  the current session transcript, never collects or persists, never echoes text from
+  stdin, and supports `--format` and `--no-color`.
+
+- Serve bounded usage and public list-price cost estimates over MCP stdio with
+  `cli-consumption[mcp]`. The server opens an existing SQLite database read-only
+  and supports `--share-safe` label pseudonyms.
+
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

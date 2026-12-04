@@ -485,6 +485,82 @@ Each ingestion carries the same counters as `collect --json` in batch mode:
 `batch_duplicates`. `incremental` is `true` when any provider was batched, and each
 failure has only `provider` and a fixed `code`.
 
+## Query local usage through MCP
+
+Install the optional extra with `uv tool install 'cli-consumption[mcp]'`. From a
+checkout, use `uv sync --extra mcp` and the executable in `.venv/bin/`. Run
+`collect` or `quick` separately to populate the SQLite database. The MCP command
+requires an existing database with the current schema. Run `collect` or `report`
+with the current release to upgrade an older database before starting MCP.
+
+Choose an absolute path for the installed executable and the database in the
+examples. The database defaults to `cli-consumption.sqlite` in the client's working
+directory and can also be set with `CLI_CONSUMPTION_DATABASE`. SQLite is opened
+read-only and there is no provider discovery or collection. Once installed, the
+server works offline. The client sends tool results to the model provider. These
+examples enable `--share-safe` to pseudonymize project, model, and tool labels.
+Omit it to see detailed labels. See the [MCP privacy boundary](privacy.md#mcp-usage-tools).
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user cli-consumption -- \
+  /absolute/path/to/cli-consumption mcp --database /absolute/path/to/usage.sqlite --share-safe
+```
+
+[Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
+
+### Codex
+
+Add this entry to your Codex `config.toml`.
+
+```toml
+[mcp_servers.cli-consumption]
+command = "/absolute/path/to/cli-consumption"
+args = ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+```
+
+[Codex MCP configuration](https://developers.openai.com/codex/mcp).
+
+### Gemini CLI
+
+Add this entry under `mcpServers` in your Gemini CLI `settings.json`.
+
+```json
+{
+  "mcpServers": {
+    "cli-consumption": {
+      "command": "/absolute/path/to/cli-consumption",
+      "args": ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+    }
+  }
+}
+```
+
+[Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/).
+
+### Tools and limits
+
+| Tool | Purpose |
+| --- | --- |
+| `usage_summary` | Token, conversation, turn, and call totals with estimated cost. |
+| `usage_by` | The same metrics grouped by `model`, `provider`, `project`, or UTC `day`. |
+| `top_tools` | Rank tool names by count of timestamped calls inside the window. |
+| `provider_status` | Adapter support, token semantics, and whether the database contains usage for each provider. |
+
+Every tool accepts an optional `provider` name or documented alias. The first
+three accept `days` from 1 to 90 (default 7) and an exclusive `end_date` in
+`YYYY-MM-DD` format (default tomorrow in UTC). `usage_by` requires `by`. It
+orders days chronologically and other groups by total tokens. Both `usage_by`
+and `top_tools` accept a row `limit` from 1 to 50 (default 20) and return a
+`truncated` flag. Usage totals cover the full selected window. Successful tool
+results contain structured JSON and equivalent text for older clients. A response
+exceeding 16 KiB as a serialized tool result
+returns `result_limit_exceeded`; use a smaller limit or a shorter window.
+
+Costs are estimates at public API list prices from the bundled table. Unpriced
+calls remain unpriced and are counted separately.
+
 ## SQLite, PostgreSQL, migrations, and retention
 
 A file path selects SQLite; a SQLAlchemy URL selects PostgreSQL:
@@ -583,6 +659,70 @@ productivity measure. The view accepts `--since`, `--until`, `--timezone`, repea
 `--project`, `--pricing`, and `--json` (schema `cli-consumption/git-activity-report`
 version 1). See the [privacy boundary](privacy.md#git-activity-counters) and
 [ADR 0014](decisions/0014-git-activity-counters.md).
+
+## Claude Code status line
+
+`cli-consumption statusline` prints one short line for the
+[Claude Code status line](https://code.claude.com/docs/en/statusline) (stdin schema
+checked on 2026-12-04):
+
+```text
+session 1.2M · today 8.4M · cache 92% · est. session $3.41 today $21.08 · 5h 24% (17:30) · 7d 41% (Mon 09:00)
+```
+
+- `session` and `today` count the tokens of the current Claude Code session and of
+  Claude Code calls since local midnight, each deduplicated model call once, as
+  `report session` and `report daily` do.
+- `cache` is the share of the session's input tokens read from the prompt cache.
+- `est.` is the estimated cost at public API list prices
+  ([ADR 0008](decisions/0008-estimated-cost.md)), not an invoice. `n/a` means that no
+  call could be priced; it is never shown as zero. `>=` marks a lower bound: some
+  calls with tokens have no price, or part of the session could not be read.
+- `5h` and `7d` repeat the quota windows that Claude Code passes in `rate_limits` on
+  stdin for Claude.ai subscriptions, with the local reset time in parentheses.
+  They are displayed only and never stored.
+
+The command never collects. It opens the SQLite database read-only and adds the
+responses of the current session that are not collected yet by reading at most the
+last 2 MiB of the session transcript. Schedule `cli-consumption collect` (for example
+hourly) to keep the daily total current for other sessions. Without a database, the
+session total still comes from the transcript and `today` shows `n/a`. PostgreSQL URLs
+are not supported by this command: its totals then show `n/a`.
+
+Install the package as a tool so that the command starts quickly (`uv run` adds its
+own startup time), then add it to `~/.claude/settings.json`:
+
+```bash
+uv tool install cli-consumption
+cli-consumption collect --provider claude --database ~/.local/share/cli-consumption/usage.sqlite
+```
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "cli-consumption statusline --database ~/.local/share/cli-consumption/usage.sqlite --timezone Europe/Paris"
+  }
+}
+```
+
+Options:
+
+- `--database`, `-d`: SQLite path or `sqlite:///` URL. Defaults to
+  `$CLI_CONSUMPTION_DATABASE`, then `cli-consumption.sqlite` in the current directory,
+  which is the session's working directory: set it explicitly.
+- `--timezone`: IANA name for local midnight and reset times; `local` by default.
+- `--format`: comma-separated segments in display order, from `session`, `today`,
+  `cache`, `cost`, and `quota`. The default shows all of them; for example
+  `--format today,quota`.
+- `--no-color`: plain text. A non-empty `NO_COLOR` also disables colors.
+
+Invalid options exit with status 2 and a fixed message. Any other problem (empty,
+malformed, oversized, or deeply nested stdin, a missing or unreadable database or
+transcript) still prints a line, with `n/a` where a value is unknown, and exits with
+status 0 so that Claude Code keeps the line visible. A measured run on a database with
+4,000 calls of the day and a 2 MiB transcript tail takes about 15 ms of work and about
+70 ms including interpreter startup.
 
 ## Central collector and synchronization
 

@@ -470,6 +470,51 @@ productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
 version 1 and contains only project labels, local days, commit, line, file, and
 conversation counts, token totals, estimated costs, and their ratios.
 
+## Claude Code status line
+
+`statusline` treats the JSON that Claude Code writes on stdin as untrusted input. It
+reads at most 256 KiB, decodes it strictly as UTF-8 JSON without duplicate keys or
+non-finite constants, and rejects documents nested deeper than 16 levels or holding
+more than 20,000 values. Any violation is handled like an empty input. Only
+`session_id`, `transcript_path`, and the percentage and reset time of the five-hour
+and seven-day `rate_limits` windows are used. Every other field, including paths,
+session names, model names, repository, pull request, and Claude Code's own cost
+figures, is ignored.
+
+Nothing from stdin is persisted, logged, or printed. The output consists of fixed
+words, numbers, and times only: no session identifier, label, path, or model name.
+Quota windows are displayed and discarded; recording them is a separate opt-in
+feature (G1L-669). The database is opened read-only (`mode=ro`, `query_only`) and is
+never created. The session identifier only selects stored rows through a bound
+parameter.
+
+The transcript path is read only when it resolves inside a Claude Code `projects`
+directory (`CLAUDE_CONFIG_DIR`, `~/.config/claude`, or `~/.claude`) at the depth Claude
+Code uses, is named `<session_id>.jsonl`, and is a regular file rather than a symbolic
+link or device. At most its last 2 MiB are read. From each response line the command
+keeps only token counters, the model name used for pricing, the timestamp, and the
+deduplication digest computed by the Claude adapter; content is parsed transiently
+and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
+
+## MCP usage tools
+
+`cli-consumption mcp` reads an existing local SQLite usage database in read-only
+mode. It does not collect, migrate, inspect provider stores, or make network
+requests. **The calling client sends MCP results to the model provider as part of
+its context.** Use `--share-safe` to replace project, model, and tool labels with
+selection-local pseudonyms. Provider names, support and token-semantics categories,
+whether a provider has stored usage, UTC days, activity counts, aggregate tokens,
+cache rates, and bundled list-price cost estimates remain visible.
+
+Detailed mode returns bounded identifier-like project, model, and tool labels,
+including recognized public model names with a vendor prefix. It assigns distinct
+pseudonyms to unsupported labels, including paths, free-form text, and labels matching
+stored usage identifiers or digests. Both modes omit
+machine labels, original paths, raw identifiers, per-conversation and per-account
+details, quota samples, and the inputs to rejected tool calls. The SDK's request
+diagnostics are suppressed, and tool failures use fixed error codes. Results are
+bounded by the date window, row limit, and serialized tool result size.
+
 ## Public synthetic demo
 
 The repository preview is generated only by `docs/demo/generate.py`. Its provider,

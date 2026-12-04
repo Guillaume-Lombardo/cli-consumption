@@ -1485,6 +1485,38 @@ class _ReportCommandView(StrEnum):
     GIT = "git"
 
 
+@app.command("mcp")
+def mcp_command(
+    database: Annotated[
+        str,
+        typer.Option(
+            "--database",
+            "-d",
+            envvar="CLI_CONSUMPTION_DATABASE",
+            help="Path to an existing local SQLite usage database.",
+        ),
+    ] = "cli-consumption.sqlite",
+    share_safe: Annotated[
+        bool, typer.Option(help="Pseudonymize project, model, and tool labels.")
+    ] = False,
+) -> None:
+    """Serve local usage aggregates over MCP stdio without collecting."""
+    try:
+        from cli_consumption.mcp_server import run_mcp
+    except ModuleNotFoundError as error:
+        if error.name != "mcp":
+            raise
+        typer.echo("Install cli-consumption[mcp] to enable this command.", err=True)
+        raise typer.Exit(2) from None
+    try:
+        run_mcp(database, share_safe=share_safe)
+    except Exception:  # Paths and SQLite errors can contain private values.
+        typer.echo(
+            "mcp_unavailable: expected a current local SQLite database.", err=True
+        )
+        raise typer.Exit(2) from None
+
+
 @app.command("report")
 def report_command(
     view: Annotated[
@@ -1731,6 +1763,24 @@ def quick_command(
         _emit_usage_report(report, json_output=False)
     if failures:
         raise typer.Exit(code=2)
+
+
+@app.command(
+    "statusline",
+    context_settings={
+        "allow_extra_args": True,
+        "ignore_unknown_options": True,
+        "help_option_names": [],
+    },
+    add_help_option=False,
+)
+def statusline_command(ctx: typer.Context) -> None:
+    """Print a Claude Code status line from stdin JSON (see --help)."""
+    # The console entry point dispatches this command before importing Typer; this
+    # registration lists it in the help and serves programmatic invocations.
+    from cli_consumption.statusline import main as statusline
+
+    raise typer.Exit(code=statusline(ctx.args))
 
 
 class _UnsupportedDatabaseUrl(Exception):

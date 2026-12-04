@@ -35,9 +35,9 @@ SHARED_ALIAS_CONTRACTS: dict[str, dict[str, Any]] = {
     },
     "claude": {
         "_add_tokens": add_tokens,
-        "_counter": counter,
         "_label": basic_label,
     },
+    "_claude_usage": {"_counter": counter, "_label": basic_label},
     "continue_cli": {"_list": list_value, "_mapping": mapping, "_sum": bounded_sum},
     "copilot": {"_add_tokens": add_tokens},
     "crush": {

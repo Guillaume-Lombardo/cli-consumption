@@ -38,7 +38,8 @@ HTTP server. Install only the optional runtime capabilities you use:
 
 - `cli-consumption[sync]` for the sync client;
 - `cli-consumption[postgres]` for PostgreSQL;
-- `cli-consumption[snapshots]` for signed, compressed offline snapshot files.
+- `cli-consumption[snapshots]` for signed, compressed offline snapshot files;
+- `cli-consumption[mcp]` for read-only local usage tools over MCP stdio.
 
 Extras can be combined, for example `cli-consumption[postgres]` on a central collector.
 
@@ -175,6 +176,8 @@ for ingestion, idempotency, migrations, report limits, and collector behavior.
 | `quick` | Collect detected providers, then print the daily usage report. |
 | `collect` | Collect local or copied provider data into SQL. |
 | `report` | Print usage tables, quota or activity blocks, and git correlations from SQL. |
+| `statusline` | Print a one-line Claude Code status line from SQL and stdin. |
+| `mcp` | Serve local SQLite usage aggregates over MCP stdio. |
 | `snapshot` | Create or ingest signed, compressed offline snapshot files. |
 | `sync` | Collect and send metadata-only snapshots to a central API. |
 | `upload-db` | Upload validated snapshots reconstructed from a local collect database. |

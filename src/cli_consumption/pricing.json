@@ -1,0 +1,746 @@
+{
+  "basis": "public API list prices, standard tier",
+  "currency": "USD",
+  "effective_date": "2026-12-04",
+  "license": {
+    "data": "MIT",
+    "notice": "PRICING_DATA_LICENSE.txt"
+  },
+  "models": {
+    "claude-fable-5": {
+      "rates": {
+        "cache_read": 1,
+        "cache_write": 12.5,
+        "cache_write_1h": 20,
+        "input": 10,
+        "output": 50
+      },
+      "source": "anthropic"
+    },
+    "claude-fable-5-1": {
+      "rates": {
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "cache_write_1h": 20,
+        "input": 10,
+        "output": 50
+      },
+      "source": "anthropic"
+    },
+    "claude-fable-5-2": {
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 10,
+        "cache_write_1h": 16,
+        "input": 8,
+        "output": 40
+      },
+      "source": "anthropic"
+    },
+    "claude-haiku-4-5": {
+      "aliases": [
+        "claude-haiku-4-5-20251001"
+      ],
+      "rates": {
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "cache_write_1h": 2,
+        "input": 1,
+        "output": 5
+      },
+      "source": "anthropic"
+    },
+    "claude-haiku-5-5": {
+      "long_context": {
+        "above_input_tokens": 100000,
+        "rates": {
+          "cache_read": 0.05,
+          "cache_write": 0.625,
+          "cache_write_1h": 1,
+          "input": 0.5,
+          "output": 2.5
+        }
+      },
+      "rates": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "cache_write_1h": 0.2,
+        "input": 0.1,
+        "output": 0.5
+      },
+      "source": "anthropic"
+    },
+    "claude-mythos-5": {
+      "rates": {
+        "cache_read": 1,
+        "cache_write": 12.5,
+        "cache_write_1h": 20,
+        "input": 10,
+        "output": 50
+      },
+      "source": "anthropic"
+    },
+    "claude-mythos-5-1": {
+      "rates": {
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "cache_write_1h": 20,
+        "input": 10,
+        "output": 50
+      },
+      "source": "anthropic"
+    },
+    "claude-mythos-5-2": {
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 10,
+        "cache_write_1h": 16,
+        "input": 8,
+        "output": 40
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-4-5": {
+      "aliases": [
+        "claude-opus-4-5-20251101"
+      ],
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10,
+        "input": 5,
+        "output": 25
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-4-6": {
+      "aliases": [
+        "claude-opus-4-6-20260205"
+      ],
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10,
+        "input": 5,
+        "output": 25
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-4-7": {
+      "aliases": [
+        "claude-opus-4-7-20260416"
+      ],
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10,
+        "input": 5,
+        "output": 25
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-4-8": {
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10,
+        "input": 5,
+        "output": 25
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-5": {
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10,
+        "input": 5,
+        "output": 25
+      },
+      "source": "anthropic"
+    },
+    "claude-opus-5-5": {
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 5,
+        "cache_write_1h": 8,
+        "input": 4,
+        "output": 20
+      },
+      "source": "anthropic"
+    },
+    "claude-sonnet-4-5": {
+      "aliases": [
+        "claude-sonnet-4-5-20250929"
+      ],
+      "long_context": {
+        "above_input_tokens": 200000,
+        "rates": null
+      },
+      "rates": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "cache_write_1h": 6,
+        "input": 3,
+        "output": 15
+      },
+      "source": "anthropic"
+    },
+    "claude-sonnet-4-6": {
+      "rates": {
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "cache_write_1h": 6,
+        "input": 3,
+        "output": 15
+      },
+      "source": "anthropic"
+    },
+    "claude-sonnet-5": {
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "cache_write_1h": 4,
+        "input": 2,
+        "output": 10
+      },
+      "source": "anthropic"
+    },
+    "claude-sonnet-5-5": {
+      "rates": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "cache_write_1h": 4,
+        "input": 2,
+        "output": 10
+      },
+      "source": "anthropic"
+    },
+    "gemini-3-flash-preview": {
+      "rates": {
+        "cache_read": 0.05,
+        "input": 0.5,
+        "output": 3
+      },
+      "source": "google"
+    },
+    "gemini-3.1-flash-lite": {
+      "rates": {
+        "cache_read": 0.025,
+        "input": 0.25,
+        "output": 1.5
+      },
+      "source": "google"
+    },
+    "gemini-3.1-pro-preview": {
+      "long_context": {
+        "above_input_tokens": 200000,
+        "rates": {
+          "cache_read": 0.4,
+          "input": 4,
+          "output": 18
+        }
+      },
+      "rates": {
+        "cache_read": 0.2,
+        "input": 2,
+        "output": 12
+      },
+      "source": "google"
+    },
+    "gemini-3.5-flash-lite": {
+      "rates": {
+        "cache_read": 0.03,
+        "input": 0.3,
+        "output": 2.5
+      },
+      "source": "google"
+    },
+    "gemini-4-argon": {
+      "rates": {
+        "cache_read": 0.2,
+        "input": 4,
+        "output": 20
+      },
+      "source": "google"
+    },
+    "gemini-4-carbon": {
+      "rates": {
+        "cache_read": 0.2,
+        "input": 4,
+        "output": 20
+      },
+      "source": "google"
+    },
+    "gemini-4-hydrogen": {
+      "rates": {
+        "cache_read": 0.075,
+        "input": 1.5,
+        "output": 7.5
+      },
+      "source": "google"
+    },
+    "gemini-4-neon": {
+      "rates": {
+        "cache_read": 0.15,
+        "input": 3,
+        "output": 15
+      },
+      "source": "google"
+    },
+    "gpt-4.1": {
+      "aliases": [
+        "gpt-4.1-2025-04-14"
+      ],
+      "rates": {
+        "cache_read": 0.5,
+        "input": 2,
+        "output": 8
+      },
+      "source": "openai"
+    },
+    "gpt-4.1-mini": {
+      "aliases": [
+        "gpt-4.1-mini-2025-04-14"
+      ],
+      "rates": {
+        "cache_read": 0.1,
+        "input": 0.4,
+        "output": 1.6
+      },
+      "source": "openai"
+    },
+    "gpt-4o": {
+      "aliases": [
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20"
+      ],
+      "rates": {
+        "cache_read": 1.25,
+        "input": 2.5,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "gpt-4o-mini": {
+      "aliases": [
+        "gpt-4o-mini-2024-07-18"
+      ],
+      "rates": {
+        "cache_read": 0.075,
+        "input": 0.15,
+        "output": 0.6
+      },
+      "source": "openai"
+    },
+    "gpt-5": {
+      "aliases": [
+        "gpt-5-2025-08-07"
+      ],
+      "rates": {
+        "cache_read": 0.125,
+        "input": 1.25,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "gpt-5-mini": {
+      "aliases": [
+        "gpt-5-mini-2025-08-07"
+      ],
+      "rates": {
+        "cache_read": 0.025,
+        "input": 0.25,
+        "output": 2
+      },
+      "source": "openai"
+    },
+    "gpt-5-nano": {
+      "aliases": [
+        "gpt-5-nano-2025-08-07"
+      ],
+      "rates": {
+        "cache_read": 0.005,
+        "input": 0.05,
+        "output": 0.4
+      },
+      "source": "openai"
+    },
+    "gpt-5-pro": {
+      "aliases": [
+        "gpt-5-pro-2025-10-06"
+      ],
+      "rates": {
+        "input": 15,
+        "output": 120
+      },
+      "source": "openai"
+    },
+    "gpt-5.1": {
+      "aliases": [
+        "gpt-5.1-2025-11-13"
+      ],
+      "rates": {
+        "cache_read": 0.125,
+        "input": 1.25,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "gpt-5.2": {
+      "aliases": [
+        "gpt-5.2-2025-12-11"
+      ],
+      "rates": {
+        "cache_read": 0.175,
+        "input": 1.75,
+        "output": 14
+      },
+      "source": "openai"
+    },
+    "gpt-5.2-pro": {
+      "aliases": [
+        "gpt-5.2-pro-2025-12-11"
+      ],
+      "rates": {
+        "input": 21,
+        "output": 168
+      },
+      "source": "openai"
+    },
+    "gpt-5.3-codex": {
+      "rates": {
+        "cache_read": 0.175,
+        "input": 1.75,
+        "output": 14
+      },
+      "source": "openai"
+    },
+    "gpt-5.4": {
+      "aliases": [
+        "gpt-5.4-2026-03-05"
+      ],
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.5,
+          "input": 5,
+          "output": 22.5
+        }
+      },
+      "rates": {
+        "cache_read": 0.25,
+        "input": 2.5,
+        "output": 15
+      },
+      "source": "openai"
+    },
+    "gpt-5.4-mini": {
+      "aliases": [
+        "gpt-5.4-mini-2026-03-17"
+      ],
+      "rates": {
+        "cache_read": 0.075,
+        "input": 0.75,
+        "output": 4.5
+      },
+      "source": "openai"
+    },
+    "gpt-5.4-nano": {
+      "aliases": [
+        "gpt-5.4-nano-2026-03-17"
+      ],
+      "rates": {
+        "cache_read": 0.02,
+        "input": 0.2,
+        "output": 1.25
+      },
+      "source": "openai"
+    },
+    "gpt-5.4-pro": {
+      "aliases": [
+        "gpt-5.4-pro-2026-03-05"
+      ],
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "input": 60,
+          "output": 270
+        }
+      },
+      "rates": {
+        "input": 30,
+        "output": 180
+      },
+      "source": "openai"
+    },
+    "gpt-5.5": {
+      "aliases": [
+        "gpt-5.5-2026-04-23"
+      ],
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 1,
+          "input": 10,
+          "output": 45
+        }
+      },
+      "rates": {
+        "cache_read": 0.5,
+        "input": 5,
+        "output": 30
+      },
+      "source": "openai"
+    },
+    "gpt-5.5-pro": {
+      "aliases": [
+        "gpt-5.5-pro-2026-04-23"
+      ],
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "input": 60,
+          "output": 270
+        }
+      },
+      "rates": {
+        "input": 30,
+        "output": 180
+      },
+      "source": "openai"
+    },
+    "gpt-5.6-luna": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.04,
+          "cache_write": 0.5,
+          "input": 0.4,
+          "output": 1.8
+        }
+      },
+      "rates": {
+        "cache_read": 0.02,
+        "cache_write": 0.25,
+        "input": 0.2,
+        "output": 1.2
+      },
+      "source": "openai"
+    },
+    "gpt-5.6-sol": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 1,
+          "cache_write": 12.5,
+          "input": 10,
+          "output": 45
+        }
+      },
+      "rates": {
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "input": 5,
+        "output": 30
+      },
+      "source": "openai"
+    },
+    "gpt-5.6-terra": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.4,
+          "cache_write": 5,
+          "input": 4,
+          "output": 18
+        }
+      },
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2,
+        "output": 12
+      },
+      "source": "openai"
+    },
+    "gpt-6-astra": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 2,
+          "cache_write": 25,
+          "input": 20,
+          "output": 75
+        }
+      },
+      "rates": {
+        "cache_read": 1,
+        "cache_write": 12.5,
+        "input": 10,
+        "output": 50
+      },
+      "source": "openai"
+    },
+    "gpt-6-luna": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.02,
+          "cache_write": 0.25,
+          "input": 0.2,
+          "output": 0.75
+        }
+      },
+      "rates": {
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "input": 0.1,
+        "output": 0.5
+      },
+      "source": "openai"
+    },
+    "gpt-6-sol": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.4,
+          "cache_write": 5,
+          "input": 4,
+          "output": 15
+        }
+      },
+      "rates": {
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "input": 2,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "gpt-6.1-sol": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.2,
+          "cache_write": 5,
+          "input": 4,
+          "output": 15
+        }
+      },
+      "rates": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "gpt-6.1-terra": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.1,
+          "cache_write": 2.5,
+          "input": 2,
+          "output": 7.5
+        }
+      },
+      "rates": {
+        "cache_read": 0.05,
+        "cache_write": 1.25,
+        "input": 1,
+        "output": 5
+      },
+      "source": "openai"
+    },
+    "gpt-6.2-astra": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "input": 16,
+          "output": 60
+        }
+      },
+      "rates": {
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "input": 8,
+        "output": 40
+      },
+      "source": "openai"
+    },
+    "gpt-6.2-sol": {
+      "long_context": {
+        "above_input_tokens": 272000,
+        "rates": {
+          "cache_read": 0.2,
+          "cache_write": 5,
+          "input": 4,
+          "output": 15
+        }
+      },
+      "rates": {
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "input": 2,
+        "output": 10
+      },
+      "source": "openai"
+    },
+    "o3": {
+      "aliases": [
+        "o3-2025-04-16"
+      ],
+      "rates": {
+        "cache_read": 0.5,
+        "input": 2,
+        "output": 8
+      },
+      "source": "openai"
+    },
+    "o3-pro": {
+      "aliases": [
+        "o3-pro-2025-06-10"
+      ],
+      "rates": {
+        "input": 20,
+        "output": 80
+      },
+      "source": "openai"
+    }
+  },
+  "schema": "cli-consumption/pricing",
+  "schema_version": 1,
+  "sources": {
+    "anthropic": {
+      "name": "Anthropic Claude API pricing",
+      "pricing_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "reasoning_url": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking",
+      "verified_on": "2026-12-04"
+    },
+    "google": {
+      "name": "Gemini Developer API pricing",
+      "pricing_url": "https://aistudio.google.com/docs/pricing",
+      "verified_on": "2026-12-04"
+    },
+    "openai": {
+      "name": "OpenAI API pricing",
+      "pricing_url": "https://developers.openai.com/api/docs/pricing",
+      "reasoning_url": "https://developers.openai.com/api/docs/guides/reasoning",
+      "verified_on": "2026-12-04"
+    }
+  },
+  "unit": "per-million-tokens",
+  "upstream": {
+    "commit": "26a596cbd180894e689eafc6479cc5291d249c28",
+    "name": "LiteLLM model price map",
+    "path": "model_prices_and_context_window.json",
+    "repository": "https://github.com/BerriAI/litellm",
+    "retrieved_on": "2026-12-04",
+    "sha256": "25b5b77d3dcaf949441ed0321a8da009911b9a715cba4ccaaf0fa3ef9210ccf4"
+  },
+  "version": "2026.12.04"
+}

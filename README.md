@@ -68,8 +68,11 @@ uv tool run cli-consumption report session --provider claude --json
 Tables show input, cache-read, cache-write, output, reasoning, and total tokens, the
 cache rate, and conversation, turn, and call counts. Token values that a provider does
 not record display as `n/a`, never as zero, and conversation-aggregate or
-context-snapshot counters are flagged. Token counters are local usage metadata, not
-billing data. See [terminal reports](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/usage.md#report-usage-in-the-terminal)
+context-snapshot counters are flagged. An estimated cost at public API list prices,
+from a versioned price table bundled with the package, prices each call of providers
+with additive token counters; it is an estimate, not an invoice, and unknown models
+display as `n/a`. `--pricing PATH` merges a local price override. Token counters are
+local usage metadata, not billing data. See [terminal reports](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/usage.md#report-usage-in-the-terminal)
 for every option and the JSON contract.
 
 From a checkout, detect supported local CLIs, collect their metadata, and create an

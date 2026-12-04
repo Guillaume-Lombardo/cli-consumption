@@ -134,7 +134,7 @@ def test_unavailable_and_flagged_semantics_are_explicit(engine: Engine) -> None:
     lines = {line.split()[0]: line for line in text.splitlines() if line.strip()}
 
     unavailable = lines["2026-08-21"]
-    assert unavailable.count("n/a") == 7
+    assert unavailable.count("n/a") == 8
     assert " 0 " not in unavailable.split("n/a")[0]
     assert lines["2026-08-12"].rstrip().endswith("agg")
     assert lines["2026-08-20"].rstrip().endswith("snap")

@@ -299,6 +299,67 @@ Providers with unavailable token data contribute activity counts. Their terminal
 cells show `n/a`, and a row mixing unavailable and measured usage is flagged `partial`.
 Token counters are local usage metadata, not billing data.
 
+### Estimated cost
+
+`Est. cost` is an **estimate at public API list prices, not an invoice**
+([ADR 0008](decisions/0008-estimated-cost.md)). Usage under a subscription plan is
+shown as its API-equivalent value. Each deduplicated call from a provider with
+`additive` token semantics is priced at read time, counter by counter: uncached input,
+cache reads, cache writes (five-minute and one-hour writes at their own prices when
+the provider reports the split, otherwise at the default-lifetime write price),
+visible output, and reasoning output, which every supported vendor bills as output.
+When a model defines a long-context tier, a call whose input, cache reads and writes
+included, exceeds the threshold uses the tier prices for all its counters. Estimates
+are never stored.
+
+A call stays unpriced, never priced at zero, when its model is unknown, its provider's
+token semantics are not `additive`, it has unattributed tokens, or one of its non-zero
+counters has no list price (for example a long-context call to a model whose
+long-context prices could not be verified). A row whose calls are all unpriced shows
+`n/a`; a row mixing priced and unpriced calls shows the priced subtotal and the
+`unpriced` note. Model names resolve case-insensitively through the bundled aliases;
+a routing prefix such as `anthropic/` is ignored when the full name is unknown.
+
+Prices come from `pricing.json` in the package. Its version, effective date, currency
+(USD), upstream snapshot, and vendor pricing pages are recorded in the file, and the
+derived-data license is in `PRICING_DATA_LICENSE.txt`. Estimation makes no network
+request. The bundled table covers the Anthropic, OpenAI, and Gemini API models whose
+official list prices matched the pinned upstream snapshot on the effective date.
+Codex-specific variants that the OpenAI pricing page does not list, Gemini models
+whose price changes on a scheduled date, and context-cache storage fees are not
+estimated.
+
+`--pricing PATH` merges a local override file over the bundled prices. The file is
+untrusted: it must be a regular file of at most 256 KiB, UTF-8 JSON without duplicate
+keys or non-finite numbers, in this exact shape:
+
+```json
+{
+  "schema": "cli-consumption/pricing-override",
+  "schema_version": 1,
+  "version": "team-2026-12",
+  "currency": "USD",
+  "models": {
+    "my-model": {
+      "aliases": ["my-model-2026-12-01"],
+      "rates": {
+        "input": 1.25, "cache_read": 0.125, "cache_write": 1.5,
+        "cache_write_1h": 2.5, "output": 10, "reasoning": 10
+      },
+      "long_context": {"above_input_tokens": 200000, "rates": null}
+    }
+  }
+}
+```
+
+Rates are per million tokens; `input` and `output` are required. `long_context.rates`
+is either `null`, which leaves calls above the threshold unpriced, or a rate object
+pricing exactly the same counters. Model IDs and aliases are lowercase. An override
+entry replaces the bundled model with the same ID and its bundled aliases; an override
+alias takes precedence over a bundled one. The currency must match the bundled
+currency. The JSON `pricing.override_version` and the terminal note show the override
+`version`.
+
 The table fits the terminal width. When it is too narrow, numbers are abbreviated and
 less essential columns are hidden and listed below the table. Colors are used only on
 an interactive terminal and never when `NO_COLOR` is set, `TERM=dumb`, or the output
@@ -326,6 +387,11 @@ this example is formatted for reading:
   "breakdown": null,
   "share_safe": false,
   "notice": "Token counters are local usage metadata, not billing data.",
+  "pricing": {
+    "currency": "USD", "version": "2026.12.04", "effective_date": "2026-12-04",
+    "override_version": null, "basis": "public API list prices, standard tier",
+    "notice": "Estimated cost at public API list prices: an estimate, not an invoice. Subscription usage is shown as its API-equivalent value."
+  },
   "rows": [
     {
       "period": "2026-08-03",
@@ -341,33 +407,42 @@ this example is formatted for reading:
       "cache_rate": 0.727273,
       "token_semantics": ["additive"],
       "flags": [],
+      "estimated_cost": 0.022625,
+      "priced_calls": 1,
+      "unpriced_calls": 0,
       "breakdown": []
     }
   ],
   "totals": {
     "conversations": 1, "turns": 1, "calls": 1, "tokens": {"total": 6000},
-    "cache_rate": 0.727273, "token_semantics": ["additive"], "flags": []
+    "cache_rate": 0.727273, "token_semantics": ["additive"], "flags": [],
+    "estimated_cost": 0.022625, "priced_calls": 1, "unpriced_calls": 0
   }
 }
 ```
 
 The `totals.tokens` object has the same nine counters as a row; it is shortened here.
+The example estimate prices one `claude-opus-4-5` call without a cache-write split.
 `period` is `YYYY-MM-DD` for days, the Monday date for weeks, `YYYY-MM` for months,
 and `null` for the undated row and for sessions. Session rows carry `session` with
 `number`, `started_at`, `provider`, `project`, `machine`, and `models`. `tokens` and
 `cache_rate` are `null` when unavailable. `flags` contains `conversation-aggregate`,
-`context-snapshot`, `tokens-unavailable`, or `partial-tokens`. Breakdown items repeat
+`context-snapshot`, `tokens-unavailable`, or `partial-tokens`. `estimated_cost` is the
+sum of the priced calls in `pricing.currency`, rounded to six decimals, or `null` when
+no call could be priced; `priced_calls` and `unpriced_calls` count the calls behind
+it. Breakdown items repeat
 the metrics with a `label`. Additive changes keep version 1; any removal or change of
 meaning increments `schema_version`.
 
 Errors exit with status 2 and fixed codes, as `{"error":{"code":...}}` with `--json`:
 `database_not_found`, `database_unavailable`, `database_driver_missing`,
 `database_url_unsupported`, `invalid_timezone`, `invalid_window`, `unknown_provider`,
-or `report_limit_exceeded`. Invalid database URLs or driver arguments, filesystem
+`report_limit_exceeded`, `pricing_file_invalid`, `pricing_file_too_large`,
+`pricing_file_unreadable`, or `pricing_currency_mismatch`. Invalid database URLs or driver arguments, filesystem
 errors, failed migrations, and failed ingestion during `quick` all become
-`database_unavailable`. Errors never include paths, URLs,
-SQL statements, parameters, or rejected values. Bounds that leave the supported
-calendar after timezone conversion or day rounding are `invalid_window`.
+`database_unavailable`. Errors never include paths, URLs, SQL statements, parameters,
+rejected values, or pricing file content. Bounds that leave the supported calendar
+after timezone conversion or day rounding are `invalid_window`.
 
 ### First run with `quick`
 

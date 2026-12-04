@@ -309,8 +309,8 @@ memory with a null value, so stored data, offline snapshot files, and extraction
 always use the current schema. Clients emit the current schema and refuse a collector whose
 advertised range excludes it. Revision `0008` adds the nullable `model_calls` column
 without backfilling earlier rows; downgrade to `0007` drops only the duration split and
-keeps every cache-write total. The column is stored for cost estimation but is not yet
-part of reporting datasets, the dashboard, or CSV exports.
+keeps every cache-write total. The terminal report uses the column to price one-hour
+cache writes; it is not yet part of the dashboard datasets or CSV exports.
 
 Snapshot schema 3 adds an optional model-call `dedup_key`: a lowercase SHA-256 digest
 that identifies one provider response replicated in several conversations or calls,

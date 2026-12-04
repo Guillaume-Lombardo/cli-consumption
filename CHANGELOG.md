@@ -18,6 +18,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `n/a`, and conversation-aggregate or context-snapshot counters are flagged.
 - `quick` collects every detected provider into the default database, then prints the
   daily report, for a one-command first run.
+- `report` and `report --json` show an estimated cost at public API list prices per
+  row and total, with the pricing currency and version. Calls are priced from a
+  versioned price table bundled with the package (uncached input, cache reads,
+  five-minute and one-hour cache writes, output, reasoning, and long-context tiers);
+  unknown models and non-additive token semantics display as `n/a`. Every output
+  states that the value is an estimate, not an invoice. `--pricing PATH` merges a
+  strictly validated local override file.
 
 ### Fixed
 

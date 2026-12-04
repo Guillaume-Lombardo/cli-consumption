@@ -15,6 +15,7 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import TextIO
 
 from cli_consumption.usage_report import (
@@ -50,7 +51,12 @@ _FLAG_LEGEND = {
         "cumulative usage)."
     ),
     "partial": "partial: some activity comes from providers without token counters.",
+    "unpriced": (
+        "unpriced: some calls have no list price (unknown model, non-additive token "
+        "semantics, or uncountable tokens); Est. cost covers the priced calls only."
+    ),
 }
+_CENT = Decimal("0.01")
 _VIEW_TITLES = {
     ReportView.DAILY: ("Daily usage", "Date"),
     ReportView.WEEKLY: ("Weekly usage", "Week of"),
@@ -167,7 +173,11 @@ def render_report(report: UsageReport, *, width: int, color: bool = False) -> st
     lines = [_style(line, _BOLD, color) for line in _wrap(_title(report, title), width)]
     if not report.rows:
         lines.extend(_wrap("No usage recorded for this selection.", width))
-        lines.extend(_style(line, _DIM, color) for line in _wrap(BILLING_NOTICE, width))
+        lines.extend(
+            _style(line, _DIM, color)
+            for note in (_cost_notice(report), BILLING_NOTICE)
+            for line in _wrap(note, width)
+        )
         return "\n".join(lines) + "\n"
 
     entries = _entries(report)
@@ -316,6 +326,33 @@ def _count(name: str) -> Callable[[UsageRow | None, UsageMetrics, bool], str]:
     return value
 
 
+def _cost(_: UsageRow | None, metrics: UsageMetrics, compact: bool) -> str:
+    cost = metrics.estimated_cost
+    if cost is None:
+        return NOT_AVAILABLE
+    if Decimal(0) < cost < _CENT:
+        return "<0.01"
+    if compact and cost >= 10_000:
+        for divisor, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")):
+            if cost >= divisor:
+                return f"{cost / divisor:.1f}{suffix}"
+    return f"{cost.quantize(_CENT, ROUND_HALF_EVEN):,.2f}"
+
+
+def _cost_notice(report: UsageReport) -> str:
+    pricing = report.pricing
+    override = (
+        ""
+        if pricing.override_version is None
+        else f" with local override {pricing.override_version}"
+    )
+    return (
+        f"Est. cost: {pricing.currency}, pricing {pricing.version}{override}. "
+        "Estimated cost at public API list prices: an estimate, not an invoice; "
+        "subscription usage is shown as its API-equivalent value."
+    )
+
+
 def _cache_rate(_: UsageRow | None, metrics: UsageMetrics, __: bool) -> str:
     rate = metrics.cache_rate
     return NOT_AVAILABLE if rate is None else f"{100 * rate:.1f}%"
@@ -324,6 +361,7 @@ def _cache_rate(_: UsageRow | None, metrics: UsageMetrics, __: bool) -> str:
 def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
     markers: set[str] = set()
     unavailable = False
+    unpriced = False
     metrics = [report.totals]
     for row in report.rows:
         metrics.append(row.metrics)
@@ -331,6 +369,7 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
     for item in metrics:
         markers.update(_markers(item))
         unavailable = unavailable or item.tokens is None
+        unpriced = unpriced or item.estimated_cost is None
     notes = [
         "Input includes cache read and cache write tokens; Output includes "
         "reasoning tokens. Cache % is cache read divided by input."
@@ -339,9 +378,14 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
         notes.append(
             "n/a: the provider records no token counters; this is not a zero value."
         )
+    if unpriced:
+        notes.append(
+            "Est. cost n/a: no call could be priced (unknown model, non-additive "
+            "token semantics, or no call); this is not a zero value."
+        )
     notes.extend(
         _FLAG_LEGEND[marker]
-        for marker in ("agg", "snap", "partial")
+        for marker in ("agg", "snap", "partial", "unpriced")
         if marker in markers
     )
     if hidden:
@@ -350,12 +394,16 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
             + ", ".join(hidden)
             + ". Widen the terminal or use --json for every value."
         )
+    notes.append(_cost_notice(report))
     notes.append(BILLING_NOTICE)
     return notes
 
 
 def _markers(metrics: UsageMetrics) -> list[str]:
-    return [_FLAG_MARKERS[flag] for flag in metrics.flags if flag in _FLAG_MARKERS]
+    markers = [_FLAG_MARKERS[flag] for flag in metrics.flags if flag in _FLAG_MARKERS]
+    if metrics.priced_calls and metrics.unpriced_calls:
+        markers.append("unpriced")
+    return markers
 
 
 def _columns(report: UsageReport, period_header: str) -> list[_Column]:
@@ -403,6 +451,7 @@ def _columns(report: UsageReport, period_header: str) -> list[_Column]:
             _Column("Convs", _count("conversations"), 4),
             _Column("Turns", _count("turns"), 8),
             _Column("Calls", _count("calls"), 3),
+            _Column("Est. cost", _cost, 9),
             _Column(
                 "Notes",
                 lambda _, metrics, __: ",".join(_markers(metrics)),

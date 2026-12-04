@@ -27,3 +27,6 @@ jobs:
       - run: uv sync --locked
       - name: Reject stale provider format qualifications
         run: uv run python -m cli_consumption.qualifications --max-age-days 90
+      - name: Reject stale model prices
+        if: ${{ !cancelled() }}
+        run: uv run python -m cli_consumption.pricing --max-age-days 90

@@ -5,8 +5,11 @@ import json
 import os
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
@@ -292,7 +295,10 @@ def test_visible_invalid_quota_supersedes_earlier_sample(
     )
     corruptions = {
         "noncanonical": {"timestamp": NOW.isoformat().replace("+00:00", "Z")},
-        "invalid-year": {"timestamp": "0000-03-29T09:59:00.000000+00:00"},
+        "invalid-year": {
+            "timestamp": "99999-03-29T09:59:00.000000+00:00",
+            "resets_at": "99999-03-29T10:59:00.000000+00:00",
+        },
         "invalid-second": {"timestamp": "2026-03-29T09:00:XX.000000+00:00"},
         "malformed": {"resets_at": f"invalid-{CANARY}"},
     }
@@ -332,13 +338,55 @@ def test_quota_rules_share_one_read_per_stream(
     read = budget._latest_quota_observation
     streams = []
 
-    def observe(*args: Any) -> Any:
+    def observe(*args: Any, **kwargs: Any) -> Any:
         streams.append(args[1].window)
-        return read(*args)
+        return read(*args, **kwargs)
 
     monkeypatch.setattr(budget, "_latest_quota_observation", observe)
     assert _collector_summary(budget_engine, config)["quota"] == "warning"
     assert streams == ["primary"]
+
+
+def test_codex_quota_scan_includes_stream_window_boundary(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    boundary = NOW - timedelta(minutes=300)
+    tick = timedelta(microseconds=1)
+    _quota_sample(budget_engine, "too-old", observed=boundary - tick, reset=NOW - tick)
+    _quota_sample(budget_engine, "on-boundary", observed=boundary, reset=NOW)
+    config = _quota_config(
+        tmp_path / "budgets.json",
+        {**CODEX_QUOTA, "window_minutes": 60},
+        {**CODEX_QUOTA, "max_age_seconds": 18_000},
+    )
+    budget_rows = budget._budget_rows
+    timestamps: list[str] = []
+
+    @contextmanager
+    def record_rows(*args: Any, **kwargs: Any) -> Iterator[Iterator[Any]]:
+        with budget_rows(*args, **kwargs) as rows:
+
+            def observed_rows() -> Iterator[Any]:
+                for row in rows:
+                    timestamps.append(row["observed_at"])
+                    yield row
+
+            yield observed_rows()
+
+    monkeypatch.setattr(budget, "_budget_rows", record_rows)
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+    assert timestamps == [canonical_timestamp(boundary)]
+
+    timestamps.clear()
+    _quota_sample(
+        budget_engine, "just-inside", observed=boundary + tick, reset=NOW + tick
+    )
+    assert _collector_summary(budget_engine, config)["quota"] == "warning"
+    assert sorted(timestamps) == [
+        canonical_timestamp(boundary),
+        canonical_timestamp(boundary + tick),
+    ]
 
 
 def test_quota_sample_rejected_by_adapter_leaves_prior_visible(
@@ -930,6 +978,42 @@ def test_serve_budget_file_is_explicit_and_loaded_once(
     assert CANARY not in result.output
 
 
+@pytest.mark.parametrize(
+    "access", ["none", "ingest", "read", "export", "front", "no-config"]
+)
+def test_serve_warns_when_budget_summary_has_no_read_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, access: str
+) -> None:
+    config = _config(tmp_path / f"{CANARY}.json", {**BASE_RULE, "project": PROJECT})
+    arguments = ["serve", "-d", str(tmp_path / "usage.sqlite")]
+    if access != "no-config":
+        arguments += ["--budgets-config", str(config)]
+    for scope, flag in (
+        ("ingest", "--token-env"),
+        ("read", "--read-token-env"),
+        ("export", "--export-token-env"),
+        ("layout", "--layout-token-env"),
+        ("metrics", "--metrics-token-env"),
+    ):
+        variable = f"BUDGET_TEST_{scope.upper()}"
+        monkeypatch.delenv(variable, raising=False)
+        arguments += [flag, variable]
+        if scope == access:
+            monkeypatch.setenv(variable, f"{scope}-{CANARY}")
+    if access == "front":
+        arguments.append("--front")
+    monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "cli_consumption.cli._serve_with_frontend", lambda *args, **kwargs: None
+    )
+    result = CliRunner().invoke(app, arguments)
+    assert result.exit_code == 0, result.output
+    assert (
+        "Warning: budget_summary_requires_read_token" in result.stderr.splitlines()
+    ) == (access in {"none", "ingest"})
+    assert CANARY not in result.output
+
+
 @pytest.mark.parametrize("configured", [True, False])
 def test_budget_summary_requires_credentials_even_on_localhost(
     tmp_path: Path, configured: bool
@@ -1066,6 +1150,122 @@ def test_budget_summary_auth_and_omission(
         assert "used_percent" not in csv
         assert "75.125" not in csv
     assert CANARY not in caplog.text
+
+
+def test_budget_summary_cache_expiration_and_access_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    clock = 100.0
+    monkeypatch.setattr(reporting_api, "monotonic", lambda: clock)
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        _seed(engine, [(NOW.isoformat(), MODEL, 100)])
+        application = create_app(
+            engine, f"ingest-{CANARY}", read_token=READ_VALUE, budgets=config
+        )
+        with TestClient(application) as client:
+            first = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert first.status_code == 200
+            assert first.json()["calendar"] == "warning"
+            with engine.begin() as writer:
+                writer.execute(update(ModelCall).values(total_tokens=150))
+
+            def unexpected_cache_lookup() -> float:
+                pytest.fail("request reached the budget cache")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(reporting_api, "monotonic", unexpected_cache_lookup)
+                assert client.get(BUDGET_URL).status_code == 401
+                assert (
+                    client.get(
+                        BUDGET_URL, headers={"Authorization": f"Bearer ingest-{CANARY}"}
+                    ).status_code
+                    == 403
+                )
+                omitted = client.get(
+                    BUDGET_URL, params={"profile": "share-safe"}, headers=READ_HEADERS
+                )
+                assert omitted.status_code == 204
+                assert not omitted.content
+
+            clock += reporting_api.BUDGET_CACHE_SECONDS - 0.001
+            cached = client.get(
+                BUDGET_URL, params={"profile": "detailed"}, headers=READ_HEADERS
+            )
+            assert cached.status_code == 200
+            assert cached.content == first.content
+            assert cached.headers["cache-control"] == "no-store"
+            assert CANARY not in cached.text
+
+            clock = 100.0 + reporting_api.BUDGET_CACHE_SECONDS
+            fresh = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert fresh.status_code == 200
+            assert fresh.json() == {**first.json(), "calendar": "exceeded"}
+    finally:
+        engine.dispose()
+
+
+def test_budget_summary_does_not_cache_failed_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    calls = 0
+
+    def evaluate(*args: Any, **kwargs: Any) -> tuple[budget.Status, None]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise TimeoutError(CANARY)
+        return budget.Status.OK, None
+
+    monkeypatch.setattr(reporting_api, "collector_budget_status", evaluate)
+    try:
+        application = create_app(engine, read_token=READ_VALUE, budgets=config)
+        with TestClient(application, raise_server_exceptions=False) as client:
+            failed = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert failed.status_code >= 500
+            assert CANARY not in failed.text
+            recovered = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert recovered.status_code == 200
+            assert recovered.json()["calendar"] == "ok"
+            assert calls == 2
+    finally:
+        engine.dispose()
+
+
+def test_budget_summary_allows_one_concurrent_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    started, release = Event(), Event()
+
+    def evaluate(*args: Any, **kwargs: Any) -> tuple[budget.Status, None]:
+        assert not started.is_set()
+        started.set()
+        assert release.wait(timeout=5)
+        return budget.Status.OK, None
+
+    monkeypatch.setattr(reporting_api, "collector_budget_status", evaluate)
+    try:
+        application = create_app(engine, read_token=READ_VALUE, budgets=config)
+        with TestClient(application) as client, ThreadPoolExecutor(1) as pool:
+            refresh = pool.submit(client.get, BUDGET_URL, headers=READ_HEADERS)
+            try:
+                assert started.wait(timeout=5)
+                response = client.get(BUDGET_URL, headers=READ_HEADERS)
+                assert response.status_code == 503
+                assert response.json() == {"detail": "reporting_busy"}
+            finally:
+                release.set()
+            first = refresh.result(timeout=5)
+            assert first.status_code == 200
+            assert client.get(BUDGET_URL, headers=READ_HEADERS).content == first.content
+    finally:
+        engine.dispose()
 
 
 def test_budget_summary_reads_one_snapshot(

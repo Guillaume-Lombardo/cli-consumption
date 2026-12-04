@@ -301,12 +301,18 @@ def _quota_rule(value: object) -> QuotaRule:
 
 
 def _latest_quota_observation(
-    connection: Connection, rule: QuotaRule, now: datetime, deadline: float
+    connection: Connection,
+    rule: QuotaRule,
+    now: datetime,
+    deadline: float,
+    *,
+    window_minutes: int,
 ) -> _QuotaObservation | None:
     if rule.provider == "codex":
         sample = RateLimitSample.__table__
         conversation = Conversation.__table__
         observed = sample.c.timestamp
+        since = canonical_timestamp(now - timedelta(minutes=window_minutes))
         statement = (
             select(
                 observed.label("observed_at"),
@@ -318,6 +324,7 @@ def _latest_quota_observation(
             .where(
                 conversation.c.provider == rule.provider,
                 conversation.c.source_machine == rule.source_machine,
+                observed >= since,
             )
         )
     elif rule.provider == "claude" and connection.dialect.name == "sqlite":
@@ -329,8 +336,8 @@ def _latest_quota_observation(
     else:
         return None
 
-    # A lexical range cannot safely exclude malformed timestamps. Read only the
-    # selected stream, then compare actual instants under the shared deadline.
+    # Ingested timestamps are canonical UTC. Still check ordering and validate
+    # the timestamps returned by SQL under the shared deadline.
     until = canonical_timestamp(now)
     latest = None
     latest_instant = ""
@@ -381,6 +388,11 @@ def _latest_quota_observation(
 def _evaluate_quotas(
     connection: Connection, rules: Sequence[QuotaRule], now: datetime, deadline: float
 ) -> Status | None:
+    windows: dict[tuple[str, str | None, str], int] = {}
+    for rule in rules:
+        stream = (rule.provider, rule.source_machine, rule.window)
+        windows[stream] = max(windows.get(stream, 0), rule.window_minutes)
+
     observations: dict[tuple[str, str | None, str], _QuotaObservation | None] = {}
     status = None
     for rule in rules:
@@ -388,7 +400,7 @@ def _evaluate_quotas(
         # Rules on the same stream can have different durations, ages or thresholds.
         if stream not in observations:
             observations[stream] = _latest_quota_observation(
-                connection, rule, now, deadline
+                connection, rule, now, deadline, window_minutes=windows[stream]
             )
         observation = observations[stream]
         value = None

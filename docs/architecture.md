@@ -42,6 +42,13 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   equal to the TypeScript analytics. `terminal_report` renders its results for the
   `report` and `quick` commands. The optional `mcp_server` exposes bounded aggregates
   from the same layer through stdio and opens the local SQLite database read-only.
+- `statusline` serves the Claude Code status line within a 100 ms budget. The
+  `launcher` console entry point dispatches it before importing Typer, SQLAlchemy, or
+  Pydantic. It reads SQLite through the standard library with the replica rule of
+  `reporting.replicated_calls`, prices grouped calls with the linear part of
+  `pricing.price_call`, and reads the session transcript tail with the Claude
+  adapter's own normalization in `adapters._claude_usage`. Tests check its totals
+  against the `usage_report` module.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

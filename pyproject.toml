@@ -52,7 +52,7 @@ Issues = "https://github.com/Guillaume-Lombardo/cli-consumption/issues"
 Repository = "https://github.com/Guillaume-Lombardo/cli-consumption.git"
 
 [project.scripts]
-cli-consumption = "cli_consumption.cli:app"
+cli-consumption = "cli_consumption.launcher:main"
 
 [dependency-groups]
 dev = [
@@ -110,6 +110,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "S"]
 "src/cli_consumption/adapters/crush.py" = ["S608"]
 "src/cli_consumption/adapters/kilo.py" = ["S608"]
 "src/cli_consumption/adapters/opencode.py" = ["S608"]
+"src/cli_consumption/statusline.py" = ["S608"]
 "src/cli_consumption/adapters/registry.py" = ["S105", "S106"]
 "src/cli_consumption/api.py" = ["S608"]
 "src/cli_consumption/cli.py" = ["S107"]

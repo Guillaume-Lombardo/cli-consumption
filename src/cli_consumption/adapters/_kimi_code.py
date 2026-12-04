@@ -36,6 +36,21 @@ from cli_consumption.models import (
 )
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+# Upstream import writers (session import and legacy migration) emit only these
+# records, never usage, loop events, or compactions, and never a prompt turn ID.
+_IMPORTED_RECORDS = frozenset(
+    (
+        "turn.prompt",
+        "context.append_message",
+        "turn.ended",
+        "task.started",
+        "task.terminated",
+        "token_counting.measured",
+        "tools.update_store",
+    )
+)
+# SessionSource in Kimi Code's session-import package.
+_IMPORT_SOURCES = frozenset(("claude-code", "codex"))
 _CHILD_RECORDS = (
     "turns",
     "model_calls",
@@ -110,14 +125,18 @@ def _read_session(
     except (OSError, ProviderFileTypeError, ValueError, RecursionError):
         state = {}
     session_id = _identifier(state.get("id"))
-    custom = mapping(state.get("custom"))
-    if custom.get("imported_from_kimi_cli") is True or custom.get("imported_from"):
-        return result
     if session_id is None or (
         state.get("custom") is not None and not isinstance(state["custom"], dict)
     ):
         result.malformed_records += 1
         return result
+    imported = _import_marker(mapping(state.get("custom")))
+    if imported is not None and state.get("forkedFrom") is not None:
+        # A fork copies its source's wires and import marker; until fork copies are
+        # separated, keep its copied post-import usage out (G1L-900).
+        return result
+    if imported == "ambiguous":
+        result.malformed_records += 1
 
     cwd = state.get("cwd")
     project_name, project_source = project(
@@ -137,7 +156,9 @@ def _read_session(
         external_id = f"code:{session_id}"
         if agent_id != "main":
             external_id = f"{external_id}:agent:{agent_id}"
-        agent = _read_agent(result, wire, budget, agent_id, external_id)
+        agent = _read_agent(
+            result, wire, budget, agent_id, external_id, imported=imported is not None
+        )
         if agent is not None:
             row, _ = agent
             row.update(
@@ -180,6 +201,28 @@ def _read_session(
     return result
 
 
+def _import_marker(custom: dict[str, Any]) -> str | None:
+    """Return ``imported``, ``ambiguous``, or ``None`` for a session's import marker.
+
+    Kimi Code marks a migrated kimi-cli session with ``imported_from_kimi_cli: true``
+    and a Claude Code or Codex import with ``imported_from: <source>``. Any other
+    value of either key, except false or null, is ambiguous and handled as an import.
+    """
+    legacy, source = custom.get("imported_from_kimi_cli"), custom.get("imported_from")
+    if legacy is True or (type(source) is str and source in _IMPORT_SOURCES):
+        return "imported"
+    if any(value is not None and value is not False for value in (legacy, source)):
+        return "ambiguous"
+    return None
+
+
+def _imported_record(kind: str, record: dict[str, Any]) -> bool:
+    """Whether a record has the shape an upstream import writer produces."""
+    if kind == "turn.prompt":
+        return "turnId" not in record
+    return kind in _IMPORTED_RECORDS
+
+
 def _as_epoch_ms(value: object) -> int | None:
     time = timestamp(value)
     return round(time.timestamp() * 1000) if time else None
@@ -197,8 +240,17 @@ def _read_agent(
     budget: ProviderInputBudget,
     agent_id: str,
     external_id: str,
+    *,
+    imported: bool = False,
 ) -> tuple[dict[str, Any], str] | None:
+    """Normalize one agent wire; an imported wire's leading import copy is skipped.
+
+    Import writers produce the whole wire at once, before Kimi Code appends to it,
+    so its import copy is the prefix of records shaped like theirs. Usage records
+    never belong to it, so post-import usage is counted exactly once.
+    """
     conversation_id = f"kimi:{external_id}"
+    import_copy = imported
     counts = dict.fromkeys(("model", "tool", "compaction"), 0)
     totals = empty_tokens()
     models: set[str] = set()
@@ -232,6 +284,9 @@ def _read_agent(
                     raise UnsupportedProviderFormat("Unknown Kimi Code wire version")
                 event_count += 1
                 continue
+            if import_copy and _imported_record(kind, record):
+                continue
+            import_copy = False
             time = _event_time(record.get("time"))
             if time is None or record.get("agentId", agent_id) != agent_id:
                 result.malformed_records += 1

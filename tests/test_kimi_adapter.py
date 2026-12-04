@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -306,26 +307,386 @@ def test_kimi_code_new_prompt_aborts_unfinished_turn(tmp_path: Path) -> None:
     assert second["status"] == "in-progress"
 
 
+IMPORTED_AT = 1795098000000  # Time the import writer stamps on every record.
+RESUMED_AT = 1795098852000  # Kimi Code appends after the import, at wall time.
+
+
+def _imported_records(agent: str) -> list[dict]:
+    """Records an upstream import writer produces (Kimi Code 2.9.0).
+
+    ``buildTurnRecords`` writes prompts without ``turnId``, messages without time,
+    and then ``turn.ended``; ``writeMainAgentWire`` adds subagent task records, the
+    last token count, and the todo store. Imports never write usage records.
+    """
+    message = {"role": "user", "content": [{"type": "text", "text": CANARY}]}
+    tool_call = {"type": "function", "id": "call-1", "name": "Shell"}
+    return [
+        {
+            "type": "turn.prompt",
+            "agentId": agent,
+            "input": message["content"],
+            "origin": {"kind": "user"},
+            "time": IMPORTED_AT,
+        },
+        {"type": "context.append_message", "message": message},
+        {
+            "type": "context.append_message",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": CANARY}],
+                "toolCalls": [{**tool_call, "arguments": CANARY}],
+            },
+        },
+        {
+            "type": "turn.ended",
+            "agentId": agent,
+            "turnId": 0,
+            "reason": "completed",
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "turn.prompt",
+            "agentId": agent,
+            "input": [],
+            "origin": {"kind": "system_trigger", "name": "imported_orphan"},
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "context.append_message",
+            "message": {"role": "assistant", "content": [], "toolCalls": []},
+        },
+        {
+            "type": "turn.ended",
+            "agentId": agent,
+            "turnId": 1,
+            "reason": "completed",
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "task.started",
+            "agentId": "main",
+            "info": {"description": CANARY},
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "task.terminated",
+            "agentId": "main",
+            "info": {"description": CANARY},
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "token_counting.measured",
+            "agentId": agent,
+            "length": 3,
+            "tokens": 90000,
+            "time": IMPORTED_AT,
+        },
+        {
+            "type": "tools.update_store",
+            "agentId": agent,
+            "key": "todo",
+            "value": [{"title": CANARY}],
+            "time": IMPORTED_AT,
+        },
+    ]
+
+
+def _resumed_records(agent: str) -> list[dict]:
+    """Records Kimi Code appends when the imported session is resumed."""
+    start = RESUMED_AT
+    return [
+        {"type": "tools.settled", "agentId": agent, "tools": [], "time": start},
+        {
+            "type": "turn.prompt",
+            "agentId": agent,
+            "time": start + 100,
+            "turnId": 2,
+            "input": CANARY,
+        },
+        {
+            "type": "context.append_loop_event",
+            "agentId": agent,
+            "time": start + 500,
+            "event": {"type": "tool.call", "name": "read_file", "arguments": CANARY},
+        },
+        {**_usage("turn", start + 1000), "agentId": agent},
+        {
+            "type": "turn.ended",
+            "agentId": agent,
+            "time": start + 2000,
+            "turnId": 2,
+            "reason": "completed",
+        },
+        {**_usage("prediction", start + 2100), "agentId": agent},
+        {**_usage("session", start + 2200), "agentId": agent},
+        {"type": "full_compaction.complete", "agentId": agent, "time": start + 2300},
+    ]
+
+
+def _imported_fixture(
+    home: Path,
+    custom: dict | None = None,
+    *,
+    resumed: bool = True,
+    migrated: bool = True,
+    session_id: str = "ses_kimi-1",
+    state: dict | None = None,
+) -> Path:
+    """An imported Kimi Code session, as ``migration-legacy`` writes it.
+
+    ``migrated`` mimics the resumed runtime rewriting the Wire 1.0 journal to 1.5.
+    """
+    session = home / "sessions" / "work-key" / session_id
+    session.mkdir(parents=True)
+    marker = (
+        custom
+        if custom is not None
+        else {"imported_from_kimi_cli": True, "kimi_cli_session_id": "kimi-1"}
+    )
+    agents = {
+        "main": {
+            "type": "main",
+            "homedir": f"/private/{CANARY}",
+            "parentAgentId": None,
+        },
+        "legacy-worker": {
+            "type": "sub",
+            "parentAgentId": "main",
+            "labels": {"parentAgentId": "main"},
+        },
+    }
+    (session / "state.json").write_text(
+        json.dumps(
+            {
+                "id": session_id,
+                "version": 2,
+                "cwd": f"/work/{CANARY}",
+                "createdAt": IMPORTED_AT,
+                "title": CANARY,
+                "lastPrompt": CANARY,
+                "agents": agents,
+                "custom": {
+                    **marker,
+                    "kimi_cli_source_path": f"/private/{CANARY}",
+                    "imported_at": "2026-11-17T10:00:00.000Z",
+                },
+                **(state or {}),
+            }
+        ),
+        encoding="utf-8",
+    )
+    version = "1.5" if resumed or migrated else "1.0"
+    for agent in ("main", "legacy-worker"):
+        records = _imported_records(agent)
+        if resumed and agent == "main":
+            records += _resumed_records(agent)
+        _write_code_wire(session, agent, *records, version=version)
+    return session
+
+
+def test_kimi_code_imported_session_counts_only_post_import_usage(
+    tmp_path: Path,
+) -> None:
+    _imported_fixture(tmp_path)
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)], [("demo", "/work")])
+
+    # The legacy subagent holds only imported history, so it has no conversation.
+    [row] = snapshot.conversations
+    assert row["id"] == "kimi:code:ses_kimi-1"
+    assert row["project"] == "demo"
+    assert (row["model_calls"], row["total_tokens"]) == (3, 57)
+    assert (row["iterations"], row["tool_calls"], row["compactions"]) == (1, 1, 1)
+    # Timing and event counts start after the import, at the first resumed record.
+    assert row["event_count"] == 9  # The metadata line and eight resumed records.
+    assert (
+        row["started_at"] == datetime.fromtimestamp(RESUMED_AT / 1000, UTC).isoformat()
+    )
+    [turn] = snapshot.turns
+    assert (turn["status"], turn["model_calls"], turn["total_tokens"]) == (
+        "completed",
+        1,
+        19,
+    )
+    assert [call["turn_id"] for call in snapshot.model_calls] == [
+        turn["id"],
+        None,
+        None,
+    ]
+    assert snapshot.subagents == []
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize("migrated", [True, False])
+def test_kimi_code_imported_session_without_post_import_activity_is_empty(
+    tmp_path: Path, migrated: bool
+) -> None:
+    _imported_fixture(tmp_path, resumed=False, migrated=migrated)
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert snapshot.conversations == snapshot.turns == snapshot.model_calls == []
+    assert snapshot.malformed_records == 0
+
+
 @pytest.mark.parametrize(
     "custom",
     [
-        {"imported_from_kimi_cli": True},
-        {"imported_from": "codex"},
-        {"imported_from": "future-provider"},
+        {"imported_from_kimi_cli": True, "kimi_cli_session_id": "kimi-1"},
+        {"imported_from": "claude-code", "imported_source_id": "kimi-1"},
+        {"imported_from": "codex", "imported_source_id": "kimi-1"},
     ],
 )
-def test_kimi_code_skips_imported_sessions(tmp_path: Path, custom: dict) -> None:
-    modern = _code_fixture(tmp_path, custom)
-    # The import marker excludes its wires entirely, even if they are unreadable.
-    wire = modern / "agents" / "main" / "wire.jsonl"
-    wire.unlink()
-    wire.symlink_to(tmp_path / "outside")
-    _fixture(tmp_path)
+def test_kimi_code_import_of_a_collected_session_is_not_counted_twice(
+    tmp_path: Path, custom: dict
+) -> None:
+    legacy, modern = tmp_path / ".kimi", tmp_path / ".kimi-code"
+    _fixture(legacy)
+    _imported_fixture(modern, custom)
+    sources = [("desktop", legacy), ("desktop", modern)]
+
+    snapshot = KimiAdapter().collect(sources)
+    rows = {row["external_id"]: row for row in snapshot.conversations}
+    assert set(rows) == {"kimi-1", "code:ses_kimi-1"}
+    # The original keeps its usage; the import adds only what came after it.
+    assert rows["kimi-1"]["total_tokens"] == 19
+    assert rows["code:ses_kimi-1"]["total_tokens"] == 57
+    assert sum(row["total_tokens"] for row in snapshot.model_calls) == 19 + 57
+    if "imported_from" in custom:
+        return  # Claude Code and Codex originals are collected by their providers.
+
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        first = ingest_snapshot(engine, snapshot)
+        second = ingest_snapshot(engine, KimiAdapter().collect(sources))
+        assert (first.written, second.written, second.skipped) == (2, 0, 2)
+        stored = read_table(engine, "model_calls")
+        assert sum(row["total_tokens"] for row in stored) == 19 + 57
+        for table in TABLES:
+            assert CANARY not in str(read_table(engine, table))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "custom",
+    [
+        {"imported_from_kimi_cli": "yes"},
+        {"imported_from_kimi_cli": 1},
+        {"imported_from_kimi_cli": 0},
+        {"imported_from": "yes"},
+        {"imported_from": ""},
+        {"imported_from": ["codex"]},
+        {"imported_from": f"https://host/{CANARY}"},
+    ],
+)
+def test_kimi_code_ambiguous_import_marker_still_skips_the_import_copy(
+    tmp_path: Path, custom: dict
+) -> None:
+    _imported_fixture(tmp_path, custom)
 
     snapshot = KimiAdapter().collect([("desktop", tmp_path)])
-    assert [row["id"] for row in snapshot.conversations] == ["kimi:kimi-1"]
-    assert [row["conversation_id"] for row in snapshot.turns] == ["kimi:kimi-1"]
-    assert snapshot.subagents == []
+    [row] = snapshot.conversations
+    assert (row["model_calls"], row["total_tokens"], row["iterations"]) == (3, 57, 1)
+    # A marker that is neither true nor a source name is reported, never trusted
+    # to mean the session is native.
+    assert snapshot.malformed_records == 1
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize(
+    "custom",
+    [
+        {"imported_from_kimi_cli": False},
+        {"imported_from": False},
+        {"imported_from_kimi_cli": None, "imported_from": None},
+    ],
+)
+def test_kimi_code_false_or_null_import_marker_means_native(
+    tmp_path: Path, custom: dict
+) -> None:
+    _code_fixture(tmp_path, custom)
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    main, worker = snapshot.conversations
+    assert (main["total_tokens"], worker["total_tokens"]) == (76, 19)
+    assert len(snapshot.turns) == 3
+    assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_resumed_records_end_the_import_copy(tmp_path: Path) -> None:
+    session = _imported_fixture(tmp_path, resumed=False)
+    imported = _imported_records("main")
+    # Records after the first resumed one are never treated as imported, even
+    # when they share an import record type, and imported-looking lines that
+    # follow a resumed record are validated as Kimi Code records.
+    _write_code_wire(
+        session,
+        "main",
+        *imported,
+        *_resumed_records("main")[:2],
+        imported[0],
+        {"type": "tools.update_store", "agentId": "main", "time": RESUMED_AT + 150},
+        CANARY,
+        version="1.5",
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    [row] = snapshot.conversations
+    assert row["iterations"] == 1
+    assert row["event_count"] == 5  # Metadata, two resumed, two late records.
+    assert snapshot.turns[0]["status"] == "in-progress"
+    # The turn.prompt without turnId and the non-object line are malformed.
+    assert snapshot.malformed_records == 2
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_kimi_code_skips_forks_of_imported_sessions(tmp_path: Path) -> None:
+    # A fork copies its source's wires and custom marker, so its usage before the
+    # fork is the source's: keep the whole fork out until forks are separated.
+    _imported_fixture(tmp_path)
+    _imported_fixture(
+        tmp_path,
+        session_id="session_fork-1",
+        state={"forkedFrom": "ses_kimi-1"},
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert [row["external_id"] for row in snapshot.conversations] == ["code:ses_kimi-1"]
+    assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_imported_session_post_import_subagent_is_linked(
+    tmp_path: Path,
+) -> None:
+    session = _imported_fixture(tmp_path)
+    state = json.loads((session / "state.json").read_text())
+    state["agents"]["runtime-worker"] = {
+        "type": "sub",
+        "labels": {"parentAgentId": "main"},
+    }
+    (session / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    _write_code_wire(
+        session,
+        "runtime-worker",
+        {"type": "turn.prompt", "time": RESUMED_AT + 300, "turnId": 0},
+        _usage("turn", RESUMED_AT + 400),
+        {
+            "type": "turn.ended",
+            "time": RESUMED_AT + 600,
+            "turnId": 0,
+            "reason": "completed",
+        },
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert [row["external_id"] for row in snapshot.conversations] == [
+        "code:ses_kimi-1",
+        "code:ses_kimi-1:agent:runtime-worker",
+    ]
+    [edge] = snapshot.subagents
+    assert edge["parent_thread_id"] == "code:ses_kimi-1"
+    assert edge["tokens_used"] == 19
+    assert snapshot.malformed_records == 0
 
 
 def test_kimi_code_rejects_malformed_records_without_retaining_content(

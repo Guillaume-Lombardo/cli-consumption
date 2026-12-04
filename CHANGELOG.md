@@ -40,6 +40,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Kimi Code sessions imported from kimi-cli, Claude Code, or Codex now count the
+  usage, turns, and tools produced after the import. The imported history is still
+  excluded, so the original session is never counted twice. Kimi normalization
+  version 3 refreshes stored copies. Forks of imported sessions remain excluded.
+
 - Exclude copied Kilo Code fork history from usage and turn counts while keeping
   the original session ID and any new activity in the fork.
 

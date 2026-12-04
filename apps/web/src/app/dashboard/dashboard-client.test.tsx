@@ -497,6 +497,41 @@ describe("persistent dashboard", () => {
     ).toHaveTextContent("1 active filters");
   });
 
+  it("never pairs a retry with the comparison of the failed attempt", async () => {
+    let attempt = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) {
+        if (isPrevious(init)) {
+          // The first attempt's comparison is valid; the retry's has no window.
+          if (attempt === 0) return Response.json(previousDataset(init));
+          const { window: _window, ...rest } = previousDataset(init);
+          return Response.json(rest);
+        }
+        if (attempt === 0) {
+          // Let the valid comparison land before the current selection fails.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return Response.json({ detail: "reporting_unavailable" }, { status: 503 });
+        }
+        return Response.json(dataset());
+      }
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const user = userEvent.setup();
+    const { container } = render(<DashboardClient />);
+    const alert = await screen.findByRole("alert");
+    attempt = 1;
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { name: "Activity" });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(container.querySelector(".metric-delta")).toBeNull();
+    expect(screen.queryByText(/^compared with/)).toBeNull();
+  });
+
   it("disables Inspect while the next conversation page loads", async () => {
     let releasePage: (() => void) | undefined;
     const summary = {

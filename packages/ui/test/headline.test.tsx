@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import type { DashboardChartCatalog } from "@cli-consumption/contracts";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -187,7 +187,7 @@ describe("headline metrics", () => {
       }),
     );
     const band = screen.getByRole("region", { name: "Headline metrics" });
-    const period = container.querySelector(".headline-period");
+    const period = band.querySelector(".headline-period");
     expect(period?.querySelector("b")).toHaveTextContent("3 Aug – 23 Aug 2026 · 21 d");
     expect(period?.querySelector("b + span")).toHaveTextContent(
       "compared with 13 Jul – 2 Aug 2026 · 21 d",
@@ -337,17 +337,25 @@ describe("trend columns", () => {
         date: new Date(Date.UTC(2026, 6, 1 + index)).toISOString().slice(0, 10),
         value: index === peak ? 100 : 1,
       }));
-    const { container, unmount } = render(
-      createElement(TrendColumns, {
-        emptyText: "empty",
-        format: (value: number) => `${value}`,
-        label: "Tokens",
-        // The middle column is the fifth: the peak sits next to it.
-        points: days(9, 3),
-      }),
-    );
-    expect(container.querySelector(".trend-axis-middle")).toBeNull();
-    unmount();
+    // Nine columns: the middle label belongs to the fifth (index 4).
+    for (const [peak, hidden] of [
+      [3, true],
+      [2, true],
+      [1, false],
+    ] as const) {
+      const { container, unmount } = render(
+        createElement(TrendColumns, {
+          emptyText: "empty",
+          format: (value: number) => `${value}`,
+          label: "Tokens",
+          points: days(9, peak),
+        }),
+      );
+      const middle = container.querySelector(".trend-axis-middle");
+      if (hidden) expect(middle, `peak at ${peak}`).toBeNull();
+      else expect(middle, `peak at ${peak}`).not.toBeNull();
+      unmount();
+    }
     const weekly = render(
       createElement(TrendColumns, {
         emptyText: "empty",

@@ -214,6 +214,8 @@ function sameWindow(
 interface LoadedSelection {
   data: DashboardDatasetResponse;
   query: DashboardQueryV1;
+  /** The load that produced it: a comparison only pairs with its own load. */
+  request: number;
   slice: DashboardSlice;
 }
 
@@ -756,9 +758,9 @@ function ConversationExplorer({
                   <th>Machine</th>
                   <th>Project</th>
                   <th>Models</th>
-                  <th>Turns</th>
-                  <th>Tokens</th>
-                  <th>Est. cost</th>
+                  <th className="num">Turns</th>
+                  <th className="num">Tokens</th>
+                  <th className="num">Est. cost</th>
                   <th>
                     <span className="sr-only">Action</span>
                   </th>
@@ -777,9 +779,11 @@ function ConversationExplorer({
                     <td>{conversation.machine}</td>
                     <td>{conversation.project}</td>
                     <td>{conversation.models.join(", ") || "Unknown"}</td>
-                    <td>{number(conversation.turns)}</td>
-                    <td>{short(conversation.total_tokens)}</td>
-                    <td>{formatConversationCost(conversation, currency)}</td>
+                    <td className="num">{number(conversation.turns)}</td>
+                    <td className="num">{short(conversation.total_tokens)}</td>
+                    <td className="num">
+                      {formatConversationCost(conversation, currency)}
+                    </td>
                     <td>
                       <button
                         className="secondary"
@@ -895,6 +899,7 @@ export function DashboardClient() {
   // selected query, so the figures, the explorer and the export never mix two.
   const [loaded, setLoaded] = useState<LoadedSelection | null>(null);
   const [previous, setPrevious] = useState<LoadedSelection | null>(null);
+  const loadRequest = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1116,6 +1121,8 @@ export function DashboardClient() {
   useEffect(() => {
     // A retry reruns the same query.
     void attempt;
+    loadRequest.current += 1;
+    const request = loadRequest.current;
     const controller = new AbortController();
     const model = query.filters.models[0] ?? "";
     setLoading(true);
@@ -1138,6 +1145,7 @@ export function DashboardClient() {
           setPrevious({
             data: previousPayload,
             query,
+            request,
             slice: selectRenderedSlice(previousPayload, model),
           });
         })
@@ -1147,7 +1155,12 @@ export function DashboardClient() {
       .then((payload) => {
         // A response that resolved just before a new query must not replace it.
         if (controller.signal.aborted) return;
-        setLoaded({ data: payload, query, slice: selectRenderedSlice(payload, model) });
+        setLoaded({
+          data: payload,
+          query,
+          request,
+          slice: selectRenderedSlice(payload, model),
+        });
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
@@ -1166,7 +1179,8 @@ export function DashboardClient() {
   // After a failure the last selection is not shown under filters it no longer
   // matches: the error says so and offers a retry instead.
   const current = loaded?.query === query ? loaded : null;
-  const comparison = current && previous?.query === current.query ? previous : null;
+  // A comparison answered for a failed attempt never pairs with a later retry.
+  const comparison = current && previous?.request === current.request ? previous : null;
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));

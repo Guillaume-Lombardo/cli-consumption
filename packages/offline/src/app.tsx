@@ -471,9 +471,9 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                 <th>Machine</th>
                 <th>Project</th>
                 <th>Models</th>
-                <th>Turns</th>
-                <th>Tokens</th>
-                <th>Est. cost</th>
+                <th className="num">Turns</th>
+                <th className="num">Tokens</th>
+                <th className="num">Est. cost</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -490,9 +490,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                   <td>{conversation.machine}</td>
                   <td>{conversation.project}</td>
                   <td>{conversation.models.join(", ") || "Unknown"}</td>
-                  <td>{number(conversation.turns)}</td>
-                  <td>{short(conversation.total_tokens)}</td>
-                  <td>{formatConversationCost(conversation, currency)}</td>
+                  <td className="num">{number(conversation.turns)}</td>
+                  <td className="num">{short(conversation.total_tokens)}</td>
+                  <td className="num">
+                    {formatConversationCost(conversation, currency)}
+                  </td>
                   <td>
                     <button
                       className="secondary inspect"

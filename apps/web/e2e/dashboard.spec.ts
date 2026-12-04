@@ -448,3 +448,29 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
     maxDiffPixelRatio: 0.005,
   });
 });
+
+test("draws the headline trend and the token series at one grain", async ({ page }) => {
+  await collectorAction("reset");
+  await page.goto("/login");
+  await page.getByLabel("Dashboard password").fill("e2e dashboard password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.goto("/dashboard?range=90");
+  const trends = page.locator(".trend");
+  await expect(trends).toHaveCount(2);
+  // 850 px used to give the side-by-side headline trend weeks and the
+  // full-width token series days.
+  for (const width of [390, 700, 850, 900, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const grains = await trends.evaluateAll((figures) =>
+      figures.map((figure) =>
+        [...figure.querySelectorAll<HTMLElement>(".trend-variant")]
+          .filter((variant) => getComputedStyle(variant).display !== "none")
+          .map((variant) => variant.dataset.grain)
+          .join(","),
+      ),
+    );
+    expect(grains, `trend grains at ${width} px`).toHaveLength(2);
+    expect(new Set(grains).size, `trend grains at ${width} px: ${grains}`).toBe(1);
+    expect(grains[0]).toMatch(/^(day|week|month)$/);
+  }
+});

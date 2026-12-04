@@ -136,7 +136,7 @@ function ColumnAxis({
   const last = labels.at(-1);
   if (first === undefined || last === undefined) return null;
   const middleIndex = Math.floor((labels.length - 1) / 2);
-  const nearPeak = peakIndex !== undefined && Math.abs(middleIndex - peakIndex) < 2;
+  const nearPeak = peakIndex !== undefined && Math.abs(middleIndex - peakIndex) <= 2;
   const middle = labels.length >= 5 && !nearPeak ? labels[middleIndex] : undefined;
   return (
     <div className="trend-axis" aria-hidden="true">

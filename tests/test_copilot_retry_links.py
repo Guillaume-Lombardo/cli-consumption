@@ -297,6 +297,51 @@ def test_retry_link_requires_a_unique_failed_predecessor(
 
 
 @pytest.mark.parametrize(
+    "owner",
+    [pytest.param({}, id="missing"), pytest.param({"ownerAgentId": None}, id="null")],
+)
+def test_main_session_recovery_accepts_optional_owner_agent(
+    tmp_path: Path, owner: dict[str, Any]
+) -> None:
+    events = _journal_events()
+    for event in events:
+        if event["type"] == "session.permission_recovery":
+            event["data"].update(owner)
+    _write(tmp_path, events)
+
+    report = CopilotAdapter().inspect_retry_links([tmp_path])
+    assert report["linked_permission_recovery_retries"] == 1
+    assert report["observed_recovery_episodes"] == 1
+    assert report["unresolved_recovery_episodes"] == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "envelope"),
+    [
+        pytest.param("session.resume", {"id": "event-6"}, id="duplicate-resume-id"),
+        pytest.param("session.start", {}, id="repeated-session-start"),
+        pytest.param("session.resume", {"data": None}, id="resume-without-data"),
+        pytest.param(
+            "session.resume", {"parentId": "missing-event"}, id="unrooted-resume"
+        ),
+    ],
+)
+def test_invalid_journal_boundary_makes_prefix_unavailable(
+    tmp_path: Path, kind: str, envelope: dict[str, Any]
+) -> None:
+    events = _journal_events()
+    data = events[0]["data"] if kind == "session.start" else {}
+    _write(tmp_path, [*events, {**_event(kind, **data), **envelope}])
+
+    report = CopilotAdapter().inspect_retry_links([tmp_path])
+    assert report["linked_permission_recovery_retries"] is None
+    assert report["journals_with_supported_prefix"] == 0
+    assert report["unavailable_journals"] == 1
+    assert report["observed_recovery_episodes"] == 0
+    assert report["unresolved_recovery_episodes"] == 0
+
+
+@pytest.mark.parametrize(
     ("envelope", "payload", "unresolved"),
     [
         ({}, {"ownerAgentId": "sub-agent"}, 2),
@@ -338,25 +383,35 @@ def test_invalid_recovery_blocks_all_journal_links(
     assert report["linked_permission_recovery_retries"] is None
     assert report["journals_with_supported_prefix"] == 1
     assert report["unavailable_journals"] == 0
+    assert report["observed_recovery_episodes"] == unresolved
     assert report["unresolved_recovery_episodes"] == unresolved
 
 
-@pytest.mark.parametrize("parent", [{}, "event-8", "missing-event"])
-def test_unrooted_recovery_blocks_other_episode_links(
-    tmp_path: Path, parent: object
+@pytest.mark.parametrize(
+    ("envelope", "linked", "unresolved"),
+    [
+        pytest.param({}, 1, 1, id="unique-rooted-record"),
+        pytest.param({"id": "event-6"}, None, 2, id="duplicate-recovery-id"),
+        pytest.param({"parentId": {}}, None, 2, id="non-scalar-parent"),
+        pytest.param({"parentId": "event-8"}, None, 2, id="self-parent"),
+        pytest.param({"parentId": "missing-event"}, None, 2, id="missing-parent"),
+    ],
+)
+def test_recovery_requires_unique_id_and_rooted_envelope(
+    tmp_path: Path, envelope: dict[str, Any], linked: int | None, unresolved: int
 ) -> None:
-    isolated = _recovery(
+    record = _recovery(
         [{**_attempt("unrelated-call", 1, "initial"), "attemptId": "other-attempt"}]
     )
-    isolated["data"]["episodeId"] = "ep-isolated"
-    isolated["parentId"] = parent
-    _write(tmp_path, [*_journal_events(), isolated])
+    record["data"]["episodeId"] = "ep-other"
+    _write(tmp_path, [*_journal_events(), {**record, **envelope}])
 
     report = CopilotAdapter().inspect_retry_links([tmp_path])
-    assert report["linked_permission_recovery_retries"] is None
+    assert report["linked_permission_recovery_retries"] == linked
     assert report["journals_with_supported_prefix"] == 1
     assert report["unavailable_journals"] == 0
-    assert report["unresolved_recovery_episodes"] == 2
+    assert report["observed_recovery_episodes"] == 2
+    assert report["unresolved_recovery_episodes"] == unresolved
 
 
 def test_conflicting_same_session_copies_are_unavailable(tmp_path: Path) -> None:

@@ -80,7 +80,10 @@ output. The initial scope is the original pre-resume prefix of unrotated
 1.0.119 journals. Each recovery record in that prefix must have an original
 envelope rooted at the journal header, belong to the main session, have a
 valid episode ID and carry one or two valid attempts with the matching status
-and reason. A single invalid record leaves every recovery episode in that
+and reason. The shipped event schema makes `ownerAgentId` optional. A
+follow-up loopback run with 1.0.119 omitted it on both main-session recovery
+records. The collector accepts omission or explicit `null` for the main session.
+A single invalid recovery record leaves every recovery episode in that
 journal unresolved.
 Conflicting claims within a journal or the same episode ID in distinct
 sessions also prevent a link. An identifiable claim in another session can
@@ -96,9 +99,15 @@ that exceeds a read limit counts as unavailable. Episode claims observed
 before the limit still inform conflict detection as scanning continues.
 
 Output includes journal coverage, identifiable recovery episodes observed
-within that coverage, and the number unresolved. The
-`unavailable_journals` count combines distinct session IDs for unavailable
-journals with each selected path whose session ID could not be established.
+within that coverage, and the number unresolved. For a supported prefix with
+valid recovery records, `observed_recovery_episodes` counts distinct episode
+IDs from validated snapshots. If a recovery record is invalid or outside the
+header's ancestry, the count uses every distinct syntactically valid episode ID
+claimed by recovery records in that prefix, including invalid records. All of
+these episodes are unresolved. Unavailable journals contribute zero to this
+count. The `unavailable_journals` count combines distinct session IDs for
+unavailable journals with each selected path whose session ID could not be
+established.
 A journal can contribute coverage with no identifiable episodes.
 `linked_permission_recovery_retries` counts only qualified permission
 recovery links and displays `n/d` (`null` in JSON) if none qualify.

@@ -61,7 +61,6 @@ PY_MAPPING_ENTRY_BYTES = 160
 PY_SET_ENTRY_BYTES = 128
 PY_SORTED_REFERENCE_BYTES = 16
 PY_CONTEXT_BASE_BYTES = 1_024
-PY_LIST_REFERENCE_BYTES = 8
 PY_CONVERSATION_COST_BYTES = 256
 DASHBOARD_SECTIONS = (
     ("conversations", "conversations"),
@@ -376,10 +375,14 @@ class _IndexBudget:
         self._add(entries * PY_MAPPING_ENTRY_BYTES)
 
     def charge_conversation_semantics(self) -> None:
-        self._add(PY_LIST_REFERENCE_BYTES)
+        # One list slot, with headroom for over-allocation; the strings are shared.
+        self._add(PY_SORTED_REFERENCE_BYTES)
 
     def charge_conversation_cost(self) -> None:
-        self._add(PY_CONVERSATION_COST_BYTES)
+        # Mapping entry and integer key plus one slotted object, Decimal, two ints.
+        self._add(
+            PY_MAPPING_ENTRY_BYTES + PY_INTEGER_BYTES + PY_CONVERSATION_COST_BYTES
+        )
 
 
 def _python_string_size(value: str) -> int:

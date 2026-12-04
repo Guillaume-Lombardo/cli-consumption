@@ -403,7 +403,8 @@ dashboard dataset adds `meta.pricing` with exactly `currency`, `version`,
 `effectiveDate`, and `overrideVersion`; `estimatedCost` on each model call; and
 `estimatedCost`, `pricedCalls`, and `unpricedCalls` on each conversation. The reporting
 API's dashboard, conversation-list, and conversation-detail responses return those
-fields unchanged. `model_calls.csv` adds `estimated_cost`, `pricing_currency`,
+fields unchanged, and the list and detail responses add the same top-level `pricing`
+object. `model_calls.csv` adds `estimated_cost`, `pricing_currency`,
 `pricing_version`, and `pricing_override_version`. An unpriced call is `null` in JSON
 and an empty CSV cell, never `0`. Each call is priced from its raw model name before
 share-safe pseudonymization, so a share-safe dashboard shows the same amounts with the

@@ -141,6 +141,48 @@ describe("terminal usage report cross-check", () => {
     });
   });
 
+  it("prices every timed call per calendar day, non-additive ones as unpriced", () => {
+    const example = caseNamed("priced-all");
+    const calculations = createDashboardCalculations(example.dataset);
+    const range = calculations.rangeFor("all");
+    const slice = calculations.selectSlice({ ...example.dashboardFilter, range });
+    const catalog = calculations.chartCatalog(slice, range);
+    const timed = slice.calls.filter((call) => call.timestamp !== null);
+    const timedCost = calculations.costSummary(timed);
+    const days = catalog.days.filter((day) => day.observed);
+
+    expect(catalog.availableMetrics).toContain("cost");
+    expect(days.reduce((sum, day) => sum + (day.unpricedCalls ?? 0), 0)).toBe(
+      timedCost.unpricedCalls,
+    );
+    expect(days.reduce((sum, day) => sum + (day.values.cost ?? 0), 0)).toBeCloseTo(
+      timedCost.amount ?? 0,
+      12,
+    );
+    // Some day mixes priced and unpriced calls, so it is flagged as partial.
+    expect(
+      days.some((day) => day.values.cost !== undefined && (day.unpricedCalls ?? 0) > 0),
+    ).toBe(true);
+
+    const unpriced = caseNamed("all-activity");
+    const unpricedCalculations = createDashboardCalculations(unpriced.dataset);
+    const unpricedRange = unpricedCalculations.rangeFor("all");
+    const unpricedCatalog = unpricedCalculations.chartCatalog(
+      unpricedCalculations.selectSlice({
+        ...unpriced.dashboardFilter,
+        range: unpricedRange,
+      }),
+      unpricedRange,
+    );
+    expect(unpricedCatalog.availableMetrics).toContain("cost");
+    expect(
+      unpricedCatalog.days.some(
+        (day) =>
+          day.observed && (day.unpricedCalls ?? 0) > 0 && day.values.cost === undefined,
+      ),
+    ).toBe(true);
+  });
+
   it.each(fixture.cases.map((testCase) => [testCase.name, testCase] as const))(
     "matches report estimated costs for %s",
     (_, testCase) => {

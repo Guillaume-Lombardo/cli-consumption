@@ -958,14 +958,16 @@ export function DashboardClient() {
   const slice = useMemo(() => {
     if (!data) return null;
     const calculations = createDashboardCalculations(data);
+    // The collector selects whole conversations; the model filter also narrows
+    // their calls, as `report` does, so tokens and costs count only that model.
     return calculations.selectSlice({
       machine: "",
-      model: "",
+      model: renderedQuery?.filters.models[0] ?? "",
       project: "",
       provider: "",
       range: calculations.rangeFor("all"),
     });
-  }, [data]);
+  }, [data, renderedQuery]);
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));

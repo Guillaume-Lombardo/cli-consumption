@@ -115,7 +115,9 @@ def _priced_model_calls(
         )
         yield {
             **row,
-            "estimated_cost": None if cost is None else format(cost, "f"),
+            # `str` keeps an exact value and uses scientific notation for tiny
+            # override rates, so a cell stays bounded.
+            "estimated_cost": None if cost is None else str(cost),
             "pricing_currency": metadata[0],
             "pricing_version": metadata[1],
             "pricing_override_version": metadata[2],

@@ -669,13 +669,18 @@ export function createDashboardCalculations(input: unknown) {
     });
     // A day's cost sums its priced calls; a day whose calls are all unpriced has
     // no cost value at all, so it renders as unavailable rather than as zero.
-    let pricedTimedCalls = 0;
+    // Every timed call counts, including non-additive ones, which stay unpriced.
+    const timedCalls = slice.calls.filter(
+      (call) =>
+        validDate(call.timestamp) &&
+        byDate.get(new Date(call.timestamp).toISOString().slice(0, 10))?.observed,
+    );
     if (pricing !== null) {
       const pricedByDate = new Map<string, number>();
       byDate.forEach((row) => {
         if (row.observed) row.values.cost = 0;
       });
-      for (const call of timedTokenCalls) {
+      for (const call of timedCalls) {
         if (!validDate(call.timestamp)) continue;
         const date = new Date(call.timestamp).toISOString().slice(0, 10);
         const row = byDate.get(date);
@@ -685,7 +690,6 @@ export function createDashboardCalculations(input: unknown) {
         else {
           row.values.cost = (row.values.cost ?? 0) + cost;
           pricedByDate.set(date, (pricedByDate.get(date) ?? 0) + 1);
-          pricedTimedCalls += 1;
         }
       }
       byDate.forEach((row, date) => {
@@ -747,7 +751,8 @@ export function createDashboardCalculations(input: unknown) {
       availableBreakdowns.push("model");
     const availableMetrics: ActivityMetric[] = [];
     if (timedTokenCalls.length) availableMetrics.push("tokens");
-    if (pricedTimedCalls) availableMetrics.push("cost");
+    // Offered even when every call is unpriced: the calendar then shows n/a days.
+    if (pricing !== null && timedCalls.length) availableMetrics.push("cost");
     if (visibleTurns.length) availableMetrics.push("turns");
     if (visibleConversations.length) availableMetrics.push("conversations");
     if (visibleTurns.some((turn) => turn.durationMs !== null))

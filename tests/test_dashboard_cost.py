@@ -37,7 +37,7 @@ def engine(tmp_path: Path) -> Iterator[Engine]:
     engine.dispose()
 
 
-def _override(tmp_path: Path) -> Path:
+def _override(tmp_path: Path, rate: float = 1000) -> Path:
     path = tmp_path / "prices.json"
     path.write_text(
         json.dumps(
@@ -46,7 +46,7 @@ def _override(tmp_path: Path) -> Path:
                 "schema_version": 1,
                 "version": "team-1",
                 "currency": "USD",
-                "models": {UNKNOWN_MODEL: {"rates": {"input": 1000, "output": 1000}}},
+                "models": {UNKNOWN_MODEL: {"rates": {"input": rate, "output": rate}}},
             }
         ),
         encoding="utf-8",
@@ -287,6 +287,9 @@ async def test_reporting_api_serves_estimates_in_every_response(
     assert sorted(_costs(dashboard.json()), key=str) == sorted(
         [pytest.approx(0.041), pytest.approx(0.079), None, None], key=str
     )
+    pricing = dashboard.json()["meta"]["pricing"]
+    assert page.json()["pricing"] == pricing
+    assert detail.json()["pricing"] == pricing
     items = {item["provider"]: item for item in page.json()["items"]}
     assert items["claude"]["estimatedCost"] == pytest.approx(0.041)
     assert (items["claude"]["pricedCalls"], items["claude"]["unpricedCalls"]) == (1, 1)
@@ -300,3 +303,22 @@ async def test_reporting_api_serves_estimates_in_every_response(
             assert CANARY not in response.text
             assert PRICED_MODEL not in response.text
             assert UNKNOWN_MODEL not in response.text
+
+
+def test_csv_estimate_stays_exact_and_bounded_for_tiny_override_rates(
+    engine: Engine, tmp_path: Path
+) -> None:
+    export_csv(
+        engine,
+        tmp_path / "csv",
+        pricing=load_pricing(_override(tmp_path, rate=1e-300)),
+    )
+    with (tmp_path / "csv" / "model_calls.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        rows = {row["model"]: row for row in csv.DictReader(handle)}
+
+    cell = rows[UNKNOWN_MODEL]["estimated_cost"]
+    assert len(cell) < 40
+    assert Decimal(cell) > 0
+    assert Decimal(rows[PRICED_MODEL]["estimated_cost"]) == Decimal("0.041")

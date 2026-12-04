@@ -388,6 +388,41 @@ describe("persistent dashboard", () => {
     expect(within(explorer).queryByText("$0.00")).toBeNull();
   });
 
+  it("narrows calls to the selected model like the terminal report", async () => {
+    const priced = dataset();
+    priced.meta.pricing = {
+      currency: "USD",
+      effectiveDate: "2026-12-04",
+      overrideVersion: null,
+      version: "2026.12.04",
+    };
+    priced.filters.models = ["model-a", "model-b"];
+    const [call] = priced.modelCalls;
+    if (!call) throw new Error("missing_fixture_call");
+    priced.modelCalls = [
+      { ...call, estimatedCost: 0.5 },
+      { ...call, estimatedCost: 0.25, model: "model-b" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) return Response.json(priced);
+      return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+    });
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    const headline = async () =>
+      (await screen.findAllByText("Est. cost"))
+        .map((node) => node.closest(".metric-card"))
+        .find(Boolean);
+
+    expect(await headline()).toHaveTextContent("$0.75");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Model" }),
+      "model-a",
+    );
+    await waitFor(async () => expect(await headline()).toHaveTextContent("$0.50"));
+  });
+
   it("keeps an undoable draft across filters and saves it with its baseline ETag", async () => {
     const requests: Array<{ body: DashboardLayoutV1; etag: string | null }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

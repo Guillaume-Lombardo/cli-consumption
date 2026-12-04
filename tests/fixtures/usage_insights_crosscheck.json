@@ -252,17 +252,19 @@
           "insightSignals": {
             "aborts": [
               "claude",
-              "cursor"
+              "codex"
             ],
             "cache": [
               "claude",
               "codex"
             ],
             "compaction": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "delegation": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "pressure": [
               "codex"
@@ -280,7 +282,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -751,15 +774,15 @@
       },
       "expected": {
         "aborts": {
-          "aborted_turns": 2,
+          "aborted_turns": 1,
           "closed_turns": 8,
           "providers": [
             "claude",
-            "cursor"
-          ],
-          "rate": 0.25,
-          "unavailable_providers": [
             "codex"
+          ],
+          "rate": 0.125,
+          "unavailable_providers": [
+            "cursor"
           ]
         },
         "cache": {
@@ -819,15 +842,16 @@
           "compacted_sessions": 1,
           "events": 3,
           "frequent_sessions": 1,
-          "per_100_turns": 42.857142857142854,
+          "per_100_turns": 37.5,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "trend": [
             {
               "events": 2,
-              "per_100_turns": 33.333333333333336,
-              "turns": 6,
+              "per_100_turns": 28.571428571428573,
+              "turns": 7,
               "week": "2026-08-03"
             },
             {
@@ -837,9 +861,8 @@
               "week": "2026-08-10"
             }
           ],
-          "turns": 7,
+          "turns": 8,
           "unavailable_providers": [
-            "codex",
             "cursor"
           ]
         },
@@ -847,12 +870,12 @@
           "delegated_sessions": 1,
           "delegated_tokens": 21000,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
-          "share": 0.04935370152761457,
-          "total_tokens": 425500,
+          "share": 0.03821656050955414,
+          "total_tokens": 549500,
           "unavailable_providers": [
-            "codex",
             "cursor"
           ]
         },
@@ -1066,17 +1089,20 @@
           },
           "insightSignals": {
             "aborts": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "cache": [
               "claude",
               "codex"
             ],
             "compaction": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "delegation": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "pressure": [
               "codex"
@@ -1094,7 +1120,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -1494,14 +1541,13 @@
       "expected": {
         "aborts": {
           "aborted_turns": 1,
-          "closed_turns": 5,
+          "closed_turns": 6,
           "providers": [
-            "claude"
-          ],
-          "rate": 0.2,
-          "unavailable_providers": [
+            "claude",
             "codex"
-          ]
+          ],
+          "rate": 0.16666666666666666,
+          "unavailable_providers": []
         },
         "cache": {
           "by_model": [
@@ -1558,34 +1604,32 @@
           "compacted_sessions": 1,
           "events": 2,
           "frequent_sessions": 0,
-          "per_100_turns": 40.0,
+          "per_100_turns": 33.333333333333336,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "trend": [
             {
               "events": 2,
-              "per_100_turns": 40.0,
-              "turns": 5,
+              "per_100_turns": 33.333333333333336,
+              "turns": 6,
               "week": "2026-08-03"
             }
           ],
-          "turns": 5,
-          "unavailable_providers": [
-            "codex"
-          ]
+          "turns": 6,
+          "unavailable_providers": []
         },
         "delegation": {
           "delegated_sessions": 1,
           "delegated_tokens": 21000,
           "providers": [
-            "claude"
-          ],
-          "share": 0.11475409836065574,
-          "total_tokens": 183000,
-          "unavailable_providers": [
+            "claude",
             "codex"
-          ]
+          ],
+          "share": 0.06840390879478828,
+          "total_tokens": 307000,
+          "unavailable_providers": []
         },
         "pressure": {
           "high_pressure_sessions": 1,
@@ -1772,7 +1816,22 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -2258,6 +2317,527 @@
         "contextSamples": [
           {
             "contextWindowTokens": 100000,
+            "conversationKey": 0,
+            "inputTokens": 80000,
+            "timestamp": "2026-08-06T12:02:00.000000+00:00",
+            "turnKey": null
+          },
+          {
+            "contextWindowTokens": 100000,
+            "conversationKey": 0,
+            "inputTokens": 10000,
+            "timestamp": "2026-08-06T12:03:00.000000+00:00",
+            "turnKey": null
+          },
+          {
+            "contextWindowTokens": 100000,
+            "conversationKey": 1,
+            "inputTokens": 79999,
+            "timestamp": "2026-08-07T12:02:00.000000+00:00",
+            "turnKey": null
+          }
+        ],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-06T13:00:00.000000+00:00",
+            "estimatedCost": 0.08875,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 1,
+            "project": "beta",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T12:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-07T13:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "desktop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "alpha",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-07T12:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "codex",
+            "received": 2,
+            "skipped": 0,
+            "written": 2
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "pressure": [
+              "codex"
+            ],
+            "toolRuns": [],
+            "workItems": [
+              "codex"
+            ]
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 90000,
+            "conversationKey": 0,
+            "estimatedCost": 0.08875,
+            "input_tokens": 120000,
+            "model": "gpt-5",
+            "output_tokens": 4000,
+            "reasoning_output_tokens": 1000,
+            "timestamp": "2026-08-06T12:01:00.000000+00:00",
+            "total_tokens": 124000,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 30000,
+            "visible_output_tokens": 3000
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-06T12:00:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T12:00:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": [
+          {
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "kind": "command",
+            "startedAtMs": 1786017600000,
+            "status": "completed",
+            "tool": "exec_command",
+            "turnKey": 0
+          },
+          {
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "kind": "command",
+            "startedAtMs": 1786017600000,
+            "status": "completed",
+            "tool": "exec_command",
+            "turnKey": 0
+          },
+          {
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "kind": "command",
+            "startedAtMs": 1786017600000,
+            "status": "failed",
+            "tool": "exec_command",
+            "turnKey": 0
+          },
+          {
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "kind": "command",
+            "startedAtMs": 1786017600000,
+            "status": "in-progress",
+            "tool": "exec_command",
+            "turnKey": 0
+          }
+        ]
+      },
+      "expected": {
+        "aborts": {
+          "aborted_turns": 0,
+          "closed_turns": 1,
+          "providers": [
+            "codex"
+          ],
+          "rate": 0.0,
+          "unavailable_providers": []
+        },
+        "cache": {
+          "by_model": [
+            {
+              "cache_read_tokens": 90000,
+              "input_tokens": 120000,
+              "kind": "label",
+              "label": "gpt-5",
+              "rate": 0.75
+            }
+          ],
+          "by_project": [
+            {
+              "cache_read_tokens": 90000,
+              "input_tokens": 120000,
+              "kind": "label",
+              "label": "beta",
+              "rate": 0.75
+            }
+          ],
+          "cache_read_tokens": 90000,
+          "eligible_sessions": 1,
+          "input_tokens": 120000,
+          "low_cache_sessions": 0,
+          "providers": [
+            "codex"
+          ],
+          "rate": 0.75,
+          "unavailable_providers": []
+        },
+        "compaction": {
+          "compacted_sessions": 0,
+          "events": 0,
+          "frequent_sessions": 0,
+          "per_100_turns": 0.0,
+          "providers": [
+            "codex"
+          ],
+          "trend": [
+            {
+              "events": 0,
+              "per_100_turns": 0.0,
+              "turns": 1,
+              "week": "2026-08-03"
+            }
+          ],
+          "turns": 1,
+          "unavailable_providers": []
+        },
+        "delegation": {
+          "delegated_sessions": 0,
+          "delegated_tokens": 0,
+          "providers": [
+            "codex"
+          ],
+          "share": 0.0,
+          "total_tokens": 124000,
+          "unavailable_providers": []
+        },
+        "pressure": {
+          "high_pressure_sessions": 1,
+          "providers": [
+            "codex"
+          ],
+          "sampled_sessions": 2,
+          "share": 0.5,
+          "unavailable_providers": []
+        },
+        "tool_repeats": {
+          "available": true,
+          "providers": [],
+          "runs": 0,
+          "share": null,
+          "tool_turns": 0,
+          "turns_with_runs": 0,
+          "unavailable_providers": [
+            "codex"
+          ]
+        },
+        "work_items": {
+          "failed": 1,
+          "finished": 3,
+          "providers": [
+            "codex"
+          ],
+          "rate": 0.3333333333333333,
+          "unavailable_providers": []
+        }
+      },
+      "name": "declared-without-events"
+    },
+    {
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-08T10:30:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "auto"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "alpha",
+            "provider": "cursor",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-08T10:00:00.000000+00:00",
+            "tokenSemantics": "unavailable",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "cursor",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "workItems": []
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "auto",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-08T10:01:00.000000+00:00",
+            "total_tokens": 0,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-08T10:00:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-08T10:00:00.000000+00:00",
+            "status": "aborted",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "aborts": {
+          "aborted_turns": 0,
+          "closed_turns": 0,
+          "providers": [],
+          "rate": null,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "cache": {
+          "by_model": [],
+          "by_project": [],
+          "cache_read_tokens": 0,
+          "eligible_sessions": 0,
+          "input_tokens": 0,
+          "low_cache_sessions": 0,
+          "providers": [],
+          "rate": null,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "compaction": {
+          "compacted_sessions": 0,
+          "events": 0,
+          "frequent_sessions": 0,
+          "per_100_turns": null,
+          "providers": [],
+          "trend": [],
+          "turns": 0,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "delegation": {
+          "delegated_sessions": 0,
+          "delegated_tokens": 0,
+          "providers": [],
+          "share": null,
+          "total_tokens": 0,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "pressure": {
+          "high_pressure_sessions": 0,
+          "providers": [],
+          "sampled_sessions": 0,
+          "share": null,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "tool_repeats": {
+          "available": true,
+          "providers": [],
+          "runs": 0,
+          "share": null,
+          "tool_turns": 0,
+          "turns_with_runs": 0,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        },
+        "work_items": {
+          "failed": 0,
+          "finished": 0,
+          "providers": [],
+          "rate": null,
+          "unavailable_providers": [
+            "cursor"
+          ]
+        }
+      },
+      "name": "undeclared-with-event"
+    },
+    {
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [
+          {
+            "contextWindowTokens": 100000,
             "conversationKey": 1,
             "inputTokens": 80000,
             "timestamp": "2026-08-06T12:02:00.000000+00:00",
@@ -2364,17 +2944,20 @@
         "meta": {
           "insightSignals": {
             "aborts": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "cache": [
               "claude",
               "codex"
             ],
             "compaction": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "delegation": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "pressure": [
               "codex"
@@ -2392,7 +2975,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -2515,14 +3119,13 @@
       "expected": {
         "aborts": {
           "aborted_turns": 0,
-          "closed_turns": 1,
+          "closed_turns": 2,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "rate": 0.0,
-          "unavailable_providers": [
-            "codex"
-          ]
+          "unavailable_providers": []
         },
         "cache": {
           "by_model": [
@@ -2567,9 +3170,16 @@
           "frequent_sessions": 0,
           "per_100_turns": 0.0,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "trend": [
+            {
+              "events": 0,
+              "per_100_turns": 0.0,
+              "turns": 1,
+              "week": "2026-08-03"
+            },
             {
               "events": 0,
               "per_100_turns": 0.0,
@@ -2577,22 +3187,19 @@
               "week": "2026-08-10"
             }
           ],
-          "turns": 1,
-          "unavailable_providers": [
-            "codex"
-          ]
+          "turns": 2,
+          "unavailable_providers": []
         },
         "delegation": {
           "delegated_sessions": 0,
           "delegated_tokens": 0,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "share": 0.0,
-          "total_tokens": 202000,
-          "unavailable_providers": [
-            "codex"
-          ]
+          "total_tokens": 326000,
+          "unavailable_providers": []
         },
         "pressure": {
           "high_pressure_sessions": 1,
@@ -2884,17 +3491,19 @@
           "insightSignals": {
             "aborts": [
               "claude",
-              "cursor"
+              "codex"
             ],
             "cache": [
               "claude",
               "codex"
             ],
             "compaction": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "delegation": [
-              "claude"
+              "claude",
+              "codex"
             ],
             "pressure": [
               "codex"
@@ -2910,7 +3519,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -3381,15 +4011,15 @@
       },
       "expected": {
         "aborts": {
-          "aborted_turns": 2,
+          "aborted_turns": 1,
           "closed_turns": 8,
           "providers": [
             "claude",
-            "cursor"
-          ],
-          "rate": 0.25,
-          "unavailable_providers": [
             "codex"
+          ],
+          "rate": 0.125,
+          "unavailable_providers": [
+            "cursor"
           ]
         },
         "cache": {
@@ -3449,15 +4079,16 @@
           "compacted_sessions": 1,
           "events": 3,
           "frequent_sessions": 1,
-          "per_100_turns": 42.857142857142854,
+          "per_100_turns": 37.5,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
           "trend": [
             {
               "events": 2,
-              "per_100_turns": 33.333333333333336,
-              "turns": 6,
+              "per_100_turns": 28.571428571428573,
+              "turns": 7,
               "week": "2026-08-03"
             },
             {
@@ -3467,9 +4098,8 @@
               "week": "2026-08-10"
             }
           ],
-          "turns": 7,
+          "turns": 8,
           "unavailable_providers": [
-            "codex",
             "cursor"
           ]
         },
@@ -3477,12 +4107,12 @@
           "delegated_sessions": 1,
           "delegated_tokens": 21000,
           "providers": [
-            "claude"
+            "claude",
+            "codex"
           ],
-          "share": 0.04935370152761457,
-          "total_tokens": 425500,
+          "share": 0.03821656050955414,
+          "total_tokens": 549500,
           "unavailable_providers": [
-            "codex",
             "cursor"
           ]
         },

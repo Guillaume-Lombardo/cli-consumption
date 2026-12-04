@@ -75,6 +75,8 @@ describe("usage insights cross-check", () => {
       "all",
       "window",
       "provider",
+      "declared-without-events",
+      "undeclared-with-event",
       "project",
       "share-safe",
       "window-without-stored-evidence",

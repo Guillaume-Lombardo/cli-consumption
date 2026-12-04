@@ -185,6 +185,11 @@ renderer:
 - `ingestionRuns`: provider, timestamp, and received/written/skipped/malformed/
   duplicate counts.
 
+Optional `meta.usageSignalCapabilities` lists the selected canonical providers by
+declared adapter signal (`cache`, `compaction`, `aborts`, `workItems`, `delegation`).
+Existing v1 consumers can read the combined coverage in `meta.insightSignals`.
+Coverage for `pressure` and `toolRuns` still uses stored evidence.
+
 Token composition means `input_tokens`, `cached_input_tokens`,
 `cache_write_input_tokens`, `uncached_input_tokens`, `output_tokens`,
 `reasoning_output_tokens`, `visible_output_tokens`, `unattributed_tokens`, and

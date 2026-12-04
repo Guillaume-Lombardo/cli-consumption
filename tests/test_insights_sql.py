@@ -142,24 +142,26 @@ def test_sql_insights_keep_unavailable_values_out_of_ratios(make_engine: Any) ->
     engine = make_engine("unavailable")
     seed_insights_database(engine)
     indicators = _aggregated(engine, ExportWindow(), ReportFilters(), False)
-    # Cursor records aborted turns but its provider has no aborted-turn evidence
-    # elsewhere only when filtered alone; here Claude carries the evidence.
+    # The synthetic Cursor snapshot contains an abort but its adapter does not
+    # declare that signal, so the record does not contribute to the rate.
+    assert indicators["aborts"]["unavailable_providers"] == ["cursor"]
+    assert indicators["aborts"]["aborted_turns"] == 1
     assert indicators["cache"]["unavailable_providers"] == ["cursor"]
-    assert indicators["compaction"]["unavailable_providers"] == ["codex", "cursor"]
-    # Codex has no compaction signal: its turns stay out of the per-100 denominator.
+    assert indicators["compaction"]["unavailable_providers"] == ["cursor"]
+    # Codex declares compactions and contributes turns even without an event.
     assert (indicators["compaction"]["events"], indicators["compaction"]["turns"]) == (
         3,
-        7,
+        8,
     )
     alone = _aggregated(
         engine, ExportWindow(), ReportFilters(providers=("codex",)), False
     )
     assert alone["aborts"] == {
-        "providers": [],
-        "unavailable_providers": ["codex"],
-        "closed_turns": 0,
+        "providers": ["codex"],
+        "unavailable_providers": [],
+        "closed_turns": 1,
         "aborted_turns": 0,
-        "rate": None,
+        "rate": 0,
     }
 
 

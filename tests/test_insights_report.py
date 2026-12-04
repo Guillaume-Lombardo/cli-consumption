@@ -110,8 +110,8 @@ def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
     assert (cache["low_cache_sessions"], cache["eligible_sessions"]) == (1, 3)
 
     compaction = indicators["compaction"]
-    assert compaction["unavailable_providers"] == ["codex", "cursor"]
-    assert (compaction["events"], compaction["turns"]) == (3, 7)
+    assert compaction["unavailable_providers"] == ["cursor"]
+    assert (compaction["events"], compaction["turns"]) == (3, 8)
     assert compaction["frequent_sessions"] == 1
     assert [week["week"] for week in compaction["trend"]] == [
         "2026-08-03",
@@ -126,8 +126,8 @@ def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
         "share": 0.5,
     }
     aborts = indicators["aborts"]
-    assert aborts["providers"] == ["claude", "cursor"]
-    assert (aborts["aborted_turns"], aborts["closed_turns"]) == (2, 8)
+    assert aborts["providers"] == ["claude", "codex"]
+    assert (aborts["aborted_turns"], aborts["closed_turns"]) == (1, 8)
     work = indicators["work_items"]
     assert (work["failed"], work["finished"], work["providers"]) == (1, 3, ["codex"])
     assert indicators["tool_repeats"] == {
@@ -142,7 +142,7 @@ def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
     delegation = indicators["delegation"]
     assert (delegation["delegated_tokens"], delegation["total_tokens"]) == (
         21_000,
-        425_500,
+        549_500,
     )
     assert delegation["delegated_sessions"] == 1
 
@@ -188,120 +188,89 @@ def test_unavailable_signals_are_null_not_zero(tmp_path: Path) -> None:
         assert indicators[section]["unavailable_providers"] == ["cursor"], section
     assert indicators["pressure"]["share"] is None
     text = render_insights(report, width=80)
-    assert "n/a for cursor: no cache reads recorded" in text
+    assert "n/a for cursor: the adapter does not report cache reads." in text
     assert "0.0%" not in text
     for label in ("Low-cache sessions", "Compactions", "Compacted sessions"):
         assert re.search(rf"^  {label} +n/a$", text, re.MULTILINE), label
 
 
-def test_signal_evidence_is_shared_across_windows_and_surfaces(tmp_path: Path) -> None:
-    """A day without cache reads is a measured 0, not n/a, on every surface."""
+def test_declared_signals_are_measured_without_any_occurrences(tmp_path: Path) -> None:
     build = InsightBuilder()
-    for day, cache_read in (("10", 500), ("11", 0)):
-        conversation = build.conversation(
-            "claude",
-            f"claude-{day}",
-            project="alpha",
-            machine="laptop",
-            models=["claude-sonnet-4-5"],
-            started_at=f"2026-08-{day}T10:00:00+00:00",
-            ended_at=f"2026-08-{day}T10:30:00+00:00",
-        )
-        turn = build.turn(
-            "claude", conversation, "turn", started_at=f"2026-08-{day}T10:00:00+00:00"
-        )
-        build.call(
-            "claude",
-            conversation,
-            turn_id=turn,
-            timestamp=f"2026-08-{day}T10:01:00+00:00",
-            model="claude-sonnet-4-5",
-            usage=tokens(uncached=1_000, cache_read=cache_read, visible=10),
-        )
+    start = "2026-08-11T10:00:00+00:00"
+    conversation = build.conversation(
+        "codex",
+        "zero-occurrences",
+        project="alpha",
+        machine="laptop",
+        models=["gpt-5"],
+        started_at=start,
+        ended_at="2026-08-11T10:30:00+00:00",
+    )
+    turn = build.turn("codex", conversation, "turn", started_at=start)
+    build.call(
+        "codex",
+        conversation,
+        turn_id=turn,
+        timestamp=start,
+        model="gpt-5",
+        usage=tokens(uncached=1_000, visible=10),
+    )
+    build.work_item(
+        "codex",
+        conversation,
+        turn_id=turn,
+        started_at_ms=int(datetime.fromisoformat(start).timestamp() * 1_000),
+        status="completed",
+    )
     tuesday = ExportWindow(
         since=datetime.fromisoformat("2026-08-11T00:00:00+00:00"),
         until=datetime.fromisoformat("2026-08-12T00:00:00+00:00"),
     )
-    engine = create_database_engine(tmp_path / "evidence.sqlite")
+    engine = create_database_engine(tmp_path / "capabilities.sqlite")
     try:
-        for snapshot in build.snapshots.values():
-            ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+        snapshot = build.snapshot("codex")
+        ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
         terminal = aggregate_insights(engine, InsightsQuery(window=tuesday))
         bounded = build_dashboard_dataset(engine, window=tuesday)
         loaded = build_dashboard_dataset(engine)
         other = build_dashboard_dataset(
-            engine, window=tuesday, filters=ReportFilters(providers=("codex",))
+            engine, window=tuesday, filters=ReportFilters(providers=("cursor",))
         )
     finally:
         engine.dispose()
-    cache = terminal.to_dict()["indicators"]["cache"]
-    assert cache["rate"] == 0
-    assert cache["providers"] == ["claude"]
-    assert cache["unavailable_providers"] == []
-    # Exported datasets carry the same whole-store evidence for any window, so the
-    # dashboard narrowed to Tuesday agrees with the terminal bounded to Tuesday.
-    for dataset in (bounded, loaded):
-        assert dataset["meta"]["insightSignals"]["cache"] == ["claude"]
-        assert compute_insights(dataset)["cache"]["providers"] == ["claude"]
-    assert compute_insights(bounded)["cache"]["rate"] == 0
-    # Evidence only names providers already present in the selection.
-    assert other["meta"]["insightSignals"] == {
-        "cache": [],
-        "compaction": [],
-        "aborts": [],
-        "workItems": [],
-        "delegation": [],
-        "pressure": [],
-        "toolRuns": [],
+
+    capabilities = {
+        "cache": ["codex"],
+        "compaction": ["codex"],
+        "aborts": ["codex"],
+        "workItems": ["codex"],
+        "delegation": ["codex"],
     }
-    # The evidence carries provider names only, all of them already selected.
-    for dataset in (bounded, loaded, other):
-        selected = {row["provider"] for row in dataset["conversations"]}
-        for providers in dataset["meta"]["insightSignals"].values():
-            assert set(providers) <= selected
-            assert all(isinstance(provider, str) for provider in providers)
-    # Older datasets without evidence fall back to the records they contain.
+    assert bounded["meta"]["usageSignalCapabilities"] == capabilities
+    assert loaded["meta"]["usageSignalCapabilities"] == capabilities
+    assert other["meta"]["usageSignalCapabilities"] == {key: [] for key in capabilities}
+    assert CANARY not in json.dumps(bounded["meta"]["usageSignalCapabilities"])
+    for indicators in (terminal.to_dict()["indicators"], compute_insights(bounded)):
+        for name, rate in (
+            ("cache", "rate"),
+            ("compaction", "per_100_turns"),
+            ("aborts", "rate"),
+            ("work_items", "rate"),
+            ("delegation", "share"),
+        ):
+            assert indicators[name]["providers"] == ["codex"]
+            assert indicators[name]["unavailable_providers"] == []
+            assert indicators[name][rate] == 0
+    assert "0.0% (0 of 1,000 input tokens)" in render_insights(terminal, width=80)
+
+    # Legacy datasets retain their stored coverage or fall back to their own rows.
     legacy = copy.deepcopy(bounded)
+    legacy["meta"]["insightSignals"]["cache"] = []
+    assert compute_insights(legacy)["cache"]["rate"] == 0
+    del legacy["meta"]["usageSignalCapabilities"]
+    assert compute_insights(legacy)["cache"]["rate"] is None
     del legacy["meta"]["insightSignals"]
     assert compute_insights(legacy)["cache"]["rate"] is None
-
-
-def test_replicated_calls_are_not_cache_evidence(tmp_path: Path) -> None:
-    """Only a deduplicated call can show that a provider records cache reads."""
-    build = InsightBuilder()
-    for day, cache_read in (("10", 0), ("11", 500)):
-        conversation = build.conversation(
-            "claude",
-            f"copy-{day}",
-            project="alpha",
-            machine="laptop",
-            models=["claude-sonnet-4-5"],
-            started_at=f"2026-08-{day}T10:00:00+00:00",
-            ended_at=f"2026-08-{day}T10:30:00+00:00",
-        )
-        build.call(
-            "claude",
-            conversation,
-            turn_id=None,
-            timestamp=f"2026-08-{day}T10:01:00+00:00",
-            model="claude-sonnet-4-5",
-            usage=tokens(uncached=1_000, cache_read=cache_read, visible=10),
-        )
-        # The later copy of one response is a replica (ADR 0010).
-        build.snapshot("claude").model_calls[-1]["dedup_key"] = "d" * 64
-    engine = create_database_engine(tmp_path / "replicas.sqlite")
-    try:
-        for snapshot in build.snapshots.values():
-            ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
-        dataset = build_dashboard_dataset(engine)
-        cache = aggregate_insights(engine, InsightsQuery()).to_dict()["indicators"][
-            "cache"
-        ]
-    finally:
-        engine.dispose()
-    assert dataset["meta"]["insightSignals"]["cache"] == []
-    assert cache["rate"] is None
-    assert cache["unavailable_providers"] == ["claude"]
 
 
 def test_signal_evidence_is_scoped_to_outputs_that_render_it(engine: Engine) -> None:
@@ -314,7 +283,9 @@ def test_signal_evidence_is_scoped_to_outputs_that_render_it(engine: Engine) -> 
         key: value for key, value in detailed.items() if key != "toolRuns"
     }
     # Conversation list and detail payloads never run the whole-store probes.
-    assert "insightSignals" not in _dashboard_payload(engine)["meta"]
+    partial_meta = _dashboard_payload(engine)["meta"]
+    assert "insightSignals" not in partial_meta
+    assert "usageSignalCapabilities" not in partial_meta
 
 
 def test_empty_database_reports_every_indicator_as_unavailable(tmp_path: Path) -> None:
@@ -587,9 +558,9 @@ def test_filtered_dataset_keeps_unfiltered_providers_out(engine: Engine) -> None
     )
     indicators = compute_insights(dataset)
     assert indicators["cache"]["providers"] == ["codex"]
-    assert indicators["aborts"]["providers"] == []
-    assert indicators["aborts"]["unavailable_providers"] == ["codex"]
-    assert indicators["aborts"]["rate"] is None
+    assert indicators["aborts"]["providers"] == ["codex"]
+    assert indicators["aborts"]["unavailable_providers"] == []
+    assert indicators["aborts"]["rate"] == 0
 
 
 def test_dashboard_html_carries_the_insights_widget_offline(

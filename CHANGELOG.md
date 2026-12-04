@@ -8,6 +8,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Declare which usage insight signals each adapter can report. The dashboard and
+  `report insights` can show zero measured events for a supported signal even
+  when it has never appeared in storage. Unsupported signals remain unavailable.
+
 - Receive authenticated OTLP/HTTP metrics from Claude Code, Codex, and Gemini CLI
   with the optional `otlp` extra. The collector stores bounded counters separately
   from conversations and reports an all-time token total that prefers collected
@@ -125,6 +129,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Dashboard exports handle replicated token totals above BIGINT on SQLite and
+  PostgreSQL while preserving exact subtraction below the limit (G1L-912).
 - `report insights` names the selection limit it exceeds (250,000 records, an
   estimated 128 MiB of selected values, or the 128 MiB identifier and label index) and
   suggests `--since` / `--until`, instead of blaming share-safe labels when share-safe

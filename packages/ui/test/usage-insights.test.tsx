@@ -6,7 +6,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
-import { UsageInsightsPanel, weekLayout } from "../src/react";
+import { UsageInsightsPanel, weekLayout, writtenValues } from "../src/react";
 
 afterEach(cleanup);
 
@@ -315,9 +315,27 @@ describe("usage insights panel", () => {
     expect(line).toHaveAccessibleName(/week of 2026-06-08 10\.0/);
   });
 
+  it("writes only the values that clear each other on the narrowest plot", () => {
+    // Eight 1000.0 weeks are 35px apart at 320px and each value is 42px wide: the
+    // latest, the peak, then every other one from the latest.
+    const wide = Array.from({ length: 8 }, () => "1000.0");
+    expect([...writtenValues(wide, [0, 1, 2, 3, 4, 5, 6, 7], 8, 0)].sort()).toEqual([
+      0, 3, 5, 7,
+    ]);
+    // Fifty weeks: a peak two weeks before the latest value is not written; the
+    // first week, far from both, is.
+    expect(
+      [...writtenValues(["9.0", "90.0", "80.0"], [0, 47, 49], 50, 1)].sort(),
+    ).toEqual([0, 2]);
+    // Short lines keep every value.
+    expect([...writtenValues(["n/a", "10.0", "10.0"], [0, 1, 2], 3, 1)].sort()).toEqual(
+      [0, 1, 2],
+    );
+  });
+
   it("drops the peak's value when it would collide with the latest one", () => {
     // 107 weeks: the peak and the latest week sit two columns apart, around an
-    // empty week, so only the latest value is written; the dots stay apart.
+    // empty week, so the peak's value is not written; the first week's is.
     const reported = [
       { week: "2024-08-05", events: 1, turns: 10, per100Turns: 10 },
       { week: "2026-08-03", events: 10, turns: 10, per100Turns: 100 },
@@ -341,7 +359,7 @@ describe("usage insights panel", () => {
     expect(line).toHaveStyle({ "--trend-count": "107" });
     expect(
       [...line.querySelectorAll(".point-value b")].map((node) => node.textContent),
-    ).toEqual(["100.0"]);
+    ).toEqual(["10.0", "100.0"]);
     expect(
       [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
     ).toEqual(["0.5,90", "104.5,0", "106.5,0"]);

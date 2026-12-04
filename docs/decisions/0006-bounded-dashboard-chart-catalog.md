@@ -55,9 +55,10 @@ written beside its mark, and each chart has a table or text alternative:
   mark, so both stay visible with a 0% median.
 - Weekly compaction: a dotted line placed by elapsed UTC weeks, so a week with no
   row leaves a gap rather than a join; `n/a` also breaks the line and is never drawn
-  as zero. Up to eight columns every value is written; past that the last value is,
-  and the peak's only when it sits at least an eighth of the plot away. A point
-  never grows wider than its week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
+  as zero. The latest value is always written, then the peak's, then the others
+  from latest to earliest, each only when it stays clear of those already written
+  on the narrowest (280px) plot; the rest are in the table. A point and its halo
+  never grow wider than their week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.
 - Activity calendar: active levels fill the cell to 25%, 45%, 65% and 100% of its

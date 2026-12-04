@@ -1529,13 +1529,15 @@ label {
   width: 0;
 }
 
-/* A point never grows past its week's width, so two points around an empty week
-   keep the gap between them visible. */
+/* A point and its halo stay inside their week's column (up to 8px and 2px), so
+   two points around an empty week keep the gap between them visible. */
 .point-value .trend-dot {
+  --week-width: calc(100cqi / var(--trend-count, 1));
   bottom: 0;
-  height: clamp(2px, calc(100cqi / var(--trend-count, 1) - 2px), 8px);
+  box-shadow: 0 0 0 min(2px, calc(var(--week-width) * 0.2)) var(--bg);
+  height: min(8px, calc(var(--week-width) * 0.6));
   left: 0;
-  width: clamp(2px, calc(100cqi / var(--trend-count, 1) - 2px), 8px);
+  width: min(8px, calc(var(--week-width) * 0.6));
 }
 
 .point-value b {

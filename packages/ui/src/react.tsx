@@ -1717,8 +1717,43 @@ export function PressureGauge({
 
 type CompactionWeek = UsageInsights["compaction"]["trend"][number];
 
-/** Every weekly value is written up to this many axis weeks (36px each at 320px). */
-const WEEK_LABEL_LIMIT = 8;
+/**
+ * Written values are placed for the narrowest plot, 280px on a 320px screen, where
+ * a digit of the 0.6875rem label font is 7px wide: two values are both written only
+ * when they stay 4px apart there, so they never overlap on a wider screen.
+ */
+const LABEL_PLOT_PX = 280;
+const LABEL_CHAR_PX = 7;
+const LABEL_GAP_PX = 4;
+
+/**
+ * The values to write on a line of `count` columns: the latest first, then the
+ * peak, then the others from latest to earliest, each kept only when it clears
+ * every value already kept.
+ */
+export function writtenValues(
+  labels: readonly string[],
+  columns: readonly number[],
+  count: number,
+  peak: number,
+): Set<number> {
+  const width = LABEL_PLOT_PX / Math.max(1, count);
+  const centre = (index: number) => ((columns[index] ?? index) + 0.5) * width;
+  const half = (index: number) => ((labels[index]?.length ?? 0) * LABEL_CHAR_PX) / 2;
+  const last = labels.length - 1;
+  const order = [last, peak, ...labels.map((_label, index) => last - index)];
+  const kept = new Set<number>();
+  for (const index of order) {
+    if (index < 0 || kept.has(index)) continue;
+    const clear = [...kept].every(
+      (other) =>
+        Math.abs(centre(index) - centre(other)) >=
+        half(index) + half(other) + LABEL_GAP_PX,
+    );
+    if (clear) kept.add(index);
+  }
+  return kept;
+}
 /** A longer span of weeks is not laid out on a weekly grid. */
 const WEEK_SPAN_LIMIT = 520;
 const WEEK_MS = 7 * 86_400_000;
@@ -1800,20 +1835,19 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
   });
   if (run.length) runs.push(run.join(" "));
   const rate = (value: number | null) => (value === null ? "n/a" : value.toFixed(1));
-  // A long span writes the highest and the latest values; the table has them all.
+  // Values that would overlap are left to the table and the accessible name.
   const peakIndex = trend.reduce(
     (best, week, index) =>
       (week.per100Turns ?? -1) > (trend[best]?.per100Turns ?? -1) ? index : best,
     0,
   );
-  // The peak's value is dropped when it would sit within one label's room of the
-  // latest one, which is always written.
-  const lastIndex = trend.length - 1;
-  const written = (index: number) =>
-    columns.length <= WEEK_LABEL_LIMIT ||
-    index === lastIndex ||
-    (index === peakIndex &&
-      Math.abs(column(lastIndex) - column(peakIndex)) >= count / WEEK_LABEL_LIMIT);
+  const kept = writtenValues(
+    trend.map((week) => rate(week.per100Turns)),
+    trend.map((_week, index) => column(index)),
+    count,
+    peakIndex,
+  );
+  const written = (index: number) => kept.has(index);
   return (
     <figure className="point-trend">
       <figcaption>Weekly compaction trend · per 100 turns</figcaption>

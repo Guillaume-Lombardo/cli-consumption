@@ -367,19 +367,27 @@ def test_report_unreadable_database_uses_a_generic_code(tmp_path: Path) -> None:
     _assert_private(result.output, corrupt)
 
 
-def test_report_share_safe_limit_is_generic(
+def test_report_share_safe_limit_names_the_index_limit(
     database: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         "cli_consumption.dashboard.MAX_DASHBOARD_INDEX_BYTES", 1, raising=True
     )
+    command = ["report", "--database", str(database), "--share-safe"]
 
-    result = runner.invoke(
-        app, ["report", "--database", str(database), "--share-safe", "--json"]
+    result = runner.invoke(app, [*command, "--json"])
+    text = runner.invoke(app, command)
+
+    assert result.exit_code == text.exit_code == 2
+    hint = "narrow the report with --since and/or --until"
+    assert json.loads(result.stdout) == {
+        "error": {"code": "report_limit_exceeded", "hint": hint, "limit": "index_bytes"}
+    }
+    assert text.stderr == (
+        "The share-safe report selection exceeds the 128 MiB identifier and label "
+        f"index limit; {hint}.\n"
     )
-
-    assert result.exit_code == 2
-    assert json.loads(result.stdout) == {"error": {"code": "report_limit_exceeded"}}
+    _assert_private(result.output + text.output, database)
 
 
 def test_quick_collects_detected_providers_then_reports_daily(

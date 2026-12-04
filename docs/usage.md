@@ -451,7 +451,10 @@ Errors exit with status 2 and fixed codes, as `{"error":{"code":...}}` with `--j
 `database_not_found`, `database_unavailable`, `database_driver_missing`,
 `database_url_unsupported`, `invalid_timezone`, `invalid_window`, `unknown_provider`,
 `report_limit_exceeded`, `pricing_file_invalid`, `pricing_file_too_large`,
-`pricing_file_unreadable`, or `pricing_currency_mismatch`. Invalid database URLs or driver arguments, filesystem
+`pricing_file_unreadable`, or `pricing_currency_mismatch`. `report_limit_exceeded`
+also carries a fixed `limit` (`records`, `selected_bytes`, `index_bytes`, or `other`)
+and a `hint`, and its text names that limit and mentions share-safe mode only when it
+is active. Invalid database URLs or driver arguments, filesystem
 errors, failed migrations, and failed ingestion during `quick` all become
 `database_unavailable`. Errors never include paths, URLs, SQL statements, parameters,
 rejected values, or pricing file content. Bounds that leave the supported calendar
@@ -876,6 +879,16 @@ With `--share-safe`, labels become the dashboard's `project-N`, `machine-N`, and
 `model-N` aliases (route models included, `model-unmapped` when a model has no alias),
 the window is rounded to UTC days, and repeated tool runs are unavailable. Errors use
 the fixed codes of `report`.
+
+`report insights` reads its selection into memory like a dashboard export, under the
+same limits, checked before reading: 250,000 selected records, an estimated 128 MiB
+of selected values, and 128 MiB for the identifier and label index. A larger selection fails with `report_limit_exceeded`
+rather than reporting partial indicators, since a truncated selection would bias every
+ratio. Records are conversations, turns, model calls, tool calls, and the other
+normalized events, so a busy year of history can reach the limit with a few thousand
+conversations; narrow the report with `--since` and `--until` (for example one quarter
+at a time), or with `--provider`, `--project`, or `--machine`. The error names the
+limit reached and never includes labels, paths, or counts from the database.
 
 ## Claude Code status line
 

@@ -13,6 +13,7 @@ import {
   periodChange,
 } from "../src/index";
 import {
+  bucketTrend,
   HeadlineMetrics,
   type HeadlineValues,
   TrendColumns,
@@ -43,8 +44,12 @@ describe("period change", () => {
     expect(periodChange(95, 100)).toEqual({ direction: "down", text: "−5.0%" });
     expect(periodChange(100, 100)).toEqual({ direction: "flat", text: "±0%" });
     expect(periodChange(100.01, 100)).toEqual({ direction: "flat", text: "±0%" });
-    expect(periodChange(0, 0)).toEqual({ direction: "flat", text: "±0%" });
-    expect(periodChange(3, 0)).toEqual({ direction: "new", text: "new" });
+  });
+
+  it("has no baseline when the previous period is empty", () => {
+    // Same rule as compareMetric: a change from zero is not a percentage.
+    expect(periodChange(0, 0)).toBeNull();
+    expect(periodChange(3, 0)).toBeNull();
   });
 
   it("refuses values that cannot be compared", () => {
@@ -72,14 +77,24 @@ describe("period and day labels", () => {
     expect(formatPeriod(null, new Date())).toBe("All history");
     expect(formatPeriod(new Date("invalid"), new Date())).toBe("All history");
     expect(formatDay("2026-08-08")).toBe("8 Aug");
+    // Fixed abbreviations: never the "Sept" some ICU versions print for en-GB.
+    expect(formatDay("2026-09-01")).toBe("1 Sep");
     expect(formatDay("not-a-day")).toBe("not-a-day");
   });
 
-  it("formats conversation starts in UTC and keeps unknown input visible", () => {
-    expect(formatTimestamp("2026-08-06T09:00:00.000000+00:00")).toBe(
-      "2026-08-06 09:00 UTC",
+  it("formats conversation starts with their zone and keeps unknown input visible", () => {
+    expect(
+      formatTimestamp("2026-08-06T09:00:00.000000+00:00", { timeZone: "UTC" }),
+    ).toBe("2026-08-06 09:00 UTC");
+    expect(formatTimestamp("2026-08-06T11:30:00+02:00", { timeZone: "UTC" })).toBe(
+      "2026-08-06 09:30 UTC",
     );
-    expect(formatTimestamp("2026-08-06T11:30:00+02:00")).toBe("2026-08-06 09:30 UTC");
+    expect(formatTimestamp("2026-08-06T09:00:00Z", { timeZone: "Europe/Paris" })).toBe(
+      "2026-08-06 11:00 CEST",
+    );
+    expect(formatTimestamp("2026-08-06T00:00:00+00:00", { dateOnly: true })).toBe(
+      "2026-08-06",
+    );
     expect(formatTimestamp(null)).toBe("Unknown");
     expect(formatTimestamp("garbage")).toBe("garbage");
     expect(isUnavailable("n/a")).toBe(true);
@@ -121,13 +136,19 @@ describe("headline metrics", () => {
     expect(hero).toHaveTextContent("−19% vs prior 21 d");
     expect(hero).toHaveTextContent("not billing data");
     const cost = container.querySelector(".metric-key");
-    expect(cost).toHaveTextContent("$0.50 (partial)");
-    expect(cost).toHaveTextContent("−50% vs prior 21 d");
-    expect(cost).toHaveTextContent("1 unpriced call excluded, not counted as zero");
+    expect(cost?.querySelector("strong")).toHaveTextContent(/^\$0\.50$/);
+    expect(cost).toHaveTextContent("partial · 1 unpriced");
+    expect(cost?.getAttribute("title")).toContain(
+      "1 unpriced call excluded, not counted as zero",
+    );
+    // Partial pricing is not comparable with a fully priced period: no cost change.
+    expect(cost?.querySelector(".metric-delta")).toBeNull();
     const directions = [...container.querySelectorAll(".metric-delta")].map((node) =>
       node.getAttribute("data-direction"),
     );
-    expect(directions).toEqual(["down", "down", "up", "flat", "new"]);
+    // No conversation in the previous period: that change is hidden, never "new".
+    expect(directions).toEqual(["down", "up", "flat"]);
+    expect(container.textContent).not.toContain("new");
     expect(container.querySelectorAll(".metric-readout")).toHaveLength(8);
     expect(screen.getByText("Turn rate").nextSibling).toHaveTextContent("1.4/h");
   });
@@ -166,7 +187,7 @@ describe("trend columns", () => {
       createElement(TrendColumns, {
         emptyText: "empty",
         format: (value: number) => `${value}`,
-        label: "Tokens per UTC day",
+        label: "Tokens",
         points: [
           { date: "2026-08-03", value: 10 },
           { date: "2026-08-04", value: 0 },
@@ -176,12 +197,67 @@ describe("trend columns", () => {
     );
     const plot = screen.getByRole("img");
     expect(plot.getAttribute("aria-label")).toContain("peak 40 on 2026-08-05");
+    expect(
+      screen.getByText("Tokens per UTC day", { selector: "p" }),
+    ).toBeInTheDocument();
     const columns = container.querySelectorAll(".trend-col");
     expect(columns).toHaveLength(3);
-    expect(columns[0]).toHaveStyle({ height: "25%" });
+    // A measured day keeps a visible column however small it is.
+    expect(columns[0]?.getAttribute("style")).toContain("max(3px, 25%)");
     expect(columns[1]).toHaveAttribute("data-zero", "true");
     expect(columns[2]).toHaveAttribute("data-peak", "true");
     expect(container.querySelectorAll("table tbody tr")).toHaveLength(3);
+    expect(container.querySelectorAll(".trend-variant")).toHaveLength(1);
+  });
+
+  it("dates each bucket by its first plotted day and keeps partial edges", () => {
+    const points = ["2025-08-31", "2025-09-01", "2025-09-02"].map((date) => ({
+      date,
+      value: 1,
+    }));
+    // 31 Aug 2025 is a Sunday: its week is cut, and it is not labelled 25 Aug.
+    expect(bucketTrend(points, "week")).toEqual([
+      { date: "2025-08-31", days: 1, span: 7, value: 1 },
+      { date: "2025-09-01", days: 2, span: 7, value: 2 },
+    ]);
+    expect(bucketTrend(points, "month")).toEqual([
+      { date: "2025-08-31", days: 1, span: 31, value: 1 },
+      { date: "2025-09-01", days: 2, span: 30, value: 2 },
+    ]);
+  });
+
+  it("buckets a long period by week or month and names the plotted span", () => {
+    const start = Date.parse("2025-08-25T00:00:00Z");
+    const points = Array.from({ length: 365 }, (_, index) => ({
+      date: new Date(start + index * 86_400_000).toISOString().slice(0, 10),
+      value: index % 7 === 0 ? 0 : index + 1,
+    }));
+    const { container } = render(
+      createElement(TrendColumns, {
+        emptyText: "empty",
+        format: (value: number) => `${value}`,
+        label: "Tokens",
+        note: "from 25 Aug 2025",
+        points,
+      }),
+    );
+    const variants = [...container.querySelectorAll(".trend-variant")];
+    expect(variants.map((node) => node.getAttribute("data-grain"))).toEqual([
+      "week",
+      "month",
+    ]);
+    expect(
+      screen.getByText("Tokens per UTC week · from 25 Aug 2025"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Tokens per UTC month · from 25 Aug 2025"),
+    ).toBeInTheDocument();
+    const weeks = variants[0]?.querySelectorAll(".trend-col") ?? [];
+    expect(weeks.length).toBeLessThanOrEqual(120);
+    expect(weeks.length).toBeGreaterThan(36);
+    // Every bucket and every daily value stays available as text.
+    expect(container.querySelectorAll("table tbody tr")).toHaveLength(365);
+    expect(variants[0]?.querySelector(".trend-axis-middle")).not.toBeNull();
   });
 
   it("drops leading empty days only when no period start is selected", () => {

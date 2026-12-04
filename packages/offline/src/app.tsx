@@ -14,21 +14,24 @@ import {
   formatConversationCost,
   formatDuration,
   formatPercent,
+  formatDay,
   formatPeriod,
   formatTimestamp,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
   Bars,
+  ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
   HeadlineMetrics,
   Metric,
+  ScrollRegion,
   Section,
   tokenTrend,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 declare global {
@@ -46,6 +49,8 @@ type CohortDimension =
   | "delegation"
   | "compaction";
 
+const COMPARISON_TITLE =
+  "Each period is attributed with the same rule as its totals: turns and calls by their own timestamps.";
 const dataset = globalThis.__CLI_CONSUMPTION_DATASET__;
 assertDashboardDatasetV1(dataset);
 const layout = dashboardLayoutComposition(globalThis.__CLI_CONSUMPTION_LAYOUT__);
@@ -108,12 +113,7 @@ function Cohorts({
         </select>
       </label>
       {rows.length ? (
-        <section
-          className="table-scroll"
-          aria-label="Scrollable cohort comparison"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion label="Scrollable cohort comparison">
           <table>
             <thead>
               <tr>
@@ -140,7 +140,7 @@ function Cohorts({
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
       ) : (
         <p className="empty">No cohort has enough data for this selection.</p>
       )}
@@ -170,24 +170,47 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       : "dark";
   });
   const [selectedConversation, setSelectedConversation] = useState<number | null>(null);
-  document.documentElement.dataset.theme = theme;
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const range = calculations.rangeFor(period, custom);
+  const firstDataDay = useMemo(() => {
+    const starts = data.conversations
+      .map((conversation) => Date.parse(conversation.startedAt ?? ""))
+      .filter(Number.isFinite);
+    if (!starts.length) return null;
+    const first = new Date(Math.min(...starts));
+    first.setUTCHours(0, 0, 0, 0);
+    return first;
+  }, [data]);
   const slice = calculations.selectSlice({ ...filters, range });
   const metrics = calculations.metrics(slice);
   const calls = calculations.semanticTokenCalls(slice);
   const catalog = calculations.chartCatalog(slice, range);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
-  // The previous period of equal length, when the embedded data covers it.
-  const previousSlice = range?.previous
+  // The previous period of equal length, only when the embedded data covers all of
+  // it: a period starting before the first conversation, or one without any
+  // conversation, has no baseline, so no change is shown rather than "new".
+  const comparable =
+    range?.previous && (firstDataDay === null || range.previous.start >= firstDataDay)
+      ? range.previous
+      : null;
+  const candidateSlice = comparable
     ? calculations.selectSlice({
         ...filters,
-        range: { ...range.previous, previous: null },
+        range: { ...comparable, previous: null },
       })
     : null;
+  const previousSlice = candidateSlice?.conversations.length ? candidateSlice : null;
   const previousMetrics = previousSlice ? calculations.metrics(previousSlice) : null;
   const trend = tokenTrend(catalog, !range?.start);
+  // The catalog spans 52 UTC weeks; a longer period is plotted for its last part.
+  const trendNote =
+    range?.start && trend[0] && range.start.toISOString().slice(0, 10) < trend[0].date
+      ? `from ${formatDay(trend[0].date)} ${trend[0].date.slice(0, 4)}`
+      : undefined;
   const periodDays = range?.start
     ? Math.round(
         (Date.UTC(
@@ -239,6 +262,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const compacted = new Set(slice.compactions.map((item) => item.conversationKey)).size;
   const delegated = new Set(slice.subagents.map((item) => item.conversationKey)).size;
 
+  // Share-safe timestamps are rounded to the UTC day: show the day, not 00:00.
+  const started = (value: string | null) =>
+    value ? (
+      <time dateTime={value}>
+        {formatTimestamp(value, { dateOnly: data.meta.shareSafe })}
+      </time>
+    ) : (
+      "Unknown"
+    );
+
   function updateFilter(key: FilterKey, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
     setSelectedConversation(null);
@@ -249,10 +282,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       <HeadlineMetrics
         activeTimeLabel={data.meta.shareSafe ? "Summed turn time" : "Active time"}
         comparison={
-          range?.previous
+          previousSlice && comparable
             ? {
                 label: `vs prior ${periodDays} d`,
-                span: formatPeriod(range.previous.start, range.previous.end),
+                span: formatPeriod(comparable.start, comparable.end),
+                title: COMPARISON_TITLE,
               }
             : null
         }
@@ -272,6 +306,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         }
         tokensHelp="Local provider counters · not billing data"
         trend={trend}
+        trendNote={trendNote}
         values={{
           activeDays: metrics.activeDays,
           activeMs: metrics.activeMs,
@@ -410,12 +445,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         <span className="muted" id="conversationCount">
           {slice.conversations.length} conversations
         </span>
-        <section
-          className="table-scroll"
-          aria-label="Scrollable conversations"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion className="conversation-table" label="Scrollable conversations">
           <table id="table">
             <thead>
               <tr>
@@ -432,16 +462,13 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             </thead>
             <tbody>
               {slice.conversations.map((conversation) => (
-                <tr key={conversation.key}>
-                  <td>
-                    {conversation.startedAt ? (
-                      <time dateTime={conversation.startedAt}>
-                        {formatTimestamp(conversation.startedAt)}
-                      </time>
-                    ) : (
-                      "Unknown"
-                    )}
-                  </td>
+                <tr
+                  aria-current={
+                    conversation.key === selectedConversation ? "true" : undefined
+                  }
+                  key={conversation.key}
+                >
+                  <td>{started(conversation.startedAt)}</td>
                   <td>{conversation.provider}</td>
                   <td>{conversation.machine}</td>
                   <td>{conversation.project}</td>
@@ -462,7 +489,22 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
+        <ConversationCards
+          items={slice.conversations.map((conversation) => ({
+            cost: formatConversationCost(conversation, currency),
+            id: String(conversation.key),
+            machine: conversation.machine,
+            models: conversation.models.join(", ") || "Unknown model",
+            project: conversation.project,
+            provider: conversation.provider,
+            selected: conversation.key === selectedConversation,
+            started: started(conversation.startedAt),
+            tokens: short(conversation.total_tokens),
+            turns: number(conversation.turns),
+          }))}
+          onInspect={(id) => setSelectedConversation(Number(id))}
+        />
         {selected ? (
           <section className="detail-card" aria-label="Conversation detail">
             <h3>{selected.project}</h3>

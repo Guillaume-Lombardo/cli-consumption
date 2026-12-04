@@ -97,7 +97,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   numbered, panel notes are shortened, charts gain exact-value tables, and the light
   and dark palettes are revalidated for contrast and colour-vision deficiency. The
   bundled font is now Martian Mono (SIL OFL 1.1, four subsets), which roughly halves
-  the offline stylesheet; dashboards still make no network requests.
+  the offline stylesheet; dashboards still make no network requests. Both follow the
+  system light or dark preference until a theme is chosen, including the sign-in
+  page. A change is shown only against a previous period with data, and a cost
+  change only when both periods are fully priced. Long periods are drawn per UTC
+  week or month. Activity spans the full width by default, and narrow screens get
+  conversation cards and sideways-scrolling tables. `npm run check:contrast` measures
+  every painted colour pair in both themes against WCAG AA and runs in
+  `npm run verify` (G1L-911).
 
 - `report insights` computes its indicators with SQL aggregates on SQLite and
   PostgreSQL instead of loading the dashboard dataset, so a year of history no longer

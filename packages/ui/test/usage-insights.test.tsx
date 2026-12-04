@@ -2,10 +2,10 @@
 
 import "@testing-library/jest-dom/vitest";
 import type { UsageInsights } from "@cli-consumption/contracts";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { formatInsightRatio, INSIGHTS_LABEL } from "../src/index";
+import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
 import { UsageInsightsPanel } from "../src/react";
 
 afterEach(cleanup);
@@ -69,22 +69,42 @@ describe("usage insights panel", () => {
   });
 
   it("labels the indicators and names providers without the signal", () => {
-    render(createElement(UsageInsightsPanel, { insights: unavailable }));
+    const { container } = render(
+      createElement(UsageInsightsPanel, { insights: unavailable }),
+    );
     expect(screen.getByText(INSIGHTS_LABEL)).toBeInTheDocument();
     expect(INSIGHTS_LABEL).toContain(
       "not a measure of quality, productivity, or billing",
     );
-    const cacheCard = screen.getByText("Cache read rate").closest("article");
-    expect(cacheCard).toHaveTextContent("n/a");
-    expect(cacheCard).toHaveTextContent("n/a for cursor: no cache reads recorded.");
-    expect(screen.getByText("Low-cache sessions").closest("article")).toHaveTextContent(
-      "n/a",
+    // One line per measure: label and value, the full sentence in its title.
+    const readouts = container.querySelector(".insight-readouts") as HTMLElement;
+    const card = (label: string) =>
+      within(readouts).getByText(label).closest("article");
+    expect(card("Cache read rate")).toHaveTextContent(/^Cache read raten\/a$/);
+    expect(card("Cache read rate")?.getAttribute("title")).toBe(
+      "n/a for cursor: adapter does not report cache reads.",
     );
-    expect(
-      screen.getByText("High context pressure").closest("article"),
-    ).toHaveTextContent("n/a for cursor: no context samples recorded.");
-    expect(screen.getByText("Repeated tool runs").closest("article")).toHaveTextContent(
+    expect(card("Low-cache sessions")).toHaveTextContent("n/a");
+    expect(card("High context pressure")?.getAttribute("title")).toBe(
+      "n/a for cursor: adapter does not report context samples.",
+    );
+    expect(card("Repeated tool runs")?.getAttribute("title")).toContain(
       "n/a in share-safe output",
+    );
+    // The repeated "n/a for …" notes are factored into one folded note per provider set.
+    const notes = container.querySelector(".insight-notes") as HTMLElement;
+    expect(notes.tagName).toBe("DETAILS");
+    expect(
+      [...notes.querySelectorAll(":scope > p")].map((node) => node.textContent),
+    ).toEqual([
+      SIGNAL_RULE,
+      expect.stringMatching(
+        /^n\/a for cursor: adapter does not report .*cache reads.*\.$/,
+      ),
+    ]);
+    // A declared signal with no event is a measured zero; only undeclared ones read n/a.
+    expect(SIGNAL_RULE).toBe(
+      "A signal the adapter reports reads 0 when nothing happened; one it does not report reads n/a.",
     );
     // Without a covered provider the counts are not measurements: none is shown.
     for (const label of [
@@ -95,8 +115,12 @@ describe("usage insights panel", () => {
       "Failed work items",
       "Subagent token share",
     ]) {
-      const card = screen.getByText(label).closest("article");
-      expect(card).not.toHaveTextContent(/\d+ of \d+|\d+ compactions|over \d+/);
+      const definition = within(notes).getByText(label).nextElementSibling;
+      expect(definition).toHaveTextContent(/^n\/a/);
+      expect(definition).not.toHaveTextContent(/\d+ of \d+|\d+ compactions|over \d+/);
+      expect(card(label)?.getAttribute("title")).not.toMatch(
+        /\d+ of \d+|\d+ compactions|over \d+/,
+      );
     }
     expect(screen.queryByRole("table")).toBeNull();
   });

@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -30,8 +31,10 @@ import {
   formatPercent,
   INSIGHTS_LABEL,
   isUnavailable,
+  MONTH_ABBREVIATIONS,
   type PeriodChange,
   periodChange,
+  SIGNAL_RULE,
 } from "./index";
 
 const ACTIVITY_LABELS: Record<ActivityMetric, string> = {
@@ -62,6 +65,96 @@ function activityValue(
     : `${measured.toLocaleString("en")} ${ACTIVITY_LABELS[metric].toLowerCase()}`;
 }
 
+/**
+ * Mark a horizontally scrollable element with the edges that hide content
+ * (`data-overflow-start`, `data-overflow-end`), so CSS can show where more is.
+ */
+export function useOverflowEdges<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      const start = element.scrollLeft > 1;
+      const end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+      element.toggleAttribute("data-overflow-start", start);
+      element.toggleAttribute("data-overflow-end", end);
+    };
+    update();
+    element.addEventListener("scroll", update, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(element);
+    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    return () => {
+      element.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, []);
+  return ref;
+}
+
+/**
+ * A keyboard-reachable horizontal scroll region for a table: cells keep one line,
+ * the first column stays visible on narrow screens, and a hidden edge is shaded.
+ */
+export function ScrollRegion({
+  children,
+  className,
+  label,
+}: {
+  children: ReactNode;
+  className?: string;
+  label: string;
+}) {
+  const ref = useOverflowEdges<HTMLElement>();
+  return (
+    <section
+      aria-label={label}
+      className={`table-scroll${className ? ` ${className}` : ""}`}
+      ref={ref}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
+      tabIndex={0}
+    >
+      {children}
+    </section>
+  );
+}
+
+/** First, middle and last labels under a run of equal columns. */
+function ColumnAxis({ labels }: { labels: readonly string[] }) {
+  const first = labels[0];
+  const last = labels.at(-1);
+  if (first === undefined || last === undefined) return null;
+  const middleIndex = Math.floor((labels.length - 1) / 2);
+  const middle = labels.length >= 5 ? labels[middleIndex] : undefined;
+  return (
+    <div className="trend-axis" aria-hidden="true">
+      <span>{first}</span>
+      {middle !== undefined ? (
+        <span
+          className="trend-axis-middle"
+          style={{ left: `${(100 * (middleIndex + 0.5)) / labels.length}%` }}
+        >
+          {middle}
+        </span>
+      ) : null}
+      {labels.length > 1 ? <span>{last}</span> : null}
+    </div>
+  );
+}
+
+/** Short day labels; the first carries its year when the run crosses a year. */
+function dayLabels(dates: readonly string[]): string[] {
+  const firstYear = dates[0]?.slice(0, 4);
+  const lastYear = dates.at(-1)?.slice(0, 4);
+  return dates.map((date, index) =>
+    index === 0 && firstYear !== lastYear
+      ? `${formatDay(date)} ${firstYear}`
+      : formatDay(date),
+  );
+}
+
 /** Shared chart catalog renderer: the same data and semantics are used online/offline. */
 export function ActivityCatalog({
   catalog,
@@ -78,17 +171,28 @@ export function ActivityCatalog({
     catalog.days.findLastIndex((row) => row.observed),
   );
   const [focusIndex, setFocusIndex] = useState(lastObservedIndex);
-  const [breakdown, setBreakdown] = useState<"overall" | TokenBreakdownDimension>(
-    "overall",
-  );
+  // The headline already draws the overall daily total, so the series opens on
+  // its first available breakdown.
+  const [breakdown, setBreakdown] = useState<
+    "auto" | "overall" | TokenBreakdownDimension
+  >("auto");
   const metric = catalog.availableMetrics.includes(selected)
     ? selected
     : catalog.availableMetrics[0];
-  const effectiveBreakdown =
-    breakdown === "overall" || catalog.availableBreakdowns.includes(breakdown)
-      ? breakdown
-      : "overall";
+  const effectiveBreakdown: "overall" | TokenBreakdownDimension =
+    breakdown === "overall"
+      ? "overall"
+      : breakdown !== "auto" && catalog.availableBreakdowns.includes(breakdown)
+        ? breakdown
+        : (catalog.availableBreakdowns[0] ?? "overall");
   useEffect(() => setFocusIndex(lastObservedIndex), [lastObservedIndex]);
+  // Narrow screens scroll the 52-week calendar: open it on the latest weeks.
+  const calendarRef = useOverflowEdges<HTMLElement>();
+  const calendarEnd = catalog.days.at(-1)?.date;
+  useEffect(() => {
+    const element = calendarRef.current;
+    if (element && calendarEnd) element.scrollLeft = element.scrollWidth;
+  }, [calendarRef, calendarEnd]);
   // Costs are fractional amounts; counts and durations keep a floor of one unit.
   const maximum = metric
     ? Math.max(
@@ -110,6 +214,10 @@ export function ActivityCatalog({
       ? catalog.tokenSeries.slice(firstSeriesDay)
       : catalog.tokenSeries;
   const seriesPeak = Math.max(...seriesPoints.map((row) => row.total), 1);
+  const tokenSum = catalog.tokenComposition.reduce(
+    (sum, [, value]) => sum + Math.max(value, 0),
+    0,
+  );
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const delta =
       event.key === "ArrowRight"
@@ -133,264 +241,271 @@ export function ActivityCatalog({
   };
   return (
     <div className="chart-catalog">
-      <div className="activity-summary">
-        <label>
-          Calendar metric{" "}
-          <select
-            aria-label="Calendar metric"
-            disabled={!metric}
-            value={metric ?? ""}
-            onChange={(event) => setSelected(event.target.value as ActivityMetric)}
-          >
-            {catalog.availableMetrics.map((option) => (
-              <option key={option} value={option}>
-                {ACTIVITY_LABELS[option]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span>
-          <b>{catalog.currentStreak}</b> current streak
-        </span>
-        <span>
-          <b>{catalog.longestStreak}</b> longest streak
-        </span>
-      </div>
-      <section
-        className="calendar-scroll"
-        aria-label="Scrollable 52-week UTC activity calendar"
-      >
-        <div className="activity-months" aria-hidden="true">
-          {catalog.days
-            .filter((row) => row.date.endsWith("-01"))
-            .map((row) => (
-              <span
-                key={row.date}
-                style={{
-                  gridColumn:
-                    Math.floor(
-                      catalog.days.findIndex((day) => day.date === row.date) / 7,
-                    ) + 1,
-                }}
-              >
-                {new Date(`${row.date}T00:00:00Z`).toLocaleString("en", {
-                  month: "short",
-                  timeZone: "UTC",
-                })}
-              </span>
-            ))}
-        </div>
-        <div className="calendar-body">
-          <div className="activity-axis" aria-hidden="true">
-            <span style={{ gridRow: 1 }}>Sun</span>
-            <span style={{ gridRow: 3 }}>Tue</span>
-            <span style={{ gridRow: 5 }}>Thu</span>
-            <span style={{ gridRow: 7 }}>Sat</span>
-          </div>
-          {!metric ? (
-            <p className="empty">
-              No attributable daily measurements in this selection. Aggregate totals
-              remain available below.
-            </p>
-          ) : (
-            <fieldset className="activity-calendar">
-              <legend className="sr-only">{`${ACTIVITY_LABELS[metric]} activity, 52 UTC weeks`}</legend>
-              {catalog.days.map((row, index) => {
-                const measured = row.values[metric];
-                // An unpriced day has no cost value: it is missing, not zero.
-                const missing = metric === "cost" && measured === undefined;
-                const value = measured ?? 0;
-                const level =
-                  row.observed && !missing
-                    ? Math.min(4, Math.ceil((4 * value) / maximum))
-                    : -1;
-                const description = row.observed
-                  ? activityValue(metric, row, currency)
-                  : "not in selected range";
-                return (
-                  <button
-                    aria-label={`${row.date}: ${description}`}
-                    className="activity-cell"
-                    data-level={level}
-                    data-tooltip-edge={
-                      index < 7
-                        ? "start"
-                        : index >= catalog.days.length - 7
-                          ? "end"
-                          : "middle"
-                    }
-                    data-tooltip-row-edge={index % 7 === 6 ? "end" : "middle"}
-                    data-tooltip={`${row.date}: ${description}`}
-                    key={row.date}
-                    onKeyDown={(event) => onKeyDown(event, index)}
-                    onFocus={() => setFocusIndex(index)}
-                    tabIndex={index === focusIndex ? 0 : -1}
-                    title={`${row.date}: ${description}`}
-                    type="button"
-                  />
-                );
-              })}
-            </fieldset>
-          )}
-        </div>
-      </section>
-      <div className="activity-legend">
-        <span className="sr-only">Calendar scale</span>
-        <span>Missing</span>
-        <i data-level="-1" />
-        <span>Zero</span>
-        <i data-level="0" />
-        <span>Low</span>
-        <i data-level="2" />
-        <span>High</span>
-        <i data-level="4" />
-      </div>
-      <details>
-        <summary>Daily values table</summary>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">UTC date</th>
-                <th scope="col">{metric ? ACTIVITY_LABELS[metric] : "Unavailable"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metric
-                ? catalog.days
-                    .filter((row) => row.observed)
-                    .map((row) => (
-                      <tr key={row.date}>
-                        <th scope="row">{row.date}</th>
-                        <td>{activityValue(metric, row, currency)}</td>
-                      </tr>
-                    ))
-                : null}
-            </tbody>
-          </table>
-        </div>
-      </details>
-      {catalog.tokenSeries.length ? (
-        <div className="token-series-panel">
+      <div className="catalog-calendar">
+        <div className="activity-summary">
           <label>
-            Token series{" "}
+            Calendar metric{" "}
             <select
-              aria-label="Token series breakdown"
-              value={effectiveBreakdown}
-              onChange={(event) =>
-                setBreakdown(event.target.value as "overall" | TokenBreakdownDimension)
-              }
+              aria-label="Calendar metric"
+              disabled={!metric}
+              value={metric ?? ""}
+              onChange={(event) => setSelected(event.target.value as ActivityMetric)}
             >
-              <option value="overall">Overall</option>
-              {catalog.availableBreakdowns.map((option) => (
+              {catalog.availableMetrics.map((option) => (
                 <option key={option} value={option}>
-                  By {option}
+                  {ACTIVITY_LABELS[option]}
                 </option>
               ))}
             </select>
           </label>
-          <div
-            className="token-series"
-            role="img"
-            aria-label={`Daily provider-reported tokens, ${effectiveBreakdown}`}
-          >
-            {seriesPoints.map((point) => {
-              const source =
-                effectiveBreakdown === "provider" ? point.providers : point.models;
-              const groups = breakdownBuckets.map(
-                (bucket) =>
-                  [
-                    bucket,
-                    bucket.kind === "overall"
-                      ? point.total
-                      : (source.find((item) => item.id === bucket.id)?.value ?? 0),
-                  ] as const,
-              );
-              return (
-                <div
-                  className="token-series-day"
-                  key={point.date}
-                  title={`${point.date}: ${point.total.toLocaleString("en")} tokens`}
-                  style={{ height: `${(100 * point.total) / seriesPeak}%` }}
+          <span>
+            <b>{catalog.currentStreak}</b> current streak
+          </span>
+          <span>
+            <b>{catalog.longestStreak}</b> longest streak
+          </span>
+        </div>
+        <section
+          className="calendar-scroll"
+          aria-label="Scrollable 52-week UTC activity calendar"
+          ref={calendarRef}
+        >
+          <div className="activity-months" aria-hidden="true">
+            {catalog.days
+              .filter((row) => row.date.endsWith("-01"))
+              .map((row) => (
+                <span
+                  key={row.date}
+                  style={{
+                    gridColumn:
+                      Math.floor(
+                        catalog.days.findIndex((day) => day.date === row.date) / 7,
+                      ) + 1,
+                  }}
                 >
-                  {point.total > 0
-                    ? groups.map(([bucket, value], index) => (
-                        <i
-                          className={`series-color-${index % 6}`}
-                          key={bucket.id}
-                          style={{ flexGrow: value }}
-                          title={`${bucket.label}: ${value.toLocaleString("en")}`}
-                        />
+                  {MONTH_ABBREVIATIONS[new Date(`${row.date}T00:00:00Z`).getUTCMonth()]}
+                </span>
+              ))}
+          </div>
+          <div className="calendar-body">
+            <div className="activity-axis" aria-hidden="true">
+              <span style={{ gridRow: 1 }}>Sun</span>
+              <span style={{ gridRow: 3 }}>Tue</span>
+              <span style={{ gridRow: 5 }}>Thu</span>
+              <span style={{ gridRow: 7 }}>Sat</span>
+            </div>
+            {!metric ? (
+              <p className="empty">
+                No attributable daily measurements in this selection. Aggregate totals
+                remain available below.
+              </p>
+            ) : (
+              <fieldset className="activity-calendar">
+                <legend className="sr-only">{`${ACTIVITY_LABELS[metric]} activity, 52 UTC weeks`}</legend>
+                {catalog.days.map((row, index) => {
+                  const measured = row.values[metric];
+                  // An unpriced day has no cost value: it is missing, not zero.
+                  const missing = metric === "cost" && measured === undefined;
+                  const value = measured ?? 0;
+                  const level =
+                    row.observed && !missing
+                      ? Math.min(4, Math.ceil((4 * value) / maximum))
+                      : -1;
+                  const description = row.observed
+                    ? activityValue(metric, row, currency)
+                    : "not in selected range";
+                  return (
+                    <button
+                      aria-label={`${row.date}: ${description}`}
+                      className="activity-cell"
+                      data-level={level}
+                      data-tooltip-edge={
+                        index < 7
+                          ? "start"
+                          : index >= catalog.days.length - 7
+                            ? "end"
+                            : "middle"
+                      }
+                      data-tooltip-row-edge={index % 7 === 6 ? "end" : "middle"}
+                      data-tooltip={`${row.date}: ${description}`}
+                      key={row.date}
+                      onKeyDown={(event) => onKeyDown(event, index)}
+                      onFocus={() => setFocusIndex(index)}
+                      tabIndex={index === focusIndex ? 0 : -1}
+                      title={`${row.date}: ${description}`}
+                      type="button"
+                    />
+                  );
+                })}
+              </fieldset>
+            )}
+          </div>
+        </section>
+        <p className="calendar-hint">Latest weeks shown · scroll left for earlier</p>
+        <div className="activity-legend">
+          <span className="sr-only">Calendar scale</span>
+          <span>Missing</span>
+          <i data-level="-1" />
+          <span>Zero</span>
+          <i data-level="0" />
+          <span>Low</span>
+          <i data-level="2" />
+          <span>High</span>
+          <i data-level="4" />
+        </div>
+        <details>
+          <summary>Daily values table</summary>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">UTC date</th>
+                  <th scope="col">
+                    {metric ? ACTIVITY_LABELS[metric] : "Unavailable"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {metric
+                  ? catalog.days
+                      .filter((row) => row.observed)
+                      .map((row) => (
+                        <tr key={row.date}>
+                          <th scope="row">{row.date}</th>
+                          <td>{activityValue(metric, row, currency)}</td>
+                        </tr>
                       ))
-                    : null}
-                </div>
-              );
-            })}
+                  : null}
+              </tbody>
+            </table>
           </div>
-          {seriesPoints.length ? (
-            <div className="trend-axis" aria-hidden="true">
-              <span>{formatDay(seriesPoints[0].date)}</span>
-              <span>{formatDay(seriesPoints[seriesPoints.length - 1].date)}</span>
+        </details>
+      </div>
+      <div className="catalog-series">
+        {catalog.tokenSeries.length ? (
+          <div className="token-series-panel">
+            <label>
+              Token series{" "}
+              <select
+                aria-label="Token series breakdown"
+                value={effectiveBreakdown}
+                onChange={(event) =>
+                  setBreakdown(
+                    event.target.value as "overall" | TokenBreakdownDimension,
+                  )
+                }
+              >
+                <option value="overall">Overall</option>
+                {catalog.availableBreakdowns.map((option) => (
+                  <option key={option} value={option}>
+                    By {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div
+              className="token-series"
+              role="img"
+              aria-label={`Daily provider-reported tokens, ${effectiveBreakdown}`}
+              style={{ "--series-count": seriesPoints.length } as CSSProperties}
+            >
+              {seriesPoints.map((point) => {
+                const source =
+                  effectiveBreakdown === "provider" ? point.providers : point.models;
+                const groups = breakdownBuckets.map(
+                  (bucket) =>
+                    [
+                      bucket,
+                      bucket.kind === "overall"
+                        ? point.total
+                        : (source.find((item) => item.id === bucket.id)?.value ?? 0),
+                    ] as const,
+                );
+                return (
+                  <div
+                    className="token-series-day"
+                    key={point.date}
+                    title={`${point.date}: ${point.total.toLocaleString("en")} tokens`}
+                    style={
+                      point.total > 0
+                        ? { height: `max(2px, ${(100 * point.total) / seriesPeak}%)` }
+                        : undefined
+                    }
+                  >
+                    {point.total > 0
+                      ? groups.map(([bucket, value], index) => (
+                          <i
+                            className={`series-color-${index % 6}`}
+                            key={bucket.id}
+                            style={{ flexGrow: value }}
+                            title={`${bucket.label}: ${value.toLocaleString("en")}`}
+                          />
+                        ))
+                      : null}
+                  </div>
+                );
+              })}
             </div>
-          ) : null}
-          <div className="activity-legend">
-            {breakdownBuckets.map((bucket, index) => (
-              <span key={bucket.id}>
-                <i className={`series-color-${index % 6}`} />
-                {bucket.label}
-              </span>
-            ))}
+            <ColumnAxis labels={dayLabels(seriesPoints.map((point) => point.date))} />
+            <div className="activity-legend">
+              {breakdownBuckets.map((bucket, index) => (
+                <span key={bucket.id}>
+                  <i className={`series-color-${index % 6}`} />
+                  {bucket.label}
+                </span>
+              ))}
+            </div>
+            <details>
+              <summary>Token series table</summary>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">UTC date</th>
+                      {breakdownBuckets.map((bucket) => (
+                        <th key={bucket.id} scope="col">
+                          {bucket.label} tokens
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {catalog.tokenSeries.map((point) => {
+                      const source =
+                        effectiveBreakdown === "provider"
+                          ? point.providers
+                          : point.models;
+                      return (
+                        <tr key={point.date}>
+                          <th scope="row">{point.date}</th>
+                          {breakdownBuckets.map((bucket) => (
+                            <td key={bucket.id}>
+                              {(bucket.kind === "overall"
+                                ? point.total
+                                : (source.find((item) => item.id === bucket.id)
+                                    ?.value ?? 0)
+                              ).toLocaleString("en")}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </div>
-          <details>
-            <summary>Token series table</summary>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">UTC date</th>
-                    {breakdownBuckets.map((bucket) => (
-                      <th key={bucket.id} scope="col">
-                        {bucket.label} tokens
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {catalog.tokenSeries.map((point) => {
-                    const source =
-                      effectiveBreakdown === "provider"
-                        ? point.providers
-                        : point.models;
-                    return (
-                      <tr key={point.date}>
-                        <th scope="row">{point.date}</th>
-                        {breakdownBuckets.map((bucket) => (
-                          <td key={bucket.id}>
-                            {(bucket.kind === "overall"
-                              ? point.total
-                              : (source.find((item) => item.id === bucket.id)?.value ??
-                                0)
-                            ).toLocaleString("en")}
-                          </td>
-                        ))}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        </div>
-      ) : null}
-      <TokenComposition rows={catalog.tokenComposition} />
-      <div className="catalog-rankings">
-        <div>
-          <h3>Provider ranking</h3>
-          <Bars rows={catalog.rankings.providers} />
-        </div>
-        <div>
-          <h3>Project ranking</h3>
-          <Bars rows={catalog.rankings.projects} />
+        ) : null}
+        <TokenComposition rows={catalog.tokenComposition} sum={tokenSum} />
+        <div className="catalog-rankings">
+          <div>
+            <h3>Provider ranking</h3>
+            <Bars rows={catalog.rankings.providers} />
+          </div>
+          <div>
+            <h3>Project ranking</h3>
+            <Bars rows={catalog.rankings.projects} />
+          </div>
         </div>
       </div>
     </div>
@@ -403,10 +518,11 @@ export function ActivityCatalog({
  */
 function TokenComposition({
   rows,
+  sum,
 }: {
   rows: ReadonlyArray<readonly [string, number]>;
+  sum: number;
 }) {
-  const sum = rows.reduce((total, [, value]) => total + Math.max(value, 0), 0);
   const share = (value: number) => (sum > 0 ? (100 * value) / sum : 0);
   const percent = (value: number) => {
     const exact = share(value);
@@ -447,6 +563,7 @@ function TokenComposition({
           <li key={label}>
             <i className={`token-segment-${index}`} aria-hidden="true" />
             {label} <b>{value.toLocaleString("en")}</b>
+            {sum > 0 ? <span className="token-share">· {percent(value)}</span> : null}
           </li>
         ))}
       </ul>
@@ -526,10 +643,12 @@ const COST_DIMENSION_LABELS: Record<CostBreakdownDimension, string> = {
  * marked, and the estimate label is always visible next to the values.
  */
 export function CostBreakdown({
+  basis,
   currency,
   dimensions,
   rowsFor,
 }: {
+  basis?: string;
   currency: string | undefined;
   dimensions: readonly CostBreakdownDimension[];
   rowsFor: (dimension: CostBreakdownDimension) => CostRow[];
@@ -564,14 +683,11 @@ export function CostBreakdown({
           </label>
         ) : null}
       </div>
-      <p className="cost-label">{COST_ESTIMATE_LABEL} · not an invoice</p>
+      <p className="cost-label" title={basis}>
+        {COST_ESTIMATE_LABEL} · not an invoice
+      </p>
       {rows.length ? (
-        <section
-          className="table-scroll"
-          aria-label={`Scrollable ${caption.toLowerCase()}`}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion label={`Scrollable ${caption.toLowerCase()}`}>
           <table>
             <thead>
               <tr>
@@ -594,7 +710,7 @@ export function CostBreakdown({
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
       ) : (
         <p className="empty">No model calls in this selection.</p>
       )}
@@ -606,7 +722,6 @@ const DELTA_GLYPHS: Record<PeriodChange["direction"], string> = {
   up: "▲",
   down: "▼",
   flat: "■",
-  new: "●",
 };
 
 /** A neutral period-over-period change: direction only, never good or bad. */
@@ -623,12 +738,14 @@ export function Delta({ change, label }: { change: PeriodChange; label?: string 
 /**
  * Render one metric with an optional semantic caveat. `hero` is the single figure a
  * view leads with, `key` a secondary headline, `readout` one line of a dense list.
+ * `title` carries a definition too long to print beside the value.
  */
 export function Metric({
   delta,
   deltaLabel,
   help,
   label,
+  title,
   value,
   variant,
 }: {
@@ -636,6 +753,7 @@ export function Metric({
   deltaLabel?: string;
   help?: string;
   label: string;
+  title?: string;
   value: string;
   variant?: "hero" | "key" | "readout";
 }) {
@@ -643,6 +761,7 @@ export function Metric({
     <article
       className={`metric-card card${variant ? ` metric-${variant}` : ""}`}
       data-unavailable={isUnavailable(value) ? "true" : undefined}
+      title={title}
     >
       <span>{label}</span>
       <strong>{value}</strong>
@@ -658,6 +777,7 @@ export function Metric({
  */
 export function HeadlineBand({
   comparison,
+  comparisonTitle,
   hero,
   id,
   keys,
@@ -666,6 +786,7 @@ export function HeadlineBand({
   trend,
 }: {
   comparison?: string | null;
+  comparisonTitle?: string;
   hero: ReactNode;
   id?: string;
   keys: ReactNode;
@@ -677,7 +798,7 @@ export function HeadlineBand({
     <section className="headline" id={id} aria-label="Headline metrics">
       <p className="headline-period">
         <b>{period}</b>
-        {comparison ? <span>{comparison}</span> : null}
+        {comparison ? <span title={comparisonTitle}>{comparison}</span> : null}
       </p>
       <div className="headline-main">
         {hero}
@@ -734,6 +855,14 @@ export interface HeadlineValues {
   ttftP50: number | null;
 }
 
+/** One short status under the cost figure; the full sentence stays in its title. */
+function costMarker(cost: HeadlineValues["cost"]): string {
+  const unpriced = cost.unpricedCalls.toLocaleString("en");
+  if (cost.amount === null)
+    return cost.unpricedCalls ? `${unpriced} unpriced · not zero` : "no list price";
+  return cost.partial ? `partial · ${unpriced} unpriced` : "list-price estimate";
+}
+
 /**
  * The shared headline band: total tokens lead, beside their daily trend; cost,
  * closed turns, active days and conversations follow with a neutral change against
@@ -748,12 +877,13 @@ export function HeadlineMetrics({
   period,
   previous,
   tokensHelp,
-  tokensPerTurnLabel = "Median tokens / turn",
+  tokensPerTurnTitle,
   trend,
+  trendNote,
   values,
 }: {
   activeTimeLabel?: string;
-  comparison: { label: string; span: string } | null;
+  comparison: { label: string; span: string; title?: string } | null;
   currency: string | null | undefined;
   id?: string;
   period: string;
@@ -762,16 +892,25 @@ export function HeadlineMetrics({
     "activeDays" | "closedTurns" | "conversations" | "cost" | "tokens"
   > | null;
   tokensHelp: string;
-  tokensPerTurnLabel?: string;
+  tokensPerTurnTitle?: string;
   trend: ReadonlyArray<{ date: string; value: number }>;
+  trendNote?: string;
   values: HeadlineValues;
 }) {
   const change = (current: number | null, before: number | null | undefined) =>
     previous ? periodChange(current, before) : null;
   const deltaLabel = comparison?.label;
+  // Costs compare only when every call of both periods has a list price: two
+  // partial sums cover different calls and their ratio would mislead.
+  const costComparable =
+    previous !== null &&
+    values.cost.amount !== null &&
+    values.cost.unpricedCalls === 0 &&
+    previous.cost.unpricedCalls === 0;
   return (
     <HeadlineBand
       comparison={comparison ? `compared with ${comparison.span}` : null}
+      comparisonTitle={comparison?.title}
       hero={
         <Metric
           delta={change(values.tokens, previous?.tokens)}
@@ -787,14 +926,13 @@ export function HeadlineMetrics({
         <>
           <Metric
             delta={
-              values.cost.amount === null
-                ? null
-                : change(values.cost.amount, previous?.cost.amount)
+              costComparable ? change(values.cost.amount, previous?.cost.amount) : null
             }
             deltaLabel={deltaLabel}
-            help={costHelp(values.cost)}
+            help={costMarker(values.cost)}
             label="Est. cost"
-            value={formatCostSummary(values.cost, currency)}
+            title={costHelp(values.cost)}
+            value={formatCost(values.cost.amount, currency)}
             variant="key"
           />
           <Metric
@@ -824,7 +962,8 @@ export function HeadlineMetrics({
       readouts={
         <>
           <Metric
-            label={tokensPerTurnLabel}
+            label="Median tokens / turn"
+            title={tokensPerTurnTitle}
             value={compactCount(values.tokensPerTurn)}
             variant="readout"
           />
@@ -869,7 +1008,8 @@ export function HeadlineMetrics({
         <TrendColumns
           emptyText="No timestamped token calls in this selection; totals only."
           format={compactCount}
-          label="Tokens per UTC day"
+          label="Tokens"
+          note={trendNote}
           points={trend}
         />
       }
@@ -877,58 +1017,133 @@ export function HeadlineMetrics({
   );
 }
 
+const DAY_MS = 86_400_000;
+
+type TrendGrain = "day" | "week" | "month";
+
+interface TrendBucket {
+  date: string;
+  days: number;
+  span: number;
+  value: number;
+}
+
+/** A column per day while it fits, else per UTC week (Monday) or calendar month. */
+function trendGrain(days: number, maximumColumns: number): TrendGrain {
+  if (days <= maximumColumns) return "day";
+  if (Math.ceil(days / 7) + 1 <= maximumColumns) return "week";
+  return "month";
+}
+
 /**
- * Daily columns for one measure, with the peak labelled, first and last day on the
- * axis, an exact value per column on hover, and a table for assistive technology.
+ * Sum contiguous daily points into UTC weeks (Monday) or months; partial edges are
+ * kept and each bucket is dated by its first plotted day, so the axis never names a
+ * day outside the period.
  */
-export function TrendColumns({
-  emptyText,
+export function bucketTrend(
+  points: ReadonlyArray<{ date: string; value: number }>,
+  grain: TrendGrain,
+): TrendBucket[] {
+  if (grain === "day")
+    return points.map((point) => ({
+      date: point.date,
+      days: 1,
+      span: 1,
+      value: point.value,
+    }));
+  const buckets = new Map<string, TrendBucket>();
+  for (const point of points) {
+    const day = new Date(`${point.date}T00:00:00Z`);
+    if (Number.isNaN(day.getTime())) continue;
+    const start =
+      grain === "week"
+        ? new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * DAY_MS)
+        : new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1));
+    const span =
+      grain === "week"
+        ? 7
+        : new Date(
+            Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0),
+          ).getUTCDate();
+    const key = start.toISOString().slice(0, 10);
+    const bucket = buckets.get(key) ?? { date: point.date, days: 0, span, value: 0 };
+    bucket.days += 1;
+    bucket.value += point.value;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.values()];
+}
+
+function monthLabel(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime())
+    ? date
+    : `${MONTH_ABBREVIATIONS[parsed.getUTCMonth()]} ${parsed.getUTCFullYear()}`;
+}
+
+function bucketTitle(bucket: TrendBucket, grain: TrendGrain): string {
+  const value = bucket.value.toLocaleString("en");
+  if (grain === "day") return `${bucket.date}: ${value}`;
+  const partial =
+    bucket.days < bucket.span ? ` (${bucket.days} of ${bucket.span} days)` : "";
+  return grain === "week"
+    ? `Week from ${bucket.date}: ${value}${partial}`
+    : `${monthLabel(bucket.date)}: ${value}${partial}`;
+}
+
+/** One rendering of a trend at one grain: columns, peak, reference rule and axis. */
+function TrendPlot({
+  buckets,
+  density,
   format,
+  grain,
   label,
-  points,
+  note,
 }: {
-  emptyText: string;
+  buckets: readonly TrendBucket[];
+  density: "fine" | "coarse";
   format: (value: number) => string;
+  grain: TrendGrain;
   label: string;
-  points: ReadonlyArray<{ date: string; value: number }>;
+  note?: string;
 }) {
-  const peakIndex = points.reduce(
-    (best, point, index) => (point.value > (points[best]?.value ?? 0) ? index : best),
+  const peakIndex = buckets.reduce(
+    (best, bucket, index) =>
+      bucket.value > (buckets[best]?.value ?? 0) ? index : best,
     0,
   );
-  const peak = points[peakIndex];
-  const first = points[0];
-  const last = points.at(-1);
-  if (!peak || !first || !last || peak.value <= 0) {
-    return (
-      <figure className="trend trend-empty">
-        <figcaption>{label}</figcaption>
-        <p className="empty">{emptyText}</p>
-      </figure>
-    );
-  }
-  const position = (peakIndex + 0.5) / points.length;
+  const peak = buckets[peakIndex];
+  const first = buckets[0];
+  const last = buckets.at(-1);
+  if (!peak || !first || !last) return null;
+  const caption = `${label} per UTC ${grain}${note ? ` · ${note}` : ""}`;
+  const position = (peakIndex + 0.5) / buckets.length;
+  const labels =
+    grain === "month"
+      ? buckets.map((bucket) => monthLabel(bucket.date))
+      : dayLabels(buckets.map((bucket) => bucket.date));
   return (
-    <figure className="trend">
-      <figcaption>{label}</figcaption>
+    <div className="trend-variant" data-density={density} data-grain={grain}>
+      <p className="trend-caption">{caption}</p>
       <div
         className="trend-plot"
         role="img"
-        aria-label={`${label}: ${points.length} days from ${first.date} to ${last.date}; peak ${format(peak.value)} on ${peak.date}.`}
-        style={{ "--trend-count": points.length } as CSSProperties}
+        aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${last.date}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
+        style={{ "--trend-count": buckets.length } as CSSProperties}
       >
-        {points.map((point, index) => (
+        {buckets.map((bucket, index) => (
           <span
             className="trend-col"
             data-peak={index === peakIndex ? "true" : undefined}
-            data-zero={point.value <= 0 ? "true" : undefined}
-            key={point.date}
+            data-zero={bucket.value <= 0 ? "true" : undefined}
+            key={bucket.date}
             style={
-              point.value > 0
-                ? { height: `${(100 * point.value) / peak.value}%` }
+              bucket.value > 0
+                ? // A measured bucket always keeps a visible column.
+                  { height: `max(3px, ${(100 * bucket.value) / peak.value}%)` }
                 : undefined
             }
-            title={`${point.date}: ${point.value.toLocaleString("en")}`}
+            title={bucketTitle(bucket, grain)}
           />
         ))}
         <span
@@ -938,17 +1153,70 @@ export function TrendColumns({
           style={{ left: `${100 * position}%` }}
         >
           {format(peak.value)}
-          <small>{formatDay(peak.date)}</small>
+          <small>
+            {grain === "month" ? monthLabel(peak.date) : formatDay(peak.date)}
+          </small>
         </span>
       </div>
-      <div className="trend-axis" aria-hidden="true">
-        <span>{formatDay(first.date)}</span>
-        <span>{formatDay(last.date)}</span>
-      </div>
+      <ColumnAxis labels={labels} />
+    </div>
+  );
+}
+
+/**
+ * Columns for one measure: per day while they stay readable, else per UTC week or
+ * month, with a coarser rendering for narrow containers. The peak is labelled and
+ * ruled, the axis names the first, middle and last buckets, every column has its
+ * exact value on hover, and a table carries every daily value for assistive tech.
+ */
+export function TrendColumns({
+  emptyText,
+  format,
+  label,
+  note,
+  points,
+}: {
+  emptyText: string;
+  format: (value: number) => string;
+  label: string;
+  note?: string;
+  points: ReadonlyArray<{ date: string; value: number }>;
+}) {
+  if (!points.some((point) => point.value > 0)) {
+    return (
+      <figure className="trend trend-empty">
+        <figcaption>{`${label} per UTC day`}</figcaption>
+        <p className="empty">{emptyText}</p>
+      </figure>
+    );
+  }
+  const fine = trendGrain(points.length, 120);
+  const coarse = trendGrain(points.length, 36);
+  return (
+    <figure className="trend">
+      <figcaption className="sr-only">{`${label}, ${points.length} UTC days`}</figcaption>
+      <TrendPlot
+        buckets={bucketTrend(points, fine)}
+        density="fine"
+        format={format}
+        grain={fine}
+        label={label}
+        note={note}
+      />
+      {coarse !== fine ? (
+        <TrendPlot
+          buckets={bucketTrend(points, coarse)}
+          density="coarse"
+          format={format}
+          grain={coarse}
+          label={label}
+          note={note}
+        />
+      ) : null}
       {/* Tables ignore a clipped height, so the hidden table sits in a clipped box. */}
       <div className="sr-only">
         <table>
-          <caption>{label}</caption>
+          <caption>{`${label} per UTC day`}</caption>
           <thead>
             <tr>
               <th scope="col">UTC date</th>
@@ -1015,6 +1283,16 @@ export function Section({
   );
 }
 
+/** One usage insight: its value, definition, and the providers that cannot report it. */
+interface InsightRow {
+  /** The coverage behind the value; absent when the definition alone applies. */
+  coverage?: InsightCoverage;
+  definition: string;
+  label: string;
+  signal: string;
+  value: string;
+}
+
 /**
  * Explain which providers cannot report a signal; their value is n/a, not zero.
  * Without any covered provider the counts are not measurements, so none is shown.
@@ -1023,11 +1301,11 @@ function coverageHelp(coverage: InsightCoverage, signal: string, definition: str
   const missing = coverage.unavailableProviders;
   if (!coverage.providers.length) {
     return missing.length
-      ? `n/a for ${missing.join(", ")}: no ${signal} recorded.`
-      : `n/a: no ${signal} recorded.`;
+      ? `n/a for ${missing.join(", ")}: adapter does not report ${signal}.`
+      : `n/a: no adapter reports ${signal}.`;
   }
   return missing.length
-    ? `${definition} n/a for ${missing.join(", ")}: no ${signal} recorded.`
+    ? `${definition} n/a for ${missing.join(", ")}: adapter does not report ${signal}.`
     : definition;
 }
 
@@ -1035,15 +1313,41 @@ function count(value: number) {
   return value.toLocaleString("en");
 }
 
+/** The full sentence for one insight, including the providers that cannot report it. */
+function insightHelp(row: InsightRow): string {
+  return row.coverage
+    ? coverageHelp(row.coverage, row.signal, row.definition)
+    : row.definition;
+}
+
+/** The definition alone; counts without any covered provider are not measurements. */
+function insightDefinition(row: InsightRow): string {
+  return row.coverage && !row.coverage.providers.length
+    ? `n/a: no adapter reports ${row.signal}.`
+    : row.definition;
+}
+
+/** Group the signals each set of providers cannot record into one line per set. */
+function coverageNotes(rows: readonly InsightRow[]): string[] {
+  const bySet = new Map<string, string[]>();
+  for (const row of rows) {
+    const missing = row.coverage?.unavailableProviders ?? [];
+    if (!missing.length) continue;
+    const key = [...missing].sort().join(", ");
+    const signals = bySet.get(key) ?? [];
+    if (!signals.includes(row.signal)) signals.push(row.signal);
+    bySet.set(key, signals);
+  }
+  return [...bySet].map(
+    ([providers, signals]) =>
+      `n/a for ${providers}: adapter does not report ${signals.join(", ")}.`,
+  );
+}
+
 function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[] }) {
   if (!rows.length) return null;
   return (
-    <section
-      className="table-scroll"
-      aria-label={`Scrollable ${caption.toLowerCase()}`}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-      tabIndex={0}
-    >
+    <ScrollRegion label={`Scrollable ${caption.toLowerCase()}`}>
       <table>
         <caption>{caption}</caption>
         <thead>
@@ -1067,7 +1371,7 @@ function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[
           ))}
         </tbody>
       </table>
-    </section>
+    </ScrollRegion>
   );
 }
 
@@ -1079,99 +1383,103 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
   const { aborts, cache, compaction, delegation, pressure, toolRepeats, workItems } =
     insights;
   const lowCacheRate = `${Math.round(100 * INSIGHT_LOW_CACHE_RATE)}%`;
+  const rows: InsightRow[] = [
+    {
+      definition: `Cache reads / input tokens (${count(cache.cacheReadTokens)} of ${count(cache.inputTokens)}).`,
+      label: "Cache read rate",
+      coverage: cache,
+      signal: "cache reads",
+      value: formatInsightRatio(cache.rate),
+    },
+    {
+      definition: `Sessions with at least ${count(INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS)} input tokens and under ${lowCacheRate} cache reads.`,
+      label: "Low-cache sessions",
+      signal: "cache reads",
+      value: cache.providers.length
+        ? `${count(cache.lowCacheSessions)} of ${count(cache.eligibleSessions)}`
+        : "n/a",
+    },
+    {
+      definition: `${count(compaction.events)} compactions over ${count(compaction.turns)} turns; ${count(compaction.frequentSessions)} of ${count(compaction.compactedSessions)} compacted sessions had ${INSIGHT_FREQUENT_COMPACTIONS} or more.`,
+      label: "Compactions / 100 turns",
+      coverage: compaction,
+      signal: "compaction events",
+      value:
+        compaction.per100Turns === null ? "n/a" : compaction.per100Turns.toFixed(1),
+    },
+    {
+      definition: `${count(pressure.highPressureSessions)} of ${count(pressure.sampledSessions)} sampled sessions reached 80% of the context window.`,
+      label: "High context pressure",
+      coverage: pressure,
+      signal: "context samples",
+      value: formatInsightRatio(pressure.share),
+    },
+    {
+      definition: `${count(aborts.abortedTurns)} of ${count(aborts.closedTurns)} closed turns; a technical status, not task quality.`,
+      label: "Aborted turns",
+      coverage: aborts,
+      signal: "aborted turns",
+      value: formatInsightRatio(aborts.rate),
+    },
+    {
+      definition: `${count(workItems.failed)} of ${count(workItems.finished)} finished work items.`,
+      label: "Failed work items",
+      coverage: workItems,
+      signal: "failed work items",
+      value: formatInsightRatio(workItems.rate),
+    },
+    {
+      definition: toolRepeats.available
+        ? `${count(toolRepeats.turnsWithRuns ?? 0)} of ${count(toolRepeats.toolTurns ?? 0)} turns with tools had ${INSIGHT_REPEATED_TOOL_RUN} or more identical consecutive tool calls.`
+        : "n/a in share-safe output: tool names are replaced by categories.",
+      label: "Repeated tool runs",
+      coverage: toolRepeats.available ? toolRepeats : undefined,
+      signal: "tool calls attached to turns",
+      value: formatInsightRatio(toolRepeats.share),
+    },
+    {
+      definition: `${count(delegation.delegatedTokens)} of ${count(delegation.totalTokens)} measured tokens in ${count(delegation.delegatedSessions)} subagent sessions.`,
+      label: "Subagent token share",
+      coverage: delegation,
+      signal: "subagent relationships",
+      value: formatInsightRatio(delegation.share),
+    },
+  ];
+  const notes = coverageNotes(rows);
   return (
     <div className="usage-insights">
       <p className="cost-label">{INSIGHTS_LABEL}</p>
-      <div className="mini-grid">
-        <Metric
-          label="Cache read rate"
-          value={formatInsightRatio(cache.rate)}
-          help={coverageHelp(
-            cache,
-            "cache reads",
-            `Cache reads / input tokens (${count(cache.cacheReadTokens)} of ${count(cache.inputTokens)}).`,
-          )}
-        />
-        <Metric
-          label="Low-cache sessions"
-          value={
-            cache.providers.length
-              ? `${count(cache.lowCacheSessions)} of ${count(cache.eligibleSessions)}`
-              : "n/a"
-          }
-          help={`Sessions with at least ${count(INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS)} input tokens and under ${lowCacheRate} cache reads.`}
-        />
-        <Metric
-          label="Compactions / 100 turns"
-          value={
-            compaction.per100Turns === null ? "n/a" : compaction.per100Turns.toFixed(1)
-          }
-          help={coverageHelp(
-            compaction,
-            "compaction events",
-            `${count(compaction.events)} compactions over ${count(compaction.turns)} turns; ${count(compaction.frequentSessions)} of ${count(compaction.compactedSessions)} compacted sessions had ${INSIGHT_FREQUENT_COMPACTIONS} or more.`,
-          )}
-        />
-        <Metric
-          label="High context pressure"
-          value={formatInsightRatio(pressure.share)}
-          help={coverageHelp(
-            pressure,
-            "context samples",
-            `${count(pressure.highPressureSessions)} of ${count(pressure.sampledSessions)} sampled sessions reached 80% of the context window.`,
-          )}
-        />
-        <Metric
-          label="Aborted turns"
-          value={formatInsightRatio(aborts.rate)}
-          help={coverageHelp(
-            aborts,
-            "aborted turns",
-            `${count(aborts.abortedTurns)} of ${count(aborts.closedTurns)} closed turns; a technical status, not task quality.`,
-          )}
-        />
-        <Metric
-          label="Failed work items"
-          value={formatInsightRatio(workItems.rate)}
-          help={coverageHelp(
-            workItems,
-            "failed work items",
-            `${count(workItems.failed)} of ${count(workItems.finished)} finished work items.`,
-          )}
-        />
-        <Metric
-          label="Repeated tool runs"
-          value={formatInsightRatio(toolRepeats.share)}
-          help={
-            toolRepeats.available
-              ? coverageHelp(
-                  toolRepeats,
-                  "tool calls attached to turns",
-                  `${count(toolRepeats.turnsWithRuns ?? 0)} of ${count(toolRepeats.toolTurns ?? 0)} turns with tools had ${INSIGHT_REPEATED_TOOL_RUN} or more identical consecutive tool calls.`,
-                )
-              : "n/a in share-safe output: tool names are replaced by categories."
-          }
-        />
-        <Metric
-          label="Subagent token share"
-          value={formatInsightRatio(delegation.share)}
-          help={coverageHelp(
-            delegation,
-            "subagent relationships",
-            `${count(delegation.delegatedTokens)} of ${count(delegation.totalTokens)} measured tokens in ${count(delegation.delegatedSessions)} subagent sessions.`,
-          )}
-        />
+      <div className="mini-grid insight-readouts">
+        {rows.map((row) => (
+          <Metric
+            key={row.label}
+            label={row.label}
+            title={insightHelp(row)}
+            value={row.value}
+            variant="readout"
+          />
+        ))}
       </div>
+      <details className="insight-notes">
+        <summary>Definitions and coverage</summary>
+        <p>{SIGNAL_RULE}</p>
+        <dl>
+          {rows.map((row) => (
+            <div key={row.label}>
+              <dt>{row.label}</dt>
+              <dd>{insightDefinition(row)}</dd>
+            </div>
+          ))}
+        </dl>
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
+      </details>
       <div className="cost-breakdown">
         <CacheTable caption="Cache read rate by model" rows={cache.byModel} />
         <CacheTable caption="Cache read rate by project" rows={cache.byProject} />
         {compaction.trend.length ? (
-          <section
-            className="table-scroll"
-            aria-label="Scrollable weekly compaction trend"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-            tabIndex={0}
-          >
+          <ScrollRegion label="Scrollable weekly compaction trend">
             <table>
               <caption>Weekly compaction trend (UTC weeks)</caption>
               <thead>
@@ -1195,9 +1503,77 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
                 ))}
               </tbody>
             </table>
-          </section>
+          </ScrollRegion>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** One conversation of an explorer page, already formatted for display. */
+export interface ConversationCardItem {
+  cost: string;
+  id: string;
+  machine: string;
+  models: string;
+  project: string;
+  provider: string;
+  selected?: boolean;
+  started: ReactNode;
+  tokens: string;
+  turns: string;
+}
+
+/**
+ * The explorer on narrow screens: one card per conversation instead of a table
+ * whose nine columns would be cut character by character.
+ */
+export function ConversationCards({
+  items,
+  onInspect,
+}: {
+  items: readonly ConversationCardItem[];
+  onInspect: (id: string) => void;
+}) {
+  return (
+    <div className="conversation-cards">
+      {items.map((item) => (
+        <article
+          aria-current={item.selected ? "true" : undefined}
+          className="conversation-card"
+          key={item.id}
+        >
+          <div>
+            <strong>{item.project}</strong>
+            <span>
+              {item.provider} · {item.machine}
+            </span>
+            <span>{item.models}</span>
+            <span>{item.started}</span>
+          </div>
+          <dl>
+            <div>
+              <dt>Turns</dt>
+              <dd>{item.turns}</dd>
+            </div>
+            <div>
+              <dt>Tokens</dt>
+              <dd>{item.tokens}</dd>
+            </div>
+            <div>
+              <dt>Est. cost</dt>
+              <dd>{item.cost}</dd>
+            </div>
+          </dl>
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => onInspect(item.id)}
+          >
+            Inspect
+          </button>
+        </article>
+      ))}
     </div>
   );
 }

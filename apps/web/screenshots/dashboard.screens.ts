@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type Browser, type Page, test } from "@playwright/test";
@@ -17,6 +17,12 @@ const devices = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: {
     viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  },
+  narrow: {
+    viewport: { width: 320, height: 720 },
     deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
@@ -43,10 +49,14 @@ async function open(browser: Browser, device: Device, theme: Theme) {
 
 async function settle(page: Page) {
   await page.waitForLoadState("load");
+  // A just-filled date input keeps a selection highlight that is not part of the design.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // The persistent dashboard keeps background requests open, so wait for its
   // explicit loading states rather than network idleness.
   await page
-    .locator('[aria-busy="true"], .callout[role="status"]:has-text("Loading")')
+    .locator(
+      '[aria-busy="true"], .dashboard-skeleton, .callout[role="status"]:has-text("Loading")',
+    )
     .first()
     .waitFor({ state: "detached", timeout: 15_000 })
     .catch(() => undefined);
@@ -54,7 +64,20 @@ async function settle(page: Page) {
   await page.waitForTimeout(400);
 }
 
+/** Record whether the page scrolls sideways, the failure mode of narrow phones. */
+async function recordOverflow(page: Page, name: string) {
+  const { client, scroll } = await page.evaluate(() => ({
+    client: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+  }));
+  appendFileSync(
+    resolve(output, "overflow.tsv"),
+    `${name}\t${client}\t${scroll}\t${scroll > client ? "OVERFLOW" : "ok"}\n`,
+  );
+}
+
 async function capture(page: Page, name: string) {
+  await recordOverflow(page, name);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: resolve(output, `${name}-fold.png`) });
   await page.screenshot({ fullPage: true, path: resolve(output, `${name}-full.png`) });
@@ -88,6 +111,7 @@ for (const device of Object.keys(devices) as Device[]) {
       const page = await context.newPage();
       await page.goto("/login");
       await settle(page);
+      await recordOverflow(page, `login-${device}-${theme}`);
       await page.screenshot({ path: resolve(output, `login-${device}-${theme}.png`) });
       await signIn(page);
       await capture(page, `persistent-${device}-${theme}`);
@@ -118,6 +142,32 @@ test("period comparison desktop", async ({ browser }) => {
     await settle(page);
     await page.screenshot({
       path: resolve(output, `persistent-desktop-${theme}-period.png`),
+    });
+    await context.close();
+  }
+});
+
+test("long period desktop", async ({ browser }) => {
+  for (const theme of themes) {
+    const context = await open(browser, "desktop", theme);
+    const page = await context.newPage();
+    // One year ending on the pinned day: the trend switches to weekly columns.
+    await page.goto(demo);
+    await page.locator("[data-widget-type]").first().waitFor();
+    await page.locator("#period").selectOption("custom");
+    const dates = page.locator("#customDates");
+    await dates.getByLabel("From").fill("2025-08-24");
+    await dates.getByLabel("To").fill("2026-08-24");
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `offline-desktop-${theme}-year.png`),
+    });
+    await signIn(page);
+    await page.goto("/dashboard?range=custom&from=2025-08-24&to=2026-08-24");
+    await page.locator("[data-widget-type]").first().waitFor();
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `persistent-desktop-${theme}-year.png`),
     });
     await context.close();
   }

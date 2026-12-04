@@ -15,6 +15,7 @@ import {
   costBasis,
   costHelp,
   formatConversationCost,
+  formatDay,
   formatDuration,
   formatPercent,
   formatPeriod,
@@ -23,10 +24,12 @@ import {
 import {
   ActivityCatalog,
   Bars,
+  ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
   HeadlineMetrics,
   Metric,
+  ScrollRegion,
   Section,
   tokenTrend,
   UsageInsightsPanel,
@@ -142,6 +145,20 @@ function groupSum<T>(
 }
 
 const DAY_MS = 86_400_000;
+const THEME_STORAGE_KEY = "cli-consumption-theme";
+
+/** The stored theme choice, else the system preference. */
+function initialTheme(): "dark" | "light" {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light") return stored;
+  } catch {
+    // Unavailable storage falls back to the system preference.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches
+    ? "light"
+    : "dark";
+}
 
 /** The equally long window just before a bounded query window, or null. */
 function previousWindow(query: DashboardQueryV1): DashboardQueryV1 | null {
@@ -249,7 +266,6 @@ function Filters({
           </label>
         </div>
       ) : null}
-      <p className="filter-note">Filters stay out of the URL.</p>
     </section>
   );
 }
@@ -284,20 +300,25 @@ function MetricsView({
   const closed = slice.turns.filter(
     (turn) => turn.status === "completed" || turn.status === "aborted",
   );
-  const catalog = useMemo(
-    () => calculations.chartCatalog(slice, calculations.rangeFor("all")),
-    [calculations, slice],
-  );
+  const bounds = windowBounds(renderedWindow);
+  // Charts observe the window the collector applied, so no day after its end is drawn.
+  const scope = useMemo(() => windowBounds(data.window), [data.window]);
+  const catalog = useMemo(() => {
+    const all = calculations.rangeFor("all");
+    const end = scope.until ?? all?.end;
+    return calculations.chartCatalog(
+      slice,
+      end ? { start: scope.since, end, previous: null } : all,
+    );
+  }, [scope, calculations, slice]);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
-  const bounds = windowBounds(renderedWindow);
-  // The catalog spans 52 weeks; the headline trend shows only the queried window.
-  const sinceDay = bounds.since?.toISOString().slice(0, 10);
-  const untilDay = bounds.until?.toISOString().slice(0, 10);
-  const trend = tokenTrend(catalog, !bounds.since).filter(
-    (point) =>
-      (!sinceDay || point.date >= sinceDay) && (!untilDay || point.date <= untilDay),
-  );
+  const trend = tokenTrend(catalog, !scope.since);
+  // The catalog spans 52 UTC weeks; a longer window is plotted for its last part.
+  const trendNote =
+    scope.since && trend[0] && scope.since.toISOString().slice(0, 10) < trend[0].date
+      ? `from ${formatDay(trend[0].date)} ${trend[0].date.slice(0, 4)}`
+      : undefined;
   const firstTrendDay = trend[0]?.date;
   const lastTrendDay = trend.at(-1)?.date;
   const periodLabel =
@@ -310,7 +331,8 @@ function MetricsView({
           )}`
         : "All history";
   const previousValues = useMemo(() => {
-    if (!previous) return null;
+    // An empty previous window has no baseline: show no change rather than "new".
+    if (!previous?.slice.conversations.length) return null;
     const previousCalculations = createDashboardCalculations(previous.data);
     const previousMetrics = previousCalculations.metrics({
       ...previous.slice,
@@ -326,12 +348,18 @@ function MetricsView({
   }, [previous]);
   const previousBounds = previous ? windowBounds(previous.data.window) : null;
   const comparison =
-    previousBounds?.since && previousBounds.until && bounds.since && bounds.until
+    previousValues &&
+    previousBounds?.since &&
+    previousBounds.until &&
+    bounds.since &&
+    bounds.until
       ? {
           label: `vs prior ${Math.round(
             (bounds.until.getTime() + 1 - bounds.since.getTime()) / DAY_MS,
           )} d`,
           span: formatPeriod(previousBounds.since, previousBounds.until),
+          title:
+            "Each period is attributed with the same rule as its totals: a conversation active in both periods counts in each.",
         }
       : null;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
@@ -366,8 +394,9 @@ function MetricsView({
         period={periodLabel}
         previous={previousValues}
         tokensHelp="Provider counters · not billing data"
-        tokensPerTurnLabel="Median additive tokens / turn"
+        tokensPerTurnTitle="Median of additive token counters per closed turn"
         trend={trend}
+        trendNote={trendNote}
         values={{
           activeDays: metrics.activeDays,
           activeMs: metrics.activeMs,
@@ -389,11 +418,11 @@ function MetricsView({
       <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
         <ActivityCatalog catalog={catalog} currency={currency} />
         <CostBreakdown
+          basis={costBasis(data.meta.pricing)}
           currency={currency}
           dimensions={["provider", "project", "model"]}
           rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
         />
-        <p className="filter-note">{costBasis(data.meta.pricing)}</p>
       </Section>
     ),
     tools: (
@@ -548,12 +577,7 @@ function Cohorts({
         </select>
       </label>
       {rows.length ? (
-        <section
-          className="table-scroll"
-          aria-label="Scrollable cohort comparison"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion label="Scrollable cohort comparison">
           <table>
             <caption className="sr-only">Cohort metric comparison</caption>
             <thead>
@@ -577,7 +601,7 @@ function Cohorts({
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
       ) : (
         <p className="empty">No cohort has enough data for this selection.</p>
       )}
@@ -595,6 +619,7 @@ function ConversationExplorer({
   const [page, setPage] = useState<ConversationPage | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -603,6 +628,7 @@ function ConversationExplorer({
       setPending(true);
       setError("");
       setDetail(null);
+      setSelected(null);
       try {
         const result = await postReporting<ConversationPage>("conversations", {
           cursor: nextCursor,
@@ -635,6 +661,7 @@ function ConversationExplorer({
   async function showDetail(conversation: ConversationSummary) {
     setPending(true);
     setError("");
+    setSelected(conversation.conversationRef);
     try {
       setDetail(
         await postReporting<ConversationDetail>("conversation", {
@@ -666,11 +693,9 @@ function ConversationExplorer({
       ) : null}
       {page?.items.length ? (
         <>
-          <section
-            className="table-scroll conversation-table"
-            aria-label="Scrollable conversation page"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-            tabIndex={0}
+          <ScrollRegion
+            className="conversation-table"
+            label="Scrollable conversation page"
           >
             <table>
               <caption className="sr-only">Conversation page</caption>
@@ -691,16 +716,13 @@ function ConversationExplorer({
               </thead>
               <tbody>
                 {page.items.map((conversation) => (
-                  <tr key={conversation.conversationRef}>
-                    <td>
-                      {conversation.startedAt ? (
-                        <time dateTime={conversation.startedAt}>
-                          {formatTimestamp(conversation.startedAt)}
-                        </time>
-                      ) : (
-                        "Unknown"
-                      )}
-                    </td>
+                  <tr
+                    aria-current={
+                      selected === conversation.conversationRef ? "true" : undefined
+                    }
+                    key={conversation.conversationRef}
+                  >
+                    <td>{started(conversation.startedAt)}</td>
                     <td>{conversation.provider}</td>
                     <td>{conversation.machine}</td>
                     <td>{conversation.project}</td>
@@ -721,41 +743,27 @@ function ConversationExplorer({
                 ))}
               </tbody>
             </table>
-          </section>
-          <div className="conversation-cards">
-            {page.items.map((conversation) => (
-              <article className="conversation-card" key={conversation.conversationRef}>
-                <div>
-                  <strong>{conversation.project}</strong>
-                  <span>
-                    {conversation.provider} · {conversation.machine}
-                  </span>
-                  <span>{conversation.models.join(", ") || "Unknown model"}</span>
-                </div>
-                <dl>
-                  <div>
-                    <dt>Turns</dt>
-                    <dd>{number(conversation.turns)}</dd>
-                  </div>
-                  <div>
-                    <dt>Tokens</dt>
-                    <dd>{short(conversation.total_tokens)}</dd>
-                  </div>
-                  <div>
-                    <dt>Est. cost</dt>
-                    <dd>{formatConversationCost(conversation, currency)}</dd>
-                  </div>
-                </dl>
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() => void showDetail(conversation)}
-                >
-                  Inspect
-                </button>
-              </article>
-            ))}
-          </div>
+          </ScrollRegion>
+          <ConversationCards
+            items={page.items.map((conversation) => ({
+              cost: formatConversationCost(conversation, currency),
+              id: conversation.conversationRef,
+              machine: conversation.machine,
+              models: conversation.models.join(", ") || "Unknown model",
+              project: conversation.project,
+              provider: conversation.provider,
+              selected: selected === conversation.conversationRef,
+              started: started(conversation.startedAt),
+              tokens: short(conversation.total_tokens),
+              turns: number(conversation.turns),
+            }))}
+            onInspect={(id) => {
+              const conversation = page.items.find(
+                (item) => item.conversationRef === id,
+              );
+              if (conversation) void showDetail(conversation);
+            }}
+          />
         </>
       ) : pending ? (
         <p className="empty">Loading conversations…</p>
@@ -788,6 +796,10 @@ function ConversationExplorer({
   );
 }
 
+function started(value: string | null | undefined) {
+  return value ? <time dateTime={value}>{formatTimestamp(value)}</time> : "Unknown";
+}
+
 function ConversationDetailView({
   currency,
   detail,
@@ -810,7 +822,7 @@ function ConversationDetailView({
         <Metric label="Turns" value={number(detail.turns.length)} />
         <Metric label="Model calls" value={number(detail.modelCalls.length)} />
         <Metric label="Tool calls" value={number(detail.toolCalls.length)} />
-        <Metric label="Context p95" value={formatPercent(p95)} />
+        <Metric label="Context p95" value={p95 === null ? "n/a" : formatPercent(p95)} />
         <Metric
           label="Est. cost"
           value={formatConversationCost(detail.conversation, currency)}
@@ -833,7 +845,8 @@ export function DashboardClient() {
   );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  // Null until mounted: the stored choice, else the system preference, decides.
+  const [theme, setTheme] = useState<"dark" | "light" | null>(null);
   const [exportProfile, setExportProfile] = useState<"detailed" | "share-safe">(
     "detailed",
   );
@@ -873,8 +886,7 @@ export function DashboardClient() {
     if (requested === "custom") {
       setCustom({ from: parameters.get("from") ?? "", to: parameters.get("to") ?? "" });
     }
-    const storedTheme = window.localStorage.getItem("cli-consumption-theme");
-    if (storedTheme === "light") setTheme("light");
+    setTheme(initialTheme());
   }, []);
 
   useEffect(() => {
@@ -1007,9 +1019,19 @@ export function DashboardClient() {
   }
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem("cli-consumption-theme", theme);
+    if (theme) document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    try {
+      // Only an explicit choice is stored; otherwise the system preference applies.
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Storage can be unavailable (private mode); the choice lasts for this page.
+    }
+  }
 
   useEffect(() => {
     const parameters = new URLSearchParams();
@@ -1030,24 +1052,25 @@ export function DashboardClient() {
     const controller = new AbortController();
     setLoading(true);
     setError("");
+    setPreviousData(null);
     const prior = previousWindow(query);
-    // The equally long previous window only feeds the headline deltas: a failed
-    // or rejected comparison request hides the deltas instead of the dashboard.
-    const previousRequest = prior
-      ? postReporting<DashboardDatasetResponse>(
+    // The current selection renders first. The equally long previous window only
+    // feeds the headline deltas and arrives later: a failed or rejected comparison
+    // hides the deltas instead of the dashboard, and an aborted one is ignored.
+    void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
+      .then((payload) => {
+        setData(payload);
+        setRenderedQuery(structuredClone(query));
+        if (!prior) return;
+        void postReporting<DashboardDatasetResponse>(
           "dashboard",
           prior,
           controller.signal,
-        ).catch(() => null)
-      : Promise.resolve(null);
-    void Promise.all([
-      postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal),
-      previousRequest,
-    ])
-      .then(([payload, previousPayload]) => {
-        setData(payload);
-        setPreviousData(previousPayload);
-        setRenderedQuery(structuredClone(query));
+        )
+          .then((previousPayload) => {
+            if (!controller.signal.aborted) setPreviousData(previousPayload);
+          })
+          .catch(() => undefined);
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
@@ -1105,7 +1128,7 @@ export function DashboardClient() {
     setExportSnapshot({
       layout: structuredClone(editingLayout ? layoutHistory.present : layoutBaseline),
       query: { ...structuredClone(renderedQuery), profile: exportProfile },
-      theme,
+      theme: theme ?? "dark",
       version: 1,
     });
   }
@@ -1173,16 +1196,16 @@ export function DashboardClient() {
           {!editingLayout ? (
             <button
               aria-busy={layoutLoading}
+              aria-label="Edit dashboard"
               className="secondary"
               disabled={layoutLoading}
               type="button"
               onClick={() => {
                 dispatchLayout({ layout: layoutBaseline, type: "replace" });
                 setEditingLayout(true);
-                setLayoutNotice("Edit mode enabled.");
               }}
             >
-              Edit dashboard
+              Edit<span className="wide-only"> dashboard</span>
             </button>
           ) : null}
           <label className="inline-control">
@@ -1200,19 +1223,28 @@ export function DashboardClient() {
           </label>
           <button
             ref={exportButtonRef}
+            aria-label={exporting ? undefined : "Export offline"}
             className="secondary"
             disabled={exporting || layoutLoading || loading || !layoutEtag}
             type="button"
             onClick={prepareOfflineExport}
           >
-            {exporting ? "Exporting…" : "Export offline"}
+            {exporting ? (
+              "Exporting…"
+            ) : (
+              <>
+                Export<span className="wide-only"> offline</span>
+              </>
+            )}
           </button>
           <button
+            aria-label={theme === "light" ? "Dark theme" : "Light theme"}
             className="secondary"
             type="button"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            onClick={toggleTheme}
           >
-            {theme === "dark" ? "Light theme" : "Dark theme"}
+            {theme === "light" ? "Dark" : "Light"}
+            <span className="wide-only"> theme</span>
           </button>
           <button className="secondary" type="button" onClick={() => void signOut()}>
             Sign out
@@ -1395,9 +1427,12 @@ export function DashboardClient() {
         </section>
       ) : null}
       {loading ? (
-        <p className="callout" role="status">
-          Loading the bounded selection…
-        </p>
+        <div className="dashboard-skeleton" role="status">
+          <span className="sr-only">Loading the bounded selection…</span>
+          <div aria-hidden="true" className="skeleton skeleton-band" />
+          <div aria-hidden="true" className="skeleton skeleton-panel" />
+          <div aria-hidden="true" className="skeleton skeleton-panel" />
+        </div>
       ) : null}
       {!loading && data && slice ? (
         slice.conversations.length ? (

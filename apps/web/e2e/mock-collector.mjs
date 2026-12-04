@@ -6,12 +6,26 @@ import { createServer } from "node:http";
 const demoMode = process.env.MOCK_COLLECTOR_DATASET === "demo";
 const port = Number(process.env.MOCK_COLLECTOR_PORT ?? 4311);
 
-const layout = JSON.parse(
-  readFileSync(
-    new URL("../../../tests/fixtures/dashboard_layout_v1_custom.json", import.meta.url),
-    "utf8",
-  ),
-);
+// Screenshots show the product's default layout; e2e assertions use a custom one.
+const layout = demoMode
+  ? JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../tests/fixtures/dashboard_layout_v1_contract.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ).default
+  : JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../tests/fixtures/dashboard_layout_v1_custom.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
 let savedLayout = structuredClone(layout);
 let layoutRevision = 0;
 let failNextLayoutMutation = false;

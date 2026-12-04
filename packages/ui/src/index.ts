@@ -99,6 +99,10 @@ export function costHelp(summary: { unpricedCalls: number }): string {
 export const INSIGHTS_LABEL =
   "Correlations from content-free metadata · not a measure of quality, productivity, or billing";
 
+/** How an insight signal reads: a measured zero when the adapter reports it, else n/a. */
+export const SIGNAL_RULE =
+  "A signal the adapter reports reads 0 when nothing happened; one it does not report reads n/a.";
+
 /** Format an insight fraction as a percentage; null is unavailable, never zero. */
 export function formatInsightRatio(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)
@@ -108,14 +112,15 @@ export function formatInsightRatio(value: number | null | undefined): string {
 
 /** A period-over-period change, or null when no comparable previous value exists. */
 export interface PeriodChange {
-  direction: "up" | "down" | "flat" | "new";
+  direction: "up" | "down" | "flat";
   text: string;
 }
 
 /**
- * Describe a change against the previous period of equal length. Direction is
- * shown neutrally: more usage is neither good nor bad. A missing previous value is
- * unavailable (null), never a zero baseline.
+ * Describe a change against the previous period of equal length, with the same
+ * semantics as analytics `compareMetric`: a missing or zero previous value has no
+ * comparable baseline, so no change is shown (never "new" or "+∞"). Direction is
+ * neutral: more usage is neither good nor bad.
  */
 export function periodChange(
   current: number | null | undefined,
@@ -128,15 +133,10 @@ export function periodChange(
     previous === undefined ||
     !Number.isFinite(current) ||
     !Number.isFinite(previous) ||
-    previous < 0 ||
+    previous <= 0 ||
     current < 0
   )
     return null;
-  if (previous === 0) {
-    return current === 0
-      ? { direction: "flat", text: "±0%" }
-      : { direction: "new", text: "new" };
-  }
   const change = (100 * (current - previous)) / previous;
   const magnitude = Math.abs(change);
   const rounded =
@@ -149,12 +149,24 @@ export function periodChange(
 
 const DAY_MS = 86_400_000;
 
+/** Fixed three-letter months, so every axis reads "Sep" whatever the ICU version. */
+export const MONTH_ABBREVIATIONS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 function utcDay(value: Date): string {
-  return value.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+  return `${value.getUTCDate()} ${MONTH_ABBREVIATIONS[value.getUTCMonth()]}`;
 }
 
 /** Format an inclusive UTC period such as "3 Aug – 23 Aug 2026 · 21 d". */
@@ -184,12 +196,35 @@ export function formatDay(date: string): string {
   return Number.isNaN(parsed.getTime()) ? date : utcDay(parsed);
 }
 
-/** A conversation start as "2026-08-06 09:00 UTC"; unparsable input is shown as is. */
-export function formatTimestamp(value: string | null | undefined): string {
+/**
+ * A conversation start in the viewer's time zone, as "2026-08-06 11:00 CEST".
+ * `dateOnly` shows the UTC day alone for share-safe data, whose timestamps are
+ * rounded to UTC midnight, so no invented "00:00" is printed. Unparsable input is
+ * shown as is.
+ */
+export function formatTimestamp(
+  value: string | null | undefined,
+  options: { dateOnly?: boolean; timeZone?: string } = {},
+): string {
   if (!value) return "Unknown";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return `${parsed.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  if (options.dateOnly) return parsed.toISOString().slice(0, 10);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+      minute: "2-digit",
+      month: "2-digit",
+      timeZone: options.timeZone,
+      timeZoneName: "short",
+      year: "numeric",
+    })
+      .formatToParts(parsed)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.timeZoneName}`;
 }
 
 /** True for the placeholders that mean "no measurement" rather than a value. */

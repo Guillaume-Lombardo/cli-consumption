@@ -35,11 +35,14 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     .locator('[data-widget-type="headline-metrics"] .metric-card')
     .filter({ hasText: "Est. cost" });
   await expect(costMetric).toContainText("$0.01");
-  await expect(costMetric).toContainText("not an invoice");
+  await expect(costMetric).toHaveAttribute("title", /not an invoice/);
+  // One cost basis note: a visible label whose title names the pricing version.
   await expect(
-    page.getByText(
-      "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
-    ),
+    page
+      .getByTitle(
+        "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
+      )
+      .first(),
   ).toBeVisible();
   const layoutWidgets = page.locator("[data-widget-type]");
   await expect(layoutWidgets).toHaveCount(13);
@@ -259,7 +262,10 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   let exported = "";
   for await (const chunk of stream) exported += chunk.toString();
   expect(exported).toContain('data-profile="share-safe"');
-  expect(exported).toContain('data-theme="dark"');
+  // The snapshot keeps the theme on screen, which follows the system until chosen.
+  const shownTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  expect(["dark", "light"]).toContain(shownTheme);
+  expect(exported).toContain(`data-theme="${shownTheme}"`);
   expect(exported).toContain('data-widget-count="10"');
   expect(exported).toContain("project-a offline export");
   expect(exported).not.toContain("e2e-export-token");

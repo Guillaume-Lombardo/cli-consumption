@@ -127,6 +127,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
   window.localStorage.clear();
+  delete document.documentElement.dataset.theme;
 });
 
 describe("persistent dashboard", () => {
@@ -320,6 +321,95 @@ describe("persistent dashboard", () => {
     expect(screen.queryByRole("complementary", { name: "Widget catalog" })).toBeNull();
   });
 
+  it("compares only with a previous window that has conversations", async () => {
+    let dashboardRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) {
+        dashboardRequests += 1;
+        // The current window is requested first; the previous one is empty.
+        if (dashboardRequests === 1) return Response.json(dataset());
+        return Response.json({
+          ...dataset(),
+          contextSamples: [],
+          conversations: [],
+          modelCalls: [],
+          toolCalls: [],
+          turnSettings: [],
+          turns: [],
+        });
+      }
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const { container } = render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    await waitFor(() => expect(dashboardRequests).toBe(2));
+    expect(container.querySelector(".metric-delta")).toBeNull();
+    expect(screen.queryByText(/^compared with/)).toBeNull();
+    expect(container.textContent).not.toContain("new");
+  });
+
+  it("renders the selection before its comparison and explains the attribution", async () => {
+    let releasePrevious: (() => void) | undefined;
+    let dashboardRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) {
+        dashboardRequests += 1;
+        if (dashboardRequests === 1) return Response.json(dataset());
+        await new Promise<void>((resolve) => {
+          releasePrevious = resolve;
+        });
+        return Response.json(dataset());
+      }
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const { container } = render(<DashboardClient />);
+    // The current selection is on screen while the previous window is pending.
+    await screen.findByRole("heading", { name: "Activity" });
+    expect(container.querySelector(".metric-delta")).toBeNull();
+    await waitFor(() => expect(releasePrevious).toBeDefined());
+    releasePrevious?.();
+    await waitFor(() =>
+      expect(container.querySelectorAll(".metric-delta").length).toBeGreaterThan(0),
+    );
+    expect(screen.getByText(/^compared with/)).toHaveAttribute(
+      "title",
+      expect.stringContaining("counts in each"),
+    );
+  });
+
+  it("follows the system theme until a theme is chosen", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        addEventListener: vi.fn(),
+        matches: query === "(prefers-color-scheme: light)",
+        media: query,
+        removeEventListener: vi.fn(),
+      })),
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) return Response.json(dataset());
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(window.localStorage.getItem("cli-consumption-theme")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Dark theme" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("cli-consumption-theme")).toBe("dark");
+  });
+
   it("shows labelled cost estimates and never renders unpriced calls as zero", async () => {
     const priced = dataset();
     priced.meta.pricing = {
@@ -369,13 +459,19 @@ describe("persistent dashboard", () => {
     const headline = (await screen.findAllByText("Est. cost"))
       .map((node) => node.closest(".metric-card"))
       .find(Boolean);
-    expect(headline).toHaveTextContent("$0.50 (partial)");
-    expect(headline).toHaveTextContent("1 unpriced call excluded, not counted as zero");
+    // The figure stays a figure; its status is a short marker, the sentence a title.
+    expect(headline?.querySelector("strong")).toHaveTextContent(/^\$0\.50$/);
+    expect(headline).toHaveTextContent("partial · 1 unpriced");
+    expect(headline?.getAttribute("title")).toContain(
+      "1 unpriced call excluded, not counted as zero",
+    );
+    // One cost basis note, carried by the cost breakdown label.
     expect(
-      screen.getByText(
+      screen.getAllByTitle(
         "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
-      ),
-    ).toBeInTheDocument();
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("Filters stay out of the URL.")).toBeNull();
     expect(
       screen.getAllByText("Estimate at public API list prices · not an invoice").length,
     ).toBeGreaterThan(0);

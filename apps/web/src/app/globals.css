@@ -64,7 +64,7 @@
 
 .login-form input {
   background: var(--raised);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--control-border);
   border-radius: 2px;
   color: var(--ink);
   font: inherit;
@@ -104,16 +104,6 @@
 
 .metric-skeleton {
   height: 4rem;
-}
-
-@keyframes pulse {
-  from {
-    opacity: 0.45;
-  }
-
-  to {
-    opacity: 0.9;
-  }
 }
 
 /* Layout editor. */
@@ -186,7 +176,42 @@
 }
 
 .widget-preview button {
+  font-size: 0.6875rem;
   justify-self: start;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.55rem;
+}
+
+/* The catalog stays folded until asked for; Save layout is the only primary action. */
+.widget-palette summary {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  width: auto;
+}
+
+.widget-palette h2 {
+  color: var(--ink);
+  display: inline;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.widget-palette summary span {
+  color: var(--muted);
+}
+
+.widget-palette summary::before {
+  color: var(--accent-ink);
+  content: "+";
+  font-weight: 700;
+}
+
+.widget-palette details[open] > summary::before {
+  content: "−";
 }
 
 .widget-editor-controls {
@@ -287,18 +312,9 @@
   z-index: 10;
 }
 
-.conversation-cards {
-  display: none;
-}
-
 .explorer td button {
   min-height: 1.9rem;
   padding: 0.2rem 0.6rem;
-}
-
-.conversation-card button {
-  position: relative;
-  z-index: 2;
 }
 
 .pagination {
@@ -325,52 +341,6 @@
 
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .conversation-table {
-    display: none;
-  }
-
-  .conversation-cards {
-    display: grid;
-  }
-
-  .conversation-card {
-    border-bottom: 1px solid var(--line);
-    display: grid;
-    gap: 0.6rem;
-    padding: 0.75rem 0;
-  }
-
-  .conversation-card > div:first-child {
-    display: grid;
-    gap: 0.2rem;
-  }
-
-  .conversation-card span,
-  .conversation-card dt {
-    color: var(--muted);
-    font-size: 0.6875rem;
-  }
-
-  .conversation-card dl {
-    display: flex;
-    gap: 1.5rem;
-    margin: 0;
-  }
-
-  .conversation-card dl div {
-    display: grid;
-  }
-
-  .conversation-card dd {
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    margin: 0;
-  }
-
-  .conversation-card button {
-    justify-self: start;
   }
 }
 

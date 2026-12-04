@@ -66,11 +66,17 @@ describe("activity catalog", () => {
     // series table keeps every day.
     const seriesDays = container.querySelectorAll<HTMLElement>(".token-series-day");
     expect(seriesDays).toHaveLength(1);
-    expect(seriesDays[0]).toHaveStyle({ height: "100%" });
+    expect(seriesDays[0]?.getAttribute("style")).toContain("max(2px, 100%)");
     expect(seriesDays[0]?.children.length).toBeGreaterThan(0);
+    // A single drawn day gets a single axis label.
     expect(
-      container.querySelector(".token-series-panel .trend-axis"),
-    ).toHaveTextContent("26 Aug26 Aug");
+      container.querySelector(".token-series-panel .trend-axis")?.textContent,
+    ).toBe("26 Aug");
+    // The series is split by provider by default.
+    expect(screen.getByLabelText("Token series breakdown")).toHaveValue("provider");
+    expect(
+      screen.getByText("Latest weeks shown · scroll left for earlier"),
+    ).toHaveClass("calendar-hint");
     const focused = container.querySelector<HTMLButtonElement>(
       '.activity-cell[tabindex="0"]',
     );

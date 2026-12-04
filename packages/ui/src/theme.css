@@ -1,8 +1,8 @@
 /*
  * Shared dashboard identity for the persistent (Next.js) and offline renderers.
  * "Meter readout": one variable monospace family, warm black / ledger paper, a single
- * sodium-amber signal, hairline rules instead of cards. Categorical series colours
- * were validated for CVD separation and contrast against both surfaces.
+ * sodium-amber signal, hairline rules instead of cards. Every text and control pair
+ * is measured by `npm run check:contrast` (tools/check-contrast.mjs) in both themes.
  */
 :root {
   color-scheme: dark;
@@ -13,9 +13,11 @@
   --muted: #a49e8c;
   --line: #2c2b25;
   --rule: #4a473d;
+  --control-border: #77725f;
   --accent: #ffb000;
   --accent-ink: #ffb000;
   --on-accent: #17120a;
+  --button-bg: var(--accent);
   --danger: #ff8a7a;
   --focus: #ffb000;
   --zero: #3a382f;
@@ -25,10 +27,16 @@
   --series-3: #e2648f;
   --series-4: #6fa62a;
   --series-5: #6f6a5e;
-  --series-text-0: #11110e;
-  --series-text-1: #11110e;
-  --series-text-2: #11110e;
-  --series-text-3: #11110e;
+  /* Token mix: amber and ink only (solid, solid, tint, outline). */
+  --mix-0: var(--accent);
+  --mix-text-0: #17120a;
+  --mix-1: var(--muted);
+  --mix-text-1: #11110e;
+  --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --mix-ring-2: var(--accent);
+  --mix-text-2: var(--ink);
+  --mix-ring-3: var(--ink);
+  --mix-text-3: var(--ink);
   --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
   --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
   --heat-3: color-mix(in srgb, var(--accent) 70%, var(--sunken));
@@ -53,9 +61,11 @@
   --muted: #5c574a;
   --line: #d8d0bf;
   --rule: #a79f8c;
+  --control-border: #857e6c;
   --accent: #c27400;
   --accent-ink: #8f5400;
   --on-accent: #fffaf0;
+  --button-bg: var(--accent-ink);
   --danger: #a3261d;
   --focus: #8f5400;
   --zero: #cfc7b4;
@@ -65,14 +75,60 @@
   --series-3: #c8467a;
   --series-4: #5f8a1c;
   --series-5: #8c8576;
-  --series-text-0: #1a1813;
-  --series-text-1: #ffffff;
-  --series-text-2: #ffffff;
-  --series-text-3: #ffffff;
+  --mix-0: var(--accent);
+  --mix-text-0: #1a1813;
+  --mix-1: var(--ink);
+  --mix-text-1: #fbf8f1;
+  --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --mix-ring-2: var(--accent-ink);
+  --mix-text-2: var(--ink);
+  --mix-ring-3: var(--ink);
+  --mix-text-3: var(--ink);
   --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
   --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
   --heat-3: color-mix(in srgb, var(--accent) 72%, var(--sunken));
   --heat-4: var(--accent);
+}
+
+/* Without a stored choice the system preference applies (the same tokens). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f4efe4;
+    --raised: #fbf8f1;
+    --sunken: #ebe5d7;
+    --ink: #1a1813;
+    --muted: #5c574a;
+    --line: #d8d0bf;
+    --rule: #a79f8c;
+    --control-border: #857e6c;
+    --accent: #c27400;
+    --accent-ink: #8f5400;
+    --on-accent: #fffaf0;
+    --button-bg: var(--accent-ink);
+    --danger: #a3261d;
+    --focus: #8f5400;
+    --zero: #cfc7b4;
+    --series-0: #c27400;
+    --series-1: #008c82;
+    --series-2: #6a54d4;
+    --series-3: #c8467a;
+    --series-4: #5f8a1c;
+    --series-5: #8c8576;
+    --mix-0: var(--accent);
+    --mix-text-0: #1a1813;
+    --mix-1: var(--ink);
+    --mix-text-1: #fbf8f1;
+    --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+    --mix-ring-2: var(--accent-ink);
+    --mix-text-2: var(--ink);
+    --mix-ring-3: var(--ink);
+    --mix-text-3: var(--ink);
+    --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
+    --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
+    --heat-3: color-mix(in srgb, var(--accent) 72%, var(--sunken));
+    --heat-4: var(--accent);
+  }
 }
 
 * {
@@ -117,14 +173,14 @@ a {
 }
 
 ::selection {
-  background: var(--accent);
+  background: var(--button-bg);
   color: var(--on-accent);
 }
 
 /* Controls: square, hairline, no shadow. */
 button {
-  background: var(--accent);
-  border: 1px solid var(--accent);
+  background: var(--button-bg);
+  border: 1px solid var(--button-bg);
   border-radius: 2px;
   color: var(--on-accent);
   cursor: pointer;
@@ -135,14 +191,9 @@ button {
   padding: 0.45rem 0.8rem;
 }
 
-:root[data-theme="light"] button:not(.secondary, .activity-cell) {
-  background: var(--accent-ink);
-  border-color: var(--accent-ink);
-}
-
 button.secondary {
   background: transparent;
-  border-color: var(--line);
+  border-color: var(--control-border);
   color: var(--ink);
 }
 
@@ -163,7 +214,7 @@ input,
 select {
   appearance: none;
   background-color: var(--raised);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 2px;
   color: var(--ink);
   font-size: 0.75rem;
@@ -183,7 +234,7 @@ select {
 
 input:hover,
 select:hover {
-  border-color: var(--rule);
+  border-color: var(--ink);
 }
 
 :focus-visible {
@@ -194,7 +245,7 @@ select:hover {
 label {
   color: var(--muted);
   display: grid;
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   gap: 0.3rem;
   letter-spacing: 0.1em;
@@ -265,7 +316,7 @@ label {
 .privacy-badge {
   border: 1px solid var(--accent-ink);
   color: var(--accent-ink);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   padding: 0.15rem 0.45rem;
@@ -327,10 +378,14 @@ label {
 }
 
 .dashboard-layout-widget {
-  counter-increment: widget;
   grid-column: var(--layout-column) / span var(--layout-width);
   grid-row: var(--layout-row) / span var(--layout-height);
   min-width: 0;
+}
+
+/* Only widgets with a section head take a number, so the first one reads 01. */
+.dashboard-layout-widget:has(.panel-head) {
+  counter-increment: widget;
 }
 
 .dashboard-widget-content,
@@ -393,7 +448,7 @@ label {
 
 .metric-card > span {
   color: var(--muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -421,7 +476,15 @@ label {
 
 .metric-hero {
   align-content: end;
-  gap: 0.35rem;
+  align-items: baseline;
+  column-gap: 0.85rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 0.35rem;
+}
+
+.metric-hero > span,
+.metric-hero > p {
+  grid-column: 1 / -1;
 }
 
 .metric-hero > span {
@@ -464,8 +527,8 @@ label {
 }
 
 .metric-delta b {
-  color: var(--accent-ink);
-  font-size: 0.6rem;
+  color: var(--ink);
+  font-size: 0.6875rem;
 }
 
 .metric-delta span {
@@ -473,9 +536,18 @@ label {
   font-weight: 400;
 }
 
-.metric-delta[data-direction="flat"] b,
-.metric-delta[data-direction="new"] b {
+.metric-delta[data-direction="flat"] b {
   color: var(--muted);
+}
+
+/* The change sits beside the hero figure, bold enough to read at a glance. */
+.metric-hero > .metric-delta {
+  font-size: 1.0625rem;
+  font-weight: 750;
+}
+
+.metric-hero > .metric-delta b {
+  font-size: 0.875rem;
 }
 
 /* Readout rows: label, dotted leader, value. */
@@ -494,7 +566,7 @@ label {
   align-items: baseline;
   display: flex;
   flex: 1 1 0;
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   gap: 0.5rem;
   min-width: 0;
 }
@@ -527,19 +599,48 @@ label {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-/* Trend columns. */
+/* Trend columns: a fine and a coarse rendering; the container picks one. */
 .trend {
+  container-type: inline-size;
   display: grid;
-  gap: 0.4rem;
-  grid-template-rows: auto 1fr auto;
   margin: 0;
   min-height: 10rem;
   min-width: 0;
 }
 
+.trend-variant {
+  display: grid;
+  gap: 0.4rem;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+}
+
+.trend-variant[data-density="coarse"] {
+  display: none;
+}
+
+@container (max-width: 30rem) {
+  .trend-variant[data-density="fine"]:has(~ .trend-variant[data-density="coarse"]) {
+    display: none;
+  }
+
+  .trend-variant[data-density="coarse"] {
+    display: grid;
+  }
+}
+
+.trend-caption {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
 .trend figcaption {
   color: var(--muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -549,6 +650,7 @@ label {
 .trend-plot {
   align-items: end;
   border-bottom: 1px solid var(--rule);
+  isolation: isolate;
   column-gap: clamp(1px, calc(24px / var(--trend-count, 30)), 4px);
   display: grid;
   grid-template-columns: repeat(var(--trend-count, 30), minmax(0, 1fr));
@@ -556,6 +658,15 @@ label {
   height: 9.75rem;
   padding-top: 2.25rem;
   position: relative;
+}
+
+/* A dotted rule at the peak height gives the columns a reference. */
+.trend-plot::before {
+  border-top: 1px dotted var(--rule);
+  content: "";
+  inset: 2.25rem 0 auto;
+  position: absolute;
+  z-index: -1;
 }
 
 .trend-col {
@@ -589,7 +700,7 @@ label {
 
 .trend-peak small {
   color: var(--muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 400;
 }
 
@@ -606,8 +717,17 @@ label {
 .trend-axis {
   color: var(--muted);
   display: flex;
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   justify-content: space-between;
+  min-height: 1.1em;
+  position: relative;
+  white-space: nowrap;
+}
+
+.trend-axis-middle {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
 }
 
 .trend-empty {
@@ -662,7 +782,7 @@ label {
 .detail-card h3,
 .detail-card h4 {
   color: var(--muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.1em;
   margin: 0 0 0.6rem;
@@ -728,11 +848,29 @@ label {
   min-width: 2px;
 }
 
-/* Activity catalog. */
+/* Activity catalog: calendar, then series; side by side when the panel is wide. */
 .chart-catalog {
+  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem 3rem;
+  min-width: 0;
+}
+
+.catalog-calendar,
+.catalog-series {
+  align-content: start;
   display: grid;
   gap: 1.25rem;
   min-width: 0;
+}
+
+.catalog-calendar {
+  flex: 5 1 38rem;
+}
+
+.catalog-series {
+  flex: 4 1 30rem;
 }
 
 .activity-summary,
@@ -771,7 +909,19 @@ label {
 .calendar-scroll {
   max-width: 100%;
   overflow-x: auto;
-  padding: 2px;
+  /* Room on the right for the last month label. */
+  padding: 2px 1.75rem 2px 2px;
+}
+
+.calendar-hint {
+  color: var(--muted);
+  display: none;
+  font-size: 0.6875rem;
+  margin: -0.75rem 0 0;
+}
+
+.calendar-scroll[data-overflow-start] + .calendar-hint {
+  display: block;
 }
 
 .calendar-scroll:focus-visible {
@@ -799,7 +949,7 @@ label {
 .activity-axis {
   color: var(--muted);
   display: grid;
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   grid-template-rows: repeat(7, 11px);
   line-height: 11px;
   min-width: 2.25rem;
@@ -810,7 +960,7 @@ label {
   color: var(--muted);
   column-gap: 3px;
   display: grid;
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   grid-template-columns: repeat(52, minmax(8px, 1fr));
   margin-bottom: 0.25rem;
   margin-left: 2.25rem;
@@ -919,7 +1069,7 @@ label {
 }
 
 .token-series-panel .activity-legend i,
-.token-legend i {
+.activity-legend.token-legend i {
   border-radius: 1px;
   display: inline-block;
   height: 9px;
@@ -929,22 +1079,24 @@ label {
   width: 9px;
 }
 
+/* Same equal tracks as the trend, so columns and axis labels line up. */
 .token-series {
   align-items: end;
   border-bottom: 1px solid var(--rule);
-  display: flex;
-  gap: 1px;
+  column-gap: clamp(1px, calc(24px / var(--series-count, 30)), 4px);
+  display: grid;
+  grid-template-columns: repeat(var(--series-count, 30), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   height: 7rem;
   overflow: hidden;
 }
 
 .token-series-day {
   display: flex;
-  flex: 1 1 1px;
-  max-width: 1.5rem;
   flex-direction: column-reverse;
   gap: 1px;
-  min-width: 1px;
+  justify-self: center;
+  width: min(100%, 1.5rem);
 }
 
 .token-series-day > i {
@@ -952,35 +1104,23 @@ label {
 }
 
 .series-color-0,
-.token-segment-0,
-.activity-legend .series-color-0,
-.activity-legend .token-segment-0 {
+.activity-legend .series-color-0 {
   background: var(--series-0);
-  color: var(--series-text-0);
 }
 
 .series-color-1,
-.token-segment-1,
-.activity-legend .series-color-1,
-.activity-legend .token-segment-1 {
+.activity-legend .series-color-1 {
   background: var(--series-1);
-  color: var(--series-text-1);
 }
 
 .series-color-2,
-.token-segment-2,
-.activity-legend .series-color-2,
-.activity-legend .token-segment-2 {
+.activity-legend .series-color-2 {
   background: var(--series-2);
-  color: var(--series-text-2);
 }
 
 .series-color-3,
-.token-segment-3,
-.activity-legend .series-color-3,
-.activity-legend .token-segment-3 {
+.activity-legend .series-color-3 {
   background: var(--series-3);
-  color: var(--series-text-3);
 }
 
 .series-color-4,
@@ -991,6 +1131,33 @@ label {
 .series-color-5,
 .activity-legend .series-color-5 {
   background: var(--series-5);
+}
+
+/* Token mix fills: solid amber, solid neutral, amber tint, outline. */
+.token-segment-0,
+.token-legend .token-segment-0 {
+  background: var(--mix-0);
+  color: var(--mix-text-0);
+}
+
+.token-segment-1,
+.token-legend .token-segment-1 {
+  background: var(--mix-1);
+  color: var(--mix-text-1);
+}
+
+.token-segment-2,
+.token-legend .token-segment-2 {
+  background: var(--mix-2);
+  box-shadow: inset 0 0 0 1px var(--mix-ring-2);
+  color: var(--mix-text-2);
+}
+
+.token-segment-3,
+.token-legend .token-segment-3 {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--mix-ring-3);
+  color: var(--mix-text-3);
 }
 
 .token-composition {
@@ -1030,6 +1197,12 @@ label {
   margin-left: 0.35rem;
 }
 
+.token-share {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 0.3rem;
+}
+
 .catalog-rankings {
   display: grid;
   gap: 1.5rem;
@@ -1040,9 +1213,29 @@ label {
   margin: 0 0 0.6rem;
 }
 
-/* Tables: condensed, tabular figures, hairline rows. */
+/* Tables: condensed, tabular figures, hairline rows. A hairline shadow marks the
+   side that still has columns to scroll to. */
 .table-scroll {
   overflow-x: auto;
+}
+
+.table-scroll[data-overflow-start] {
+  box-shadow: inset 2px 0 0 var(--rule);
+}
+
+.table-scroll[data-overflow-end] {
+  box-shadow: inset -2px 0 0 var(--rule);
+}
+
+.table-scroll[data-overflow-start][data-overflow-end] {
+  box-shadow:
+    inset 2px 0 0 var(--rule),
+    inset -2px 0 0 var(--rule);
+}
+
+tr[aria-current] > * {
+  background: var(--raised);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 table {
@@ -1064,7 +1257,7 @@ td {
 thead th {
   border-bottom-color: var(--rule);
   color: var(--muted);
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1082,7 +1275,7 @@ tbody tr:hover > * {
 caption {
   caption-side: top;
   color: var(--muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 650;
   letter-spacing: 0.1em;
   padding-bottom: 0.4rem;
@@ -1154,12 +1347,36 @@ details[open] > summary {
 
 .usage-insights .mini-grid {
   column-gap: 3rem;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+}
+
+.insight-readouts .metric-card > span {
+  white-space: nowrap;
+}
+
+.insight-notes dl {
+  display: grid;
+  gap: 0.35rem 1.5rem;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0 0 0.6rem;
+}
+
+.insight-notes dt {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.insight-notes dd {
+  margin: 0;
+}
+
+.insight-notes p {
+  margin: 0.25rem 0 0;
 }
 
 .usage-insights .cost-breakdown {
   column-gap: 3rem;
-  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
   margin-top: 0.5rem;
   row-gap: 1.25rem;
 }
@@ -1219,6 +1436,90 @@ details[open] > summary {
   padding: 1rem 0 0;
 }
 
+.detail-card h4 {
+  margin-top: 1.5rem;
+}
+
+/* Explorer: a table on wide screens, one card per conversation on phones. */
+.conversation-cards {
+  display: none;
+}
+
+.conversation-card {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0;
+}
+
+.conversation-card[aria-current] {
+  border-left: 2px solid var(--accent);
+  padding-left: 0.6rem;
+}
+
+.conversation-card > div:first-child {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.conversation-card span,
+.conversation-card dt {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.conversation-card dl {
+  display: flex;
+  gap: 1.5rem;
+  margin: 0;
+}
+
+.conversation-card dl div {
+  display: grid;
+}
+
+.conversation-card dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin: 0;
+}
+
+.conversation-card button {
+  justify-self: start;
+  position: relative;
+  z-index: 2;
+}
+
+/* Loading: placeholders shaped like the band and two panels. */
+.dashboard-skeleton {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.dashboard-skeleton .skeleton {
+  animation: pulse 1.4s ease-in-out infinite alternate;
+  background: var(--sunken);
+  border-radius: 2px;
+}
+
+.skeleton-band {
+  height: 16rem;
+}
+
+.skeleton-panel {
+  height: 9rem;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 0.9;
+  }
+}
+
 footer,
 .dashboard-footer {
   border-top: 1px solid var(--line);
@@ -1250,10 +1551,6 @@ footer p {
 
 @media (max-width: 72rem) {
   .headline-readouts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .usage-insights .mini-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1302,6 +1599,19 @@ footer p {
   .catalog-rankings {
     grid-template-columns: 1fr;
   }
+
+  /* Narrow tables scroll sideways with the row label kept in view. */
+  .table-scroll td,
+  .table-scroll th {
+    white-space: nowrap;
+  }
+
+  .table-scroll tr > :first-child {
+    background: var(--bg);
+    left: 0;
+    position: sticky;
+    z-index: 1;
+  }
 }
 
 @media (max-width: 36rem) {
@@ -1321,8 +1631,31 @@ footer p {
     flex-wrap: wrap;
   }
 
+  /* Persistent actions shrink to a verb and wrap rather than hide a button. The
+     row is the containing block of its hidden label parts, so they never widen
+     the page. */
   .hero-actions {
     justify-content: flex-start;
+    max-width: 100%;
+    position: relative;
+  }
+
+  .hero-actions > * {
+    flex: 0 0 auto;
+  }
+
+  .hero-actions .inline-control > span {
+    display: none;
+  }
+
+  .wide-only {
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
   }
 
   .hero-intro {
@@ -1331,7 +1664,7 @@ footer p {
   }
 
   .eyebrow {
-    font-size: 0.625rem;
+    font-size: 0.6875rem;
   }
 
   .hero-actions button {
@@ -1365,9 +1698,25 @@ footer p {
   .bar {
     grid-template-columns: minmax(5rem, 1fr) minmax(3rem, 1fr) auto;
   }
+
+  .conversation-table {
+    display: none;
+  }
+
+  .conversation-cards {
+    display: grid;
+  }
+
+  .insight-notes dl {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .dashboard-skeleton .skeleton {
+    animation: none;
+  }
+
   *,
   *::before,
   *::after {

@@ -455,13 +455,17 @@ def snapshot_ingest(
 ) -> None:
     """Verify and ingest authenticated offline snapshot files.
 
-    Every file is verified before the first one is ingested, so a missing, altered,
-    or foreign part leaves the database untouched.
+    Every file, and every numbered set they form, is verified before the database
+    is opened, so a missing, altered, extra, or foreign part leaves it untouched.
+    Files are then read again one at a time and only their verified bytes are
+    ingested; a file changed in between stops the command, and a rerun is safe.
+    Unchanged partial snapshots record no ingestion run, like ``collect`` batches.
     """
     from cli_consumption.snapshot_files import (
         SnapshotFileError,
-        read_snapshot_file,
+        iter_verified_snapshots,
         snapshot_input_files,
+        verify_snapshot_inputs,
     )
 
     try:
@@ -470,19 +474,31 @@ def snapshot_ingest(
             for input_path in input_paths
             for path in snapshot_input_files(input_path)
         ]
-        for path in files:
-            read_snapshot_file(path, verification_key)
+        digests = verify_snapshot_inputs(files, verification_key)
     except (OSError, SnapshotFileError, SnapshotValidationError) as error:
         _abort_snapshot(
             getattr(error, "code", "snapshot_file_invalid"),
             json_output=json_output,
         )
     engine = _open_database(database)
-    results = []
+    results: list[dict[str, object]] = []
     try:
-        for path in files:
-            for snapshot in read_snapshot_file(path, verification_key):
-                results.append((snapshot, ingest_snapshot(engine, snapshot)))
+        for snapshot in iter_verified_snapshots(files, verification_key, digests):
+            result = ingest_snapshot(
+                engine, snapshot, record_unchanged=not snapshot.partial
+            )
+            # Only counters are kept, so memory does not grow with the file set.
+            results.append(
+                {
+                    "provider": snapshot.provider,
+                    "run_id": result.run_id,
+                    "received": result.received,
+                    "written": result.written,
+                    "skipped": result.skipped,
+                    "malformed": snapshot.malformed_records,
+                    "duplicates": snapshot.duplicate_conversations,
+                }
+            )
     except (OSError, SnapshotFileError, SnapshotValidationError) as error:
         _abort_snapshot(
             getattr(error, "code", "snapshot_file_invalid")
@@ -492,20 +508,7 @@ def snapshot_ingest(
         )
     finally:
         engine.dispose()
-    payload = {
-        "ingestions": [
-            {
-                "provider": snapshot.provider,
-                "run_id": result.run_id,
-                "received": result.received,
-                "written": result.written,
-                "skipped": result.skipped,
-                "malformed": snapshot.malformed_records,
-                "duplicates": snapshot.duplicate_conversations,
-            }
-            for snapshot, result in results
-        ]
-    }
+    payload = {"ingestions": results}
     if json_output:
         typer.echo(json.dumps(payload, sort_keys=True, separators=(",", ":")))
     else:
@@ -2012,7 +2015,7 @@ def _sync_incrementally(
     bound, and acknowledged before the next one, so a rerun after any failure is
     safe. A collector failure stops only that provider's remaining batches.
     """
-    from cli_consumption.sync import split_partial_snapshot
+    from cli_consumption.snapshot_split import split_partial_snapshot
 
     batched = {plan.spec.name for plan in plans if plan.batched}
     outcomes: dict[str, dict[str, Any]] = {}
@@ -2058,9 +2061,19 @@ def _sync_incrementally(
                         if snapshot.partial and not _carries_records(snapshot):
                             continue
                         try:
-                            parts = split_partial_snapshot(
-                                snapshot, client.max_request_bytes
-                            )
+                            max_bytes = client.max_request_bytes
+                        except Exception:  # Remote errors stay generic.
+                            raise _RemoteBatchFailed from None
+                        try:
+                            parts = split_partial_snapshot(snapshot, max_bytes)
+                        except SnapshotValidationError:
+                            raise CollectionFailure(
+                                plan.spec.name,
+                                "provider_limit_exceeded",
+                                f"Provider {plan.spec.name!r} produced a conversation "
+                                "larger than the collector accepts in one request.",
+                            ) from None
+                        try:
                             for part in parts:
                                 result = client.send_snapshot(part)
                                 item["requests"] += 1
@@ -2190,11 +2203,7 @@ def _create_snapshot_files(
     if json_output:
         typer.echo(json.dumps(result, sort_keys=True, separators=(",", ":")))
         return
-    layout = (
-        "one file"
-        if files == 1
-        else f"{files} numbered files ({output.name}.part-0001 onward)"
-    )
+    layout = "one file" if files == 1 else f"{files} numbered part files"
     typer.echo(
         f"Wrote {writer.snapshots} signed metadata snapshots in {layout}"
         + _oversized_note(oversized)

@@ -332,8 +332,11 @@ def test_claude_batches_keep_per_line_symlink_and_identity_limits(
         "iter_bounded_jsonl_bytes",
         lambda path, budget: original(path, budget, maximum_line=16),
     )
-    with pytest.raises(ProviderDataLimitError, match="line_too_large"):
-        list(ClaudeAdapter().collect_incrementally([("desktop", home)]))
+    # Every transcript now has a line over the limit: each is isolated and
+    # skipped alone as oversized instead of aborting the whole collection.
+    batches = list(ClaudeAdapter().collect_incrementally([("desktop", home)]))
+    assert not any(_external_ids(batch) for batch in batches)
+    assert sum(batch.oversized_groups for batch in batches) >= 1
 
 
 def test_claude_carried_parent_identifiers_are_bounded(

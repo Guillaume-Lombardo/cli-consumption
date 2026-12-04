@@ -28,6 +28,8 @@ CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
 DEDUP_KEY_FIELD = "dedup_key"
 # Fields each snapshot schema introduced on model calls, by introducing version.
 _MODEL_CALL_FIELDS_BY_SCHEMA = {2: CACHE_WRITE_1H_FIELD, 3: DEDUP_KEY_FIELD}
+# Snapshot schema 4 adds the conversation normalization version.
+NORMALIZATION_VERSION_SCHEMA = 4
 # Snapshot schema 5 adds the top-level partial-batch marker (ADR 0012).
 PARTIAL_SNAPSHOT_SCHEMA = 5
 MAX_SNAPSHOT_RECORDS = 250_000
@@ -343,7 +345,7 @@ class SnapshotPayload(StrictRecord):
             }
             if any(newer & record.model_fields_set for record in self.model_calls):
                 raise ValueError("field requires a newer snapshot schema")
-            if any(
+            if self.schema_version < NORMALIZATION_VERSION_SCHEMA and any(
                 "normalization_version" in record.model_fields_set
                 for record in self.conversations
             ):

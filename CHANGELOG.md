@@ -29,7 +29,7 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   batches like `collect`, instead of failing with `provider_limit_exceeded`. `sync`
   keeps each request within the collector's advertised size; `snapshot create` writes
   numbered signed files when one file cannot hold everything, and `snapshot ingest`
-  accepts them. Batched transfers never replace the collector's Codex subagent graph.
+  accepts them and refuses incomplete, mixed, or renamed sets. Batched transfers never replace the collector's Codex subagent graph.
   Snapshot schema 5 adds the `partial` flag; upgrade collectors before clients.
 - Batched collection skips and counts only a file over a per-file size limit instead
   of failing the whole provider; `--strict` still refuses it.

@@ -31,7 +31,11 @@ true. Earlier schemas must omit it.
    a conversation stays in one part with its child records and its child-owned
    relationships, so each part is ingested as the whole batch would be. Parts are
    bounded by the `max_request_bytes` capability, and signed files by the existing
-   file bounds; a file set uses numbered `.part-NNNN` files.
+   file bounds; a file set uses numbered `.part-NNNN` files. Each part is a
+   `format_version` 2 envelope that signs its set identifier, part number, and final
+   flag. A reader ingests a set only when all parts share one identifier, are
+   numbered 1 to n, and only part n is final, so an incomplete, mixed, or renamed set
+   is refused before anything is ingested.
 
 ## Consequences
 

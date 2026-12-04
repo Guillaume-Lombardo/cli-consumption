@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -37,8 +38,9 @@ from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.snapshot_files import part_path, snapshot_input_files
+from cli_consumption.snapshot_split import split_partial_snapshot
 from cli_consumption.storage import create_database_engine, ingest_snapshot
-from cli_consumption.sync import SyncClient, split_partial_snapshot
+from cli_consumption.sync import SyncClient
 
 runner = CliRunner()
 REAL_SYNC_CLIENT = SyncClient
@@ -215,9 +217,9 @@ def test_sync_splits_batches_to_the_advertised_request_bound(
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["incremental_trigger"] == "requested"
         outcome = _sync_outcome(result)
-        assert (outcome["batches"], outcome["requests"]) == (1, 4)
+        assert outcome["batches"] == 1
+        assert outcome["requests"] == len(recorder.sizes) > 1
         assert outcome["written"] == 4
-        assert len(recorder.sizes) == 4
         assert max(recorder.sizes) <= 4_096
         assert _tables(engine) == reference
     finally:
@@ -528,7 +530,8 @@ def test_snapshot_overrun_writes_numbered_parts_that_converge_with_collect(
     human = _snapshot_create(private_key, output, home)
     assert split.exit_code == human.exit_code == 0, split.output
     assert json.loads(split.stdout)["files"] == 2
-    assert "in 2 numbered files (usage.snapshot.part-0001 onward)" in human.stdout
+    assert "in 2 numbered part files." in human.stdout
+    assert "usage.snapshot" not in human.stdout
     assert not output.exists()
     assert snapshot_input_files(output) == [part_path(output, 1), part_path(output, 2)]
     assert not part_path(output, 3).exists()
@@ -545,9 +548,13 @@ def test_snapshot_overrun_writes_numbered_parts_that_converge_with_collect(
     assert first.exit_code == replay.exit_code == 0, first.output
     assert sum(row["written"] for row in json.loads(first.stdout)["ingestions"]) == 4
     assert all(row["written"] == 0 for row in json.loads(replay.stdout)["ingestions"])
+    # Unchanged partial snapshots record no ingestion run, like collect batches.
+    assert all(row["run_id"] is None for row in json.loads(replay.stdout)["ingestions"])
     engine = create_database_engine(database)
     try:
         assert _tables(engine) == reference
+        runs = read_table(engine, "ingestion_runs")
+        assert len(runs) == len(json.loads(first.stdout)["ingestions"])
     finally:
         engine.dispose()
     for result in (single, split, human, first, replay):
@@ -704,6 +711,17 @@ def test_partial_snapshot_contract_and_validation(
         Snapshot.from_dict({"schema_version": 5, "provider": "codex", "partial": 1})
 
 
+def _tightest_bound(snapshot: Snapshot) -> int:
+    """Return the smallest bound, in 64-byte steps, that holds every group."""
+    for bound in range(64, 1_000_000, 64):
+        try:
+            split_partial_snapshot(snapshot, bound)
+        except SnapshotValidationError:
+            continue
+        return bound
+    raise AssertionError("no bound fits")
+
+
 def test_split_parts_ingest_exactly_like_the_whole_batch(tmp_path: Path) -> None:
     home = tmp_path / "claude"
     _claude_store(home)
@@ -714,17 +732,23 @@ def test_split_parts_ingest_exactly_like_the_whole_batch(tmp_path: Path) -> None
     complete = Snapshot.from_dict({**snapshot.to_dict(), "partial": False})
 
     assert split_partial_snapshot(complete, 1) == [complete]
-    assert split_partial_snapshot(snapshot, 10**9) == [snapshot]
-    parts = split_partial_snapshot(snapshot, 1)
+    normalized = Snapshot.from_dict(snapshot.to_dict())
+    assert split_partial_snapshot(snapshot, 10**9) == [normalized]
+    bound = _tightest_bound(snapshot)
+    parts = split_partial_snapshot(snapshot, bound)
 
-    assert len(parts) == len({row["external_id"] for row in snapshot.conversations})
+    assert 1 < len(parts) <= len({row["external_id"] for row in snapshot.conversations})
+    assert all(
+        len(json.dumps(part.to_dict(), separators=(",", ":"))) <= bound
+        for part in parts
+    )
     assert all(part.partial for part in parts)
     assert [part.malformed_records for part in parts] == [2] + [0] * (len(parts) - 1)
     assert sum(part.duplicate_conversations for part in parts) == 1
     for name in ("conversations", "turns", "model_calls", "tool_calls", "subagents"):
         merged = [row for part in parts for row in getattr(part, name)]
         assert sorted(merged, key=lambda row: row["id"]) == sorted(
-            getattr(snapshot, name), key=lambda row: row["id"]
+            getattr(normalized, name), key=lambda row: row["id"]
         )
     whole_engine = create_database_engine(tmp_path / "whole.sqlite")
     parts_engine = create_database_engine(tmp_path / "parts.sqlite")
@@ -805,3 +829,205 @@ def test_providers_json_reports_the_diagnostic_schema(
     [claude] = [row for row in payload["providers"] if row["name"] == "claude"]
     assert (claude["status"], claude["issues"]) == ("compatible", [])
     assert str(tmp_path) not in result.output
+
+
+def _three_part_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str = "usage.snapshot"
+) -> tuple[Path, Path, Path]:
+    home = _batched_claude_store(tmp_path / f"claude-{name}")
+    _limit_claude_batches(monkeypatch)
+    monkeypatch.setattr(snapshot_files_module, "MAX_SNAPSHOTS", 1)
+    private_key, public_key, _ = _keys(tmp_path, name)
+    output = tmp_path / "out" / name
+    output.parent.mkdir(exist_ok=True)
+    created = _snapshot_create(private_key, output, home, "--json")
+    assert created.exit_code == 0, created.output
+    assert json.loads(created.stdout)["files"] == 3
+    return output, private_key, public_key
+
+
+def _refused(public_key: Path, database: Path, *inputs: Path) -> None:
+    result = _snapshot_ingest(public_key, database, *inputs)
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout) == {"error": {"code": "snapshot_file_invalid"}}
+    assert not database.exists()
+
+
+def test_incomplete_mixed_or_renamed_part_sets_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output, private_key, public_key = _three_part_set(tmp_path, monkeypatch)
+    database = tmp_path / "copy.sqlite"
+    first, second, last = (part_path(output, n) for n in (1, 2, 3))
+
+    # A missing last part, a gap, or a repeated part is detected from the
+    # signed positions even when every remaining file verifies on its own.
+    _refused(public_key, database, first, second)
+    _refused(public_key, database, first, last)
+    _refused(public_key, database, first, second, last, last)
+    hidden = tmp_path / "hidden"
+    last.rename(hidden)
+    _refused(public_key, database, output)
+    hidden.rename(last)
+
+    # A part of another set signed with the same key cannot replace a member.
+    other_home = _batched_claude_store(tmp_path / "other")
+    other = tmp_path / "other-out" / "usage.snapshot"
+    other.parent.mkdir()
+    assert _snapshot_create(private_key, other, other_home).exit_code == 0
+    shutil.copyfile(part_path(other, 2), second)
+    _refused(public_key, database, output)
+
+    # A standalone signed file renamed to a part name cannot join a set.
+    monkeypatch.setattr(snapshot_files_module, "MAX_SNAPSHOTS", 64)
+    single = tmp_path / "single.snapshot"
+    assert _snapshot_create(private_key, single, other_home).exit_code == 0
+    assert snapshot_input_files(single) == [single]
+    shutil.copyfile(single, second)
+    _refused(public_key, database, output)
+    shutil.copyfile(single, tmp_path / "out" / "lonely.part-0001")
+    _refused(public_key, database, tmp_path / "out" / "lonely")
+
+
+def test_a_part_changed_after_verification_is_never_ingested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output, _, public_key = _three_part_set(tmp_path, monkeypatch)
+    other, _, _ = _three_part_set(tmp_path, monkeypatch, "other.snapshot")
+    files = snapshot_input_files(output)
+    digests = snapshot_files_module.verify_snapshot_inputs(files, public_key)
+    # Same key, valid signature, but not the bytes that were verified.
+    shutil.copyfile(part_path(other, 3), files[2])
+    snapshots = snapshot_files_module.iter_verified_snapshots(
+        files, public_key, digests
+    )
+    assert next(snapshots).partial is True
+    next(snapshots)
+    with pytest.raises(snapshot_files_module.SnapshotFileError):
+        next(snapshots)
+
+
+def test_part_installation_refuses_a_non_regular_base_before_any_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _batched_claude_store(tmp_path / "claude")
+    _limit_claude_batches(monkeypatch)
+    monkeypatch.setattr(snapshot_files_module, "MAX_SNAPSHOTS", 1)
+    private_key, _, _ = _keys(tmp_path)
+    output = tmp_path / "out" / "usage.snapshot"
+    output.mkdir(parents=True)
+
+    result = _snapshot_create(private_key, output, home, "--json")
+
+    assert result.exit_code == 2
+    assert json.loads(result.stdout) == {"error": {"code": "snapshot_file_invalid"}}
+    assert sorted(path.name for path in output.parent.iterdir()) == ["usage.snapshot"]
+
+
+def test_an_oversized_partial_batch_is_split_across_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _claude_sessions(tmp_path / "claude", 4)
+    reference = _collect_reference_forced(tmp_path, home)
+    private_key, public_key, _ = _keys(tmp_path)
+    output = tmp_path / "out" / "usage.snapshot"
+    output.parent.mkdir()
+    # One forced batch holds four sessions; a file holds about one of them.
+    monkeypatch.setattr(snapshot_files_module, "MAX_PACKED_PAYLOAD_BYTES", 4_096)
+
+    created = _snapshot_create(private_key, output, home, "--incremental", "--json")
+
+    assert created.exit_code == 0, created.output
+    payload = json.loads(created.stdout)
+    assert payload["snapshots"] == 1
+    assert payload["files"] > 1
+    database = tmp_path / "copy.sqlite"
+    ingested = _snapshot_ingest(public_key, database, output)
+    assert ingested.exit_code == 0, ingested.output
+    engine = create_database_engine(database)
+    try:
+        assert _tables(engine) == reference
+    finally:
+        engine.dispose()
+
+    monkeypatch.setattr(snapshot_files_module, "MAX_PACKED_PAYLOAD_BYTES", 256)
+    refused = _snapshot_create(private_key, output, home, "--incremental", "--json")
+    assert refused.exit_code == 2
+    assert json.loads(refused.stdout) == {
+        "error": {"code": "snapshot_payload_too_large"}
+    }
+
+
+def test_split_bounds_the_normalized_request_body(tmp_path: Path) -> None:
+    home = _claude_sessions(tmp_path / "claude", 3)
+    raw = ClaudeAdapter().collect([("desktop", home)])
+    for row in raw.model_calls:
+        # Optional fields that normalization adds back with their defaults.
+        for name in ("cache_write_1h_input_tokens", "dedup_key"):
+            row.pop(name, None)
+    raw.partial = True
+    bound = _tightest_bound(raw)
+
+    parts = split_partial_snapshot(raw, bound)
+
+    assert len(parts) > 1
+    for part in parts:
+        sent = Snapshot.from_dict(part.to_dict()).to_dict()
+        assert len(json.dumps(sent, separators=(",", ":"))) <= bound
+    with pytest.raises(SnapshotValidationError, match="snapshot_too_large"):
+        split_partial_snapshot(raw, 600)
+
+
+def test_sync_refuses_locally_a_conversation_above_the_request_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _claude_sessions(tmp_path / "claude", 2)
+    monkeypatch.setattr(api_module, "MAX_REQUEST_BYTES", 600)
+    engine = create_database_engine(tmp_path / "central.sqlite")
+    try:
+        with local_collector(monkeypatch, engine) as recorder:
+            result = _sync("--source", f"desktop={home}", "--incremental", "--json")
+        assert result.exit_code == 2
+        payload = json.loads(result.stdout)
+        assert payload["error"] == {"code": "provider_limit_exceeded"}
+        assert recorder.sizes == []
+    finally:
+        engine.dispose()
+
+
+def test_claude_identity_pass_isolates_an_oversized_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _claude_sessions(tmp_path / "claude", 2)
+    huge = home / "projects" / "p" / "huge.jsonl"
+    huge.write_bytes(b"x" * 64 + b"\n")
+    original = claude_module.iter_bounded_jsonl_bytes
+
+    def bounded(path: Path, *args: Any, **kwargs: Any) -> Iterator[bytes]:
+        if path == huge:
+            raise ProviderDataLimitError("provider_line_too_large")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(claude_module, "iter_bounded_jsonl_bytes", bounded)
+    batches = list(ClaudeAdapter().collect_incrementally([("desktop", home)]))
+
+    assert sum(batch.oversized_groups for batch in batches) == 1
+    assert sorted(
+        row["external_id"] for batch in batches for row in batch.snapshot.conversations
+    ) == ["s0", "s1"]
+
+
+def test_schema_4_snapshots_keep_their_normalization_version(tmp_path: Path) -> None:
+    home = _claude_sessions(tmp_path / "claude", 1)
+    collected = ClaudeAdapter().collect([("desktop", home)]).to_dict()
+    conversations: list[dict[str, Any]] = collected["conversations"]
+    conversations[0]["normalization_version"] = 3
+    payload = {**collected, "schema_version": 4, "conversations": conversations}
+
+    upgraded = Snapshot.from_dict(payload)
+
+    assert upgraded.schema_version == 5
+    assert upgraded.partial is False
+    assert upgraded.conversations[0]["normalization_version"] == 3
+    with pytest.raises(SnapshotValidationError):
+        Snapshot.from_dict({**payload, "schema_version": 3})

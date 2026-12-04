@@ -85,10 +85,17 @@ storage boundary but still produce ingestion-run metadata.
 
 When the file bounds cannot hold a batched collection, `SnapshotFileSetWriter` packs
 snapshots into numbered `.part-NNNN` files, each one an independent signed envelope
-within every bound. It stages the set in a private directory beside the output and
-then replaces the previous single file or set, removing stale higher parts.
-`snapshot ingest` expands a base name to its contiguous parts and verifies every file
-before opening the database.
+within every bound. Part envelopes use `format_version` 2 and sign a `set` object
+with a random set identifier, the part number, and a final flag; a file at a
+`.part-NNNN` name must be such a part. The writer stages the set in a private
+directory beside the output, checks that every target is a regular file or absent,
+then replaces the previous single file or set and removes stale higher parts.
+Replacement is per file, so an interrupted install can leave a mixed set, which
+`snapshot ingest` refuses: it expands a base name to its contiguous parts, requires
+one set identifier with parts 1 to n and a single final part n, and verifies every
+file before opening the database. It then re-reads each file, ingests it only if its
+SHA-256 digest is unchanged, and keeps only counters in memory. Unchanged partial
+snapshots record no ingestion run.
 
 ### Central API
 
@@ -482,8 +489,11 @@ holding the file is alone, skips that group, and reports it through
 batches. Each batch is transferred as a schema-5 partial snapshot
 ([ADR 0012](decisions/0012-partial-transfer-snapshots.md)), which receivers ingest
 with the same empty authoritative scope set. `sync` splits a partial batch into
-conversation-complete parts within the collector's advertised `max_request_bytes`
-and sends the exact bytes it measured. `providers` inspects a store through the same
+conversation-complete parts within the collector's advertised `max_request_bytes`,
+measured on the normalized payload with an ASCII-escaped upper bound, and sends those
+normalized bytes; a single conversation above the bound fails locally with
+`provider_limit_exceeded`. Signed files pack within the signed-file bound minus a
+1 MiB envelope margin and split an oversized partial batch the same way. `providers` inspects a store through the same
 path, so only records that collection loses mark a provider `degraded` or
 `oversized`.
 

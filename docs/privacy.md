@@ -168,7 +168,9 @@ read past its limit, and its name, path, and identifiers are never reported.
 
 Batched `sync` and `snapshot create` transfer the same normalized metadata as one
 snapshot, split into partial snapshots that add only a boolean `partial` flag. Split
-parts and numbered snapshot files never carry paths; staged parts live in a private
+parts and numbered snapshot files never carry paths; part envelopes add only a random
+set identifier, a part number, and a final flag. `snapshot ingest` reports only
+counters per snapshot. Staged parts live in a private
 directory beside the output with private file modes and are removed on every exit.
 Batched `sync` output adds only request counts. `providers` diagnostics add only
 fixed `issues` labels.

@@ -1,18 +1,28 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import stat
 import tempfile
 import zlib
+from collections.abc import Iterator
 from contextlib import suppress
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from cli_consumption.models import MAX_SNAPSHOT_RECORDS, Snapshot
+from cli_consumption.models import (
+    MAX_SNAPSHOT_RECORDS,
+    Snapshot,
+    SnapshotValidationError,
+)
+from cli_consumption.snapshot_split import split_partial_snapshot
 
 FILE_MAGIC = b"CLI-CONSUMPTION-SNAPSHOT-V1\n"
 SIGNATURE_SIZE = 64
@@ -20,11 +30,15 @@ MAX_SIGNED_FILE_BYTES = 64 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_KEY_BYTES = 64 * 1024
 MAX_SNAPSHOTS = 64
-# A file set packs batches so each file stays well inside the decompressed bound
-# and its compressed form inside the signed-file bound.
-MAX_PACKED_PAYLOAD_BYTES = MAX_DECOMPRESSED_BYTES // 2
+# A file set packs batches so that even incompressible JSON stays inside the
+# signed-file bound once compressed: deflate adds at most a few bytes per block.
+MAX_PACKED_PAYLOAD_BYTES = MAX_SIGNED_FILE_BYTES - 1024 * 1024
 PART_SUFFIX = ".part-"
 MAX_SNAPSHOT_PARTS = 9_999
+# Envelope version 2 binds each numbered part to its set, position, and end.
+SET_FORMAT_VERSION = 2
+_SET_ID = re.compile(r"[0-9a-f]{32}")
+_PART_NAME = re.compile(re.escape(PART_SUFFIX) + r"[0-9]{4}$")
 
 _SNAPSHOT_COLLECTIONS = (
     "conversations",
@@ -47,21 +61,40 @@ class SnapshotFileError(ValueError):
         super().__init__(code)
 
 
+@dataclass(frozen=True, slots=True)
+class SetPart:
+    """The signed position of one file in a numbered snapshot file set."""
+
+    set_id: str
+    part: int
+    final: bool
+
+
 def write_snapshot_file(
-    snapshots: list[Snapshot], output: Path, signing_key: Path
+    snapshots: list[Snapshot],
+    output: Path,
+    signing_key: Path,
+    *,
+    set_part: SetPart | None = None,
 ) -> None:
     """Validate, compress, sign, and atomically install an offline snapshot file."""
     if not snapshots or len(snapshots) > MAX_SNAPSHOTS:
         raise SnapshotFileError("snapshot_file_invalid")
     validated = [Snapshot.from_dict(snapshot.to_dict()) for snapshot in snapshots]
     _bound_total_records(validated)
-    payload = _encoded(
-        {
-            "format": "cli-consumption.snapshot",
-            "format_version": 1,
-            "snapshots": [snapshot.to_dict() for snapshot in validated],
+    envelope: dict[str, Any] = {
+        "format": "cli-consumption.snapshot",
+        "format_version": 1,
+        "snapshots": [snapshot.to_dict() for snapshot in validated],
+    }
+    if set_part is not None:
+        envelope["format_version"] = SET_FORMAT_VERSION
+        envelope["set"] = {
+            "id": set_part.set_id,
+            "part": set_part.part,
+            "final": set_part.final,
         }
-    )
+    payload = _encoded(envelope)
     if len(payload) > MAX_DECOMPRESSED_BYTES:
         raise SnapshotFileError("snapshot_payload_too_large")
     compressed = gzip.compress(payload, compresslevel=9, mtime=0)
@@ -81,16 +114,20 @@ class SnapshotFileSetWriter:
 
     Snapshots that fit one file's snapshot, record, and payload bounds are written
     to ``output`` exactly as ``write_snapshot_file`` would. A larger stream is
-    written as ``<output>.part-0001`` onward; every part is an ordinary signed file
-    that verifies and ingests on its own. Parts are staged privately next to the
-    output and installed only by ``finish``, which also removes the stale files of
-    the other layout or of a longer earlier set, so one output path never mixes
-    two runs. ``abort`` leaves existing outputs untouched.
+    written as ``<output>.part-0001`` onward. Each part is signed with a random set
+    identifier, its position, and whether it ends the set, so ingestion refuses a
+    missing, extra, or foreign part. A partial snapshot too large for one file is
+    split at conversation boundaries. Parts are staged privately next to the output
+    and installed only by ``finish``, which also removes the stale files of the
+    other layout or of a longer earlier set. An interrupted installation can leave
+    a mixed set, which ingestion refuses. ``abort`` leaves existing outputs
+    untouched.
     """
 
     def __init__(self, output: Path, signing_key: Path) -> None:
         self._output = output
         self._signing_key = signing_key
+        self._set_id = secrets.token_hex(16)
         self._pending: list[Snapshot] = []
         self._pending_records = 0
         self._pending_bytes = 0
@@ -100,18 +137,29 @@ class SnapshotFileSetWriter:
 
     def add(self, snapshot: Snapshot) -> None:
         validated = Snapshot.from_dict(snapshot.to_dict())
-        records = _record_count(validated)
-        size = len(_encoded(validated.to_dict())) + 1
+        if _snapshot_size(validated) > MAX_PACKED_PAYLOAD_BYTES:
+            try:
+                pieces = split_partial_snapshot(validated, MAX_PACKED_PAYLOAD_BYTES)
+            except SnapshotValidationError:
+                raise SnapshotFileError("snapshot_payload_too_large") from None
+        else:
+            pieces = [validated]
+        for piece in pieces:
+            self._add_piece(piece)
+        self.snapshots += 1
+
+    def _add_piece(self, snapshot: Snapshot) -> None:
+        records = _record_count(snapshot)
+        size = _snapshot_size(snapshot)
         if self._pending and (
             len(self._pending) >= MAX_SNAPSHOTS
             or self._pending_records + records > MAX_SNAPSHOT_RECORDS
             or self._pending_bytes + size > MAX_PACKED_PAYLOAD_BYTES
         ):
-            self._flush_part()
-        self._pending.append(validated)
+            self._flush_part(final=False)
+        self._pending.append(snapshot)
         self._pending_records += records
         self._pending_bytes += size
-        self.snapshots += 1
 
     def finish(self) -> int:
         """Install the file or parts and return how many files were written."""
@@ -119,10 +167,17 @@ class SnapshotFileSetWriter:
             write_snapshot_file(self._pending, self._output, self._signing_key)
             self._remove_stale_parts(first=1)
             return 1
-        if self._pending:
-            self._flush_part()
-        for number, staged in enumerate(self._parts, start=1):
-            os.replace(staged, self._part_path(number))
+        self._flush_part(final=True)
+        targets = [self._part_path(n) for n in range(1, len(self._parts) + 1)]
+        # A non-regular file at the base name would mask the set, and one at a
+        # part name would stop installation half way: refuse both before any rename.
+        for target in [self._output, *targets]:
+            if os.path.lexists(target) and not stat.S_ISREG(
+                target.stat(follow_symlinks=False).st_mode
+            ):
+                raise SnapshotFileError("snapshot_file_invalid")
+        for staged, target in zip(self._parts, targets, strict=True):
+            os.replace(staged, target)
         _fsync_directory(self._output.parent)
         self._remove_stale_file(self._output)
         self._remove_stale_parts(first=len(self._parts) + 1)
@@ -134,7 +189,7 @@ class SnapshotFileSetWriter:
             shutil.rmtree(self._staging, ignore_errors=True)
             self._staging = None
 
-    def _flush_part(self) -> None:
+    def _flush_part(self, *, final: bool) -> None:
         if len(self._parts) >= MAX_SNAPSHOT_PARTS:
             raise SnapshotFileError("snapshot_payload_too_large")
         if self._staging is None:
@@ -144,8 +199,14 @@ class SnapshotFileSetWriter:
                     prefix=f".{self._output.name}.", dir=self._output.parent
                 )
             )
-        path = self._staging / f"{len(self._parts) + 1:04d}"
-        write_snapshot_file(self._pending, path, self._signing_key)
+        number = len(self._parts) + 1
+        path = self._staging / f"{number:04d}"
+        write_snapshot_file(
+            self._pending,
+            path,
+            self._signing_key,
+            set_part=SetPart(self._set_id, number, final),
+        )
         self._parts.append(path)
         self._pending = []
         self._pending_records = 0
@@ -195,6 +256,53 @@ def snapshot_input_files(input_path: Path) -> list[Path]:
 
 def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapshot]:
     """Verify an offline snapshot before bounded decompression and strict parsing."""
+    return _read_snapshot_contents(input_path, verification_key)[0]
+
+
+def verify_snapshot_inputs(paths: list[Path], verification_key: Path) -> list[str]:
+    """Verify every file and every numbered set they form, keeping no snapshot.
+
+    Each numbered set must be given whole: parts 1 to N of one set identifier, each
+    once, with only part N marked final. Returns one content digest per path, which
+    ``iter_verified_snapshots`` requires when the files are read again.
+    """
+    digests: list[str] = []
+    sets: dict[str, list[SetPart]] = {}
+    for path in paths:
+        _, set_part, digest = _read_snapshot_contents(path, verification_key)
+        digests.append(digest)
+        if set_part is not None:
+            sets.setdefault(set_part.set_id, []).append(set_part)
+        elif _PART_NAME.search(path.name):
+            # Only a set member may stand at a part name, so a renamed standalone
+            # file cannot join an expanded set.
+            raise SnapshotFileError("snapshot_file_invalid")
+    for members in sets.values():
+        numbers = sorted(member.part for member in members)
+        finals = [member.part for member in members if member.final]
+        if numbers != list(range(1, len(members) + 1)) or finals != [len(members)]:
+            raise SnapshotFileError("snapshot_file_invalid")
+    return digests
+
+
+def iter_verified_snapshots(
+    paths: list[Path], verification_key: Path, digests: list[str]
+) -> Iterator[Snapshot]:
+    """Read the files verified by ``verify_snapshot_inputs`` again, one at a time.
+
+    A file whose content changed since verification is refused, so only verified
+    bytes are ever ingested.
+    """
+    for path, digest in zip(paths, digests, strict=True):
+        snapshots, _, current = _read_snapshot_contents(path, verification_key)
+        if current != digest:
+            raise SnapshotFileError("snapshot_file_invalid")
+        yield from snapshots
+
+
+def _read_snapshot_contents(
+    input_path: Path, verification_key: Path
+) -> tuple[list[Snapshot], SetPart | None, str]:
     contents = _read_regular_file(input_path, MAX_SIGNED_FILE_BYTES)
     if len(contents) <= len(FILE_MAGIC) + SIGNATURE_SIZE or not contents.startswith(
         FILE_MAGIC
@@ -216,16 +324,9 @@ def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapsho
         envelope = json.loads(payload, object_pairs_hook=_unique_object)
     except (UnicodeDecodeError, json.JSONDecodeError, SnapshotFileError):
         raise SnapshotFileError("snapshot_file_invalid") from None
-    if not isinstance(envelope, dict) or set(envelope) != {
-        "format",
-        "format_version",
-        "snapshots",
-    }:
-        raise SnapshotFileError("snapshot_file_invalid")
+    set_part = _set_part(envelope)
     if (
         envelope["format"] != "cli-consumption.snapshot"
-        or envelope["format_version"] != 1
-        or isinstance(envelope["format_version"], bool)
         or not isinstance(envelope["snapshots"], list)
         or not 1 <= len(envelope["snapshots"]) <= MAX_SNAPSHOTS
     ):
@@ -241,7 +342,35 @@ def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapsho
     if len(snapshots) != len(envelope["snapshots"]):
         raise SnapshotFileError("snapshot_file_invalid")
     _bound_total_records(snapshots)
-    return snapshots
+    return snapshots, set_part, hashlib.sha256(contents).hexdigest()
+
+
+def _set_part(envelope: object) -> SetPart | None:
+    """Return the signed set position of a version-2 envelope, else ``None``."""
+    base = {"format", "format_version", "snapshots"}
+    if not isinstance(envelope, dict):
+        raise SnapshotFileError("snapshot_file_invalid")
+    version = envelope.get("format_version")
+    if type(version) is int and version == 1 and set(envelope) == base:
+        return None
+    if not (
+        type(version) is int
+        and version == SET_FORMAT_VERSION
+        and set(envelope) == {*base, "set"}
+    ):
+        raise SnapshotFileError("snapshot_file_invalid")
+    position = envelope["set"]
+    if not (
+        isinstance(position, dict)
+        and set(position) == {"id", "part", "final"}
+        and isinstance(position["id"], str)
+        and _SET_ID.fullmatch(position["id"])
+        and type(position["part"]) is int
+        and 1 <= position["part"] <= MAX_SNAPSHOT_PARTS
+        and type(position["final"]) is bool
+    ):
+        raise SnapshotFileError("snapshot_file_invalid")
+    return SetPart(position["id"], position["part"], position["final"])
 
 
 def _load_private_key(data: bytes) -> Any:
@@ -323,6 +452,11 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _bound_total_records(snapshots: list[Snapshot]) -> None:
     if sum(_record_count(snapshot) for snapshot in snapshots) > MAX_SNAPSHOT_RECORDS:
         raise SnapshotFileError("snapshot_payload_too_large")
+
+
+def _snapshot_size(snapshot: Snapshot) -> int:
+    # Its encoded size plus the separating comma in the envelope array.
+    return len(_encoded(snapshot.to_dict())) + 1
 
 
 def _record_count(snapshot: Snapshot) -> int:

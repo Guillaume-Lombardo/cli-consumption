@@ -93,6 +93,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `report insights` names the selection limit it exceeds (250,000 records, an
+  estimated 128 MiB of selected values, or the 128 MiB identifier and label index) and
+  suggests `--since` / `--until`, instead of blaming share-safe labels when share-safe
+  mode is off. Other `report --share-safe` views name the alias index limit. With
+  `--json`, `report_limit_exceeded` now also carries `limit` and `hint` (G1L-907).
 - Git activity collection now parses the bounded prefix when a single pipe read exceeds
   the byte limit, instead of discarding it and reporting zero commits (G1L-906).
 - Kimi Code sessions imported from kimi-cli, Claude Code, or Codex now count the

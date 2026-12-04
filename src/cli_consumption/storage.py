@@ -1161,15 +1161,6 @@ def validate_snapshot_payload(payload: SnapshotPayload) -> Snapshot:
     ):
         raise SnapshotValidationError()
 
-    if payload.git_commits:
-        # Git counters are provider-neutral: they travel only in partial snapshots,
-        # which never replace a scope-owned graph, and each commit appears once.
-        commit_keys = {
-            (commit.project, commit.fingerprint) for commit in payload.git_commits
-        }
-        if not payload.partial or len(commit_keys) != len(payload.git_commits):
-            raise SnapshotValidationError()
-
     for conversation in payload.conversations:
         if len(conversation.models) != len(set(conversation.models)):
             raise SnapshotValidationError()

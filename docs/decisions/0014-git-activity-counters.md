@@ -33,23 +33,31 @@ is a known limitation, resolved by giving one of them a `--project` mapping.
 
 ### Bounded, inert git execution
 
-Git runs as a fixed argument vector with no shell and a minimal environment: `PATH`,
-`LC_ALL=C`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device,
+Git runs as a fixed argument vector with no shell and a minimal environment: the
+absolute entries of `PATH` (git is resolved from them only), `LC_ALL=C`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` set to the null device,
 `GIT_ATTR_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, `GIT_OPTIONAL_LOCKS=0`, no replace
-objects, `cat` as pager, and a ceiling directory above the root. No other variable is
+objects, `cat` as pager, a ceiling directory above the root, `GIT_NO_LAZY_FETCH=1`, and
+an empty `GIT_ALLOW_PROTOCOL`, so a partial clone can never fetch missing objects from a
+remote its configuration names (and run that remote's helper). No other variable is
 inherited, so `GIT_DIR`, `GIT_CONFIG_PARAMETERS`, `GIT_EXTERNAL_DIFF`, and trace
 variables have no effect. Command-line overrides disable hooks, `core.fsmonitor`, the
-pager, external diff, rename detection, signature display, and the mailmap. `log` adds
+pager, external diff, rename detection, signature display, the mailmap, every transport
+protocol, and `core.sshCommand`. `log` adds
 `--no-textconv --no-ext-diff --no-show-signature --no-renames --no-color`. Standard
-input is closed, standard error is discarded, and each call has a deadline (60 seconds
+input is closed, standard error is discarded, git runs in its own process group that
+is killed as a whole, and each call has a deadline (60 seconds
 for `log`, 10 seconds for configuration queries) and an output bound (64 MiB for
 `log`, 4 KiB for queries). A deadline or bound stops the read and marks the result as
 bounded. At most 64 repositories, 10,000 commits per repository, and 20,000 commits per
 run are read; `git log` itself stops after 40,000 commits.
 
-The current user must own the selected directory and its `.git` entry, and git's own
+The current user must own the selected directory, its `.git` entry, and the git and
+common directories that a `.git` file (a linked work tree) resolves to. Git's own
 `safe.directory` check stays active and is never widened. The user's global
-configuration is read only for `git config --get user.email`, which executes nothing.
+configuration is read once per run, with its includes, only for `git config --global
+--includes --get user.email`, which executes nothing. A repository's own configuration
+cannot set the user's email; `includeIf "gitdir:…"` in the global configuration still
+selects a per-repository email.
 
 ### Records
 
@@ -66,7 +74,9 @@ stored, or logged. Each commit becomes one record:
 | `files_changed` | `--numstat` entries | counted, binary files included, capped at 10⁷ |
 | `author_identity` | author email | absent unless enabled, see below |
 
-Merges are excluded so a change is counted once. Remote-tracking branches are
+Merges are excluded so a change is counted once. A submodule pointer update counts as
+one changed file with one line added and one deleted, as `--numstat` reports it. A
+commit dated more than one day after the collection is dropped as a forged clock. Remote-tracking branches are
 included so pushed work from another clone is seen. A rewritten commit keeps counting
 until retention removes it.
 
@@ -78,7 +88,8 @@ keeps every author. `--git-identity hmac` stores `hmac-sha256:` followed by an
 HMAC-SHA-256 of a domain tag and the lowercased email, keyed by
 `CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes, never stored or printed).
 `--git-identity raw` stores `raw:` followed by the email. Author names are never read.
-Emails outside printable ASCII yield no identity.
+Emails outside printable ASCII, or without exactly one `@`, yield no identity, and the
+collector API rejects such identities.
 
 ### Deduplication and merge
 
@@ -100,12 +111,14 @@ commits older than the cutoff. CSV exports, dashboards, and the reporting API om
 table.
 
 Strict snapshot schema 7 adds an optional `git_commits` collection. Earlier schemas
-must omit it, and only a partial snapshot may carry it, because git counters are
+must omit it, and only a partial snapshot may carry it, each commit once (the strict
+model enforces both, so signed files are refused on reading), because git counters are
 provider-neutral and a partial snapshot never replaces a provider's conversations or
 subagent graph. The collector wraps commits in partial snapshots of at most 5,000
 records under the envelope of the first collected provider. Splitting treats each
 commit as its own group; signed files, the record budget, and database extraction
-include the collection. Clients send schema 7 and refuse a collector that does not
+include the collection. `sync` and `upload-db` split git snapshots to the collector's
+request bound. Clients send schema 7 and refuse a collector that does not
 advertise it, so upgrade collectors and offline importers first.
 
 ### Report

@@ -26,6 +26,9 @@ _CHILD_COLLECTIONS = (
 )
 
 
+_OPTIONAL_KEYS = ("rate_limit_samples", "git_commits")
+
+
 def encoded_size(payload: object) -> int:
     """Return an upper bound of the compact JSON size of ``payload``.
 
@@ -81,6 +84,11 @@ def split_partial_snapshot(
 
     # The largest envelope any part can have: the counters go on the first part.
     envelope = measure(_part(snapshot, {}, first=True).to_dict())
+    # Optional collections are omitted when empty, so their key is not in the
+    # envelope above: charge it for every one this snapshot carries.
+    envelope += sum(
+        measure({name: []}) for name in _OPTIONAL_KEYS if getattr(snapshot, name)
+    )
     budget = max_bytes - envelope
     parts: list[dict[str, list[dict[str, Any]]]] = [unassigned]
     used = _group_size(unassigned, measure)

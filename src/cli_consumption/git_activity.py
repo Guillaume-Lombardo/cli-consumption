@@ -21,6 +21,7 @@ import hmac
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -58,6 +59,7 @@ FINGERPRINT_DOMAIN = b"cli-consumption/git-commit/v1\0"
 IDENTITY_DOMAIN = b"cli-consumption/git-author/v1\0"
 SAFE_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+-]*")
 _EMAIL = re.compile(rb"[!-~]{1,320}")
+_RAW_IDENTITY = re.compile(rb"[!-?A-~]{1,256}@[!-?A-~]{1,63}")
 _OID = re.compile(rb"[0-9a-f]{40}|[0-9a-f]{64}")
 _HEADER = b"\x1e"
 _FIELD = b"\x1f"
@@ -71,11 +73,15 @@ _HARDENING = (
     "diff.external=",
     "diff.renames=false",
     "diff.algorithm=myers",
-    "diff.ignoreSubmodules=all",
+    "diff.ignoreSubmodules=dirty",
     "log.showSignature=false",
     "log.mailmap=false",
     "gpg.program=" + os.devnull,
     "i18n.logOutputEncoding=UTF-8",
+    # No transport may run: a partial clone would otherwise fetch missing blobs
+    # from a repository-configured remote (GIT_ALLOW_PROTOCOL also enforces it).
+    "protocol.allow=never",
+    "core.sshCommand=false",
 )
 
 
@@ -183,7 +189,7 @@ def collect_git_activity(
     result = GitActivityResult()
     if not settings.enabled:
         return result
-    executable = shutil.which("git", path=os.environ.get("PATH", os.defpath))
+    executable = shutil.which("git", path=_absolute_path())
     if executable is None:
         result.skip("git_unavailable")
         return result
@@ -194,6 +200,7 @@ def collect_git_activity(
         candidates = candidates[:MAX_REPOSITORIES]
     seen_roots: set[Path] = set()
     merged: dict[tuple[str, str], dict[str, Any]] = {}
+    own_email: bytes | None = None
     for candidate in candidates:
         try:
             root = _repository_root(executable, candidate.path)
@@ -201,9 +208,8 @@ def collect_git_activity(
                 continue
             seen_roots.add(root)
             label = candidate.label or _origin_label(executable, root)
-            own_email = (
-                _own_email(executable, root) if settings.authors == "mine" else None
-            )
+            if settings.authors == "mine" and own_email is None:
+                own_email = _own_email(executable, root)
             commits, truncated = _read_commits(
                 executable,
                 root,
@@ -364,6 +370,19 @@ def _repository_root(executable: str, path: Path) -> Path:
         raise _GitFailure("git_repository_refused") from None
     if top != path:
         raise _GitFailure("git_not_repository_root")
+    # A `.git` file may point elsewhere: the directories git really reads must be
+    # the user's too.
+    for query in ("--absolute-git-dir", "--git-common-dir"):
+        output = _run_git(
+            executable,
+            path,
+            ["rev-parse", "--path-format=absolute", query],
+            timeout=CONFIG_TIMEOUT_SECONDS,
+            limit=MAX_CONFIG_BYTES,
+        )
+        if not output:
+            raise _GitFailure("git_repository_refused")
+        _require_owned(Path(os.fsdecode(output.rstrip(b"\n"))))
     return path
 
 
@@ -399,12 +418,14 @@ def _origin_label(executable: str, root: Path) -> str:
 
 
 def _own_email(executable: str, root: Path) -> bytes:
-    # The user's global configuration defines `user.email`; reading a value
-    # executes nothing. It is compared in memory and never stored or printed.
+    # Only the user's global configuration (with its includes, so `includeIf`
+    # still applies to this root) defines `user.email`: a repository's own config
+    # cannot claim to be the user. Reading a value executes nothing; it is
+    # compared in memory and never stored or printed.
     output = _run_git(
         executable,
         root,
-        ["config", "--get", "user.email"],
+        ["config", "--global", "--includes", "--get", "user.email"],
         timeout=CONFIG_TIMEOUT_SECONDS,
         limit=MAX_CONFIG_BYTES,
         user_config=True,
@@ -562,7 +583,8 @@ def _record(
         instant = datetime.fromtimestamp(commit.committed, UTC)
     except (OverflowError, OSError, ValueError):
         return None
-    if instant < since:
+    # The window ends one day after collection: a future date is a forged clock.
+    if not since <= instant <= since + timedelta(days=settings.days + 1):
         return None
     return {
         "project": label,
@@ -578,7 +600,7 @@ def _record(
 
 
 def _identity(email: bytes, settings: GitActivitySettings) -> str | None:
-    if settings.identity == "off" or not _EMAIL.fullmatch(email) or len(email) < 3:
+    if settings.identity == "off" or not _RAW_IDENTITY.fullmatch(email):
         return None
     if settings.identity == "raw":
         return "raw:" + email.decode("ascii")
@@ -590,7 +612,7 @@ def _identity(email: bytes, settings: GitActivitySettings) -> str | None:
 def _environment(root: Path, *, user_config: bool) -> dict[str, str]:
     """Return the only variables git sees; nothing else is inherited."""
     environment = {
-        "PATH": os.environ.get("PATH", os.defpath),
+        "PATH": _absolute_path(),
         "LC_ALL": "C",
         "LANG": "C",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -602,6 +624,9 @@ def _environment(root: Path, *, user_config: bool) -> dict[str, str]:
         "PAGER": "cat",
         "GIT_CEILING_DIRECTORIES": str(root.parent),
         "GIT_DISCOVERY_ACROSS_FILESYSTEM": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+        # An empty allow list forbids every transport, overriding repository config.
+        "GIT_ALLOW_PROTOCOL": "",
     }
     for name in ("SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP"):
         if name in os.environ:
@@ -615,6 +640,12 @@ def _environment(root: Path, *, user_config: bool) -> dict[str, str]:
         environment["GIT_CONFIG_GLOBAL"] = os.devnull
         environment["HOME"] = str(root)
     return environment
+
+
+def _absolute_path() -> str:
+    """Return PATH without relative entries, which would resolve in the repository."""
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    return os.pathsep.join(entry for entry in entries if os.path.isabs(entry))
 
 
 def _command(executable: str, root: Path, arguments: list[str]) -> list[str]:
@@ -726,6 +757,11 @@ def _stream_git(
 
 
 def _terminate(process: subprocess.Popen[bytes]) -> None:
+    # Git runs in its own session: kill any helper holding stdout open too.
+    killpg = getattr(os, "killpg", None)
+    if killpg is not None:
+        with contextlib.suppress(OSError):
+            killpg(process.pid, signal.SIGKILL)
     if process.poll() is not None:
         return
     with contextlib.suppress(OSError):

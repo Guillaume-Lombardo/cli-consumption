@@ -219,6 +219,28 @@ def _git_summary_line(result: GitActivityResult) -> str:
     )
 
 
+def _bounded_git_parts(snapshots: list[Snapshot], client: Any) -> list[Snapshot]:
+    """Split git counter snapshots to the collector's request bound.
+
+    Each commit fits alone, so a git snapshot never fails for its size.
+    """
+    from cli_consumption.snapshot_split import split_partial_snapshot
+    from cli_consumption.sync import request_size
+
+    if not any(snapshot.git_commits for snapshot in snapshots):
+        return snapshots
+    max_bytes = client.max_request_bytes
+    return [
+        part
+        for snapshot in snapshots
+        for part in (
+            split_partial_snapshot(snapshot, max_bytes, measure=request_size)
+            if snapshot.git_commits
+            else [snapshot]
+        )
+    ]
+
+
 def _snapshot_label(snapshot: Snapshot) -> str:
     return GIT_ACTIVITY_LABEL if snapshot.git_commits else snapshot.provider
 
@@ -892,7 +914,7 @@ def sync(
     failures = 0
     try:
         with SyncClient(endpoint, token, allow_insecure=allow_insecure) as sync_client:
-            for snapshot in snapshots:
+            for snapshot in _bounded_git_parts(snapshots, sync_client):
                 try:
                     result = sync_client.send_snapshot(snapshot)
                 except Exception:  # Remote errors are untrusted and stay generic.
@@ -1040,6 +1062,7 @@ def upload_database(
             endpoint, token, allow_insecure=allow_insecure
         ) as upload_client:
             upload_client.require_idempotent_uploads()
+            ordered_snapshots = _bounded_git_parts(ordered_snapshots, upload_client)
             for index, snapshot in enumerate(ordered_snapshots):
                 try:
                     result = upload_client.send_snapshot(

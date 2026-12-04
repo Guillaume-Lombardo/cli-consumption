@@ -54,7 +54,7 @@ from cli_consumption.storage import (
     ingest_snapshot,
     initialize_database,
 )
-from cli_consumption.sync import snapshot_idempotency_key
+from cli_consumption.sync import request_size, snapshot_idempotency_key
 from cli_consumption.usage_report import UsageQuery
 
 GIT = shutil.which("git") or "git"
@@ -467,6 +467,120 @@ def test_untrusted_and_unusable_repositories_are_skipped(
     assert _collect(repo).skipped == {"git_repository_refused": 1}
 
 
+def _marker_absent_after(repo: Path, marker: Path, mappings=None, **overrides: Any):
+    result = _collect(repo, mappings=mappings, **overrides)
+    assert not marker.exists()
+    return result
+
+
+def test_partial_clone_never_fetches_from_a_configured_remote(
+    tmp_path: Path, home: Path
+) -> None:
+    source, _ = _repository(tmp_path / "source")
+    _git(source, "config", "uploadpack.allowFilter", "true")
+    clone = tmp_path / "service"
+    _git(
+        tmp_path,
+        "clone",
+        "-q",
+        "--no-checkout",
+        "--filter=blob:none",
+        f"file://{source}",
+        str(clone),
+    )
+    marker = tmp_path / "marker"
+    script = _script(tmp_path / "upload-pack.sh", marker)
+    _git(clone, "config", "remote.origin.uploadpack", str(script))
+    _git(clone, "config", "protocol.file.allow", "always")
+    _git(clone, "config", "core.sshCommand", str(script))
+    _git(clone, "config", "remote.origin.url", f"ext::{script} %S")
+    _git(clone, "config", "protocol.ext.allow", "always")
+
+    result = _marker_absent_after(clone, marker, mappings=[("service", str(clone))])
+    # Missing blobs cannot be fetched, so the log fails closed.
+    assert result.skipped == {"git_log_failed": 1}
+    assert not result.commits
+
+
+def test_relative_path_entries_never_resolve_inside_the_repository(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _repository(tmp_path / "service")
+    marker = tmp_path / "marker"
+    _script(repo / "git", marker)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("PATH", f".{os.pathsep}bin{os.pathsep}{os.environ['PATH']}")
+    assert "." not in git_activity._absolute_path().split(os.pathsep)
+    result = _marker_absent_after(repo, marker)
+    assert len(result.commits) == 3
+
+
+def test_repository_config_cannot_claim_the_user_email(
+    tmp_path: Path, home: Path
+) -> None:
+    repo, own = _repository(tmp_path / "service")
+    _git(repo, "config", "user.email", OTHER_EMAIL)
+    result = _collect(repo)
+    assert {row["fingerprint"] for row in result.commits} == {
+        commit_fingerprint(oid) for oid in own
+    }
+    # includeIf in the user's own configuration still selects a per-repo email.
+    (home / "work.gitconfig").write_text(f"[user]\n\temail = {OTHER_EMAIL}\n")
+    (home / ".gitconfig").write_text(
+        f"[user]\n\temail = {OWN_EMAIL}\n"
+        f'[includeIf "gitdir:{repo}/"]\n\tpath = {home / "work.gitconfig"}\n'
+    )
+    assert len(_collect(repo).commits) == 1
+
+
+def test_git_file_targets_must_be_owned(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _repository(tmp_path / "service")
+    worktree = tmp_path / "worktree"
+    _git(repo, "worktree", "add", "-q", str(worktree), "topic")
+    checked: list[Path] = []
+    original = git_activity._require_owned
+
+    def record(path: Path) -> None:
+        checked.append(path.resolve())
+        original(path)
+
+    monkeypatch.setattr(git_activity, "_require_owned", record)
+    assert len(_collect(worktree).commits) == 3
+    assert (repo / ".git").resolve() in checked
+    assert (repo / ".git" / "worktrees" / "worktree").resolve() in checked
+
+    real = os.getuid()
+    target = (repo / ".git").resolve()
+    monkeypatch.setattr(
+        git_activity.os,
+        "getuid",
+        lambda: real + 1 if checked and checked[-1] == target else real,
+    )
+    checked.clear()
+    assert _collect(worktree).skipped == {"git_repository_untrusted": 1}
+
+
+def test_submodule_pointers_and_future_dates(tmp_path: Path, home: Path) -> None:
+    repo, _ = _repository(tmp_path / "service")
+    _git(
+        repo,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"160000,{'1' * 40},vendor/lib",
+    )
+    _git(repo, "commit", "-q", "-m", "bump", date="2026-08-25T15:00:00Z")
+    _commit(repo, {"future.txt": b"x\n"}, date="2026-09-30T00:00:00Z")
+    result = _collect(repo)
+    assert len(result.commits) == 4  # the forged future commit is dropped
+    bump = [
+        row for row in result.commits if row["committed_at"].startswith("2026-08-25T15")
+    ]
+    assert [(row["files_changed"], row["additions"]) for row in bump] == [(1, 1)]
+
+
 def test_missing_git_and_missing_email_are_reported(
     tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -819,6 +933,8 @@ def test_postgresql_merge_uses_binary_text_order() -> None:
         {"author_identity": CANARY},
         {"author_identity": "hmac-sha256:" + "0" * 63},
         {"author_identity": "raw:a b"},
+        {"author_identity": "raw:no-at-sign"},
+        {"author_identity": "raw:a@b@c"},
         {"project": f"{CANARY}\nx"},
         {"project": ""},
         {"path": CANARY},
@@ -845,15 +961,57 @@ def test_schema_7_contract_for_git_commits(tmp_path: Path) -> None:
             Snapshot.from_dict({**payload, "schema_version": version})
     complete = {**payload, "partial": False}
     duplicated = {**payload, "git_commits": [_record(), _record(additions=9)]}
+    # Rejected by the strict model itself, so signed files are refused on reading.
+    for candidate in (complete, duplicated):
+        with pytest.raises(SnapshotValidationError):
+            Snapshot.from_dict(candidate)
     engine = create_database_engine(tmp_path / "usage.sqlite")
     initialize_database(engine)
     try:
-        for candidate in (complete, duplicated):
-            with pytest.raises(SnapshotValidationError):
-                ingest_snapshot(engine, Snapshot.from_dict(candidate))
+        with pytest.raises(SnapshotValidationError):
+            ingest_snapshot(engine, Snapshot(provider="codex", git_commits=[_record()]))
         assert not _rows(engine)
     finally:
         engine.dispose()
+
+
+def test_split_charges_the_optional_collection_key() -> None:
+    records = [
+        _record(fingerprint=commit_fingerprint(f"{index:040x}")) for index in range(3)
+    ]
+    snapshot = Snapshot(provider="codex", git_commits=records, partial=True)
+    single = Snapshot(provider="codex", git_commits=records[:1], partial=True)
+    limit = encoded_size(single.to_dict())
+    pieces = split_partial_snapshot(snapshot, limit)
+    assert [len(piece.git_commits) for piece in pieces] == [1, 1, 1]
+    assert all(encoded_size(piece.to_dict()) <= limit for piece in pieces)
+
+
+def test_sync_and_upload_split_git_snapshots_to_the_request_bound() -> None:
+    records = [
+        _record(fingerprint=commit_fingerprint(f"{index:040x}")) for index in range(4)
+    ]
+    other = Snapshot(provider="codex")
+    git = Snapshot(provider="codex", git_commits=records, partial=True)
+
+    class Client:
+        max_request_bytes = (
+            request_size(
+                Snapshot(
+                    provider="codex", git_commits=records[:2], partial=True
+                ).to_dict()
+            )
+            + 64
+        )
+
+    parts = cli_module._bounded_git_parts([other, git], Client())
+    assert parts[0] is other
+    assert 2 <= len(parts[1:]) < 4
+    assert sum(len(part.git_commits) for part in parts[1:]) == 4
+    assert all(
+        request_size(part.to_dict()) <= Client.max_request_bytes for part in parts
+    )
+    assert cli_module._bounded_git_parts([other], object()) == [other]
 
 
 def test_split_signed_files_extraction_and_retention(tmp_path: Path) -> None:

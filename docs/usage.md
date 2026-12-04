@@ -639,8 +639,9 @@ of the `--project` mapping that covers it, otherwise the last segment of its `or
 URL without `.git`, which is how Codex labels conversations in a git repository. A
 repository with neither is skipped. Commits come from local and remote-tracking
 branches, without merges, within `--git-days` (1 to 366, default 30). By default only
-commits whose author email matches your `user.email` count; `--git-authors all` counts
-everyone. `--git-identity hmac` stores a keyed author pseudonym and needs
+commits whose author email matches the `user.email` of your global git configuration
+count (a repository's own `user.email` is ignored; use `includeIf` in the global
+configuration for per-directory emails); `--git-authors all` counts everyone. `--git-identity hmac` stores a keyed author pseudonym and needs
 `CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes); `--git-identity raw` stores the
 author email. Neither is needed for the report.
 

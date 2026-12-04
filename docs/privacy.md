@@ -168,7 +168,7 @@ as opaque bytes inside the `--numstat` stream and are discarded while it is pars
 Scheme, credentials, host, owner, query, and fragment of the origin URL are dropped
 while deriving the label. The local `user.email` is read to keep the user's own commits
 (`--git-authors mine`, the default) and is compared in memory only. Author names are
-never read. The HMAC key is read from the environment, must hold at least 32 bytes, and
+never read. A raw identity is kept only for an email with exactly one `@`. The HMAC key is read from the environment, must hold at least 32 bytes, and
 is never stored, printed, or sent. An HMAC pseudonym is stable for one key, so anyone
 holding the key and a candidate email can confirm it; a raw identity is a personal
 email and should be enabled only with the consent of the people concerned.
@@ -186,11 +186,14 @@ commits found, per-code skip counts (such as `git_repository_untrusted` or
 error message.
 
 Repositories are untrusted input. The collector runs git with a minimal environment
-and no system or global configuration (only `git config --get user.email` reads the
-user's own configuration), disables hooks, `core.fsmonitor`, pagers, external diff and
-text conversion drivers, signature verification, and the mailmap, closes standard
-input, discards standard error, bounds time and output, and skips repositories that
-the current user does not own. Git's `safe.directory` protection is never widened.
+and no system or global configuration, disables hooks, `core.fsmonitor`, pagers,
+external diff and text conversion drivers, signature verification, the mailmap, lazy
+fetching of a partial clone's missing objects, and every transport protocol, closes
+standard input, discards standard error, bounds time and output, and skips repositories
+whose directories, including the git directory a `.git` file points to, the current
+user does not own. Git's `safe.directory` protection is never widened. The user's
+email is read only from the global configuration and its includes, never from the
+repository's own configuration.
 
 ## Threat model
 

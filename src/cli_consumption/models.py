@@ -40,7 +40,7 @@ GIT_ACTIVITY_SCHEMA = 7
 MAX_GIT_LINES = 1_000_000_000
 MAX_GIT_FILES = 10_000_000
 GIT_FINGERPRINT_PATTERN = r"^[0-9a-f]{32}$"
-GIT_AUTHOR_PATTERN = r"^(hmac-sha256:[0-9a-f]{64}|raw:[!-~]{3,320})$"
+GIT_AUTHOR_PATTERN = r"^(hmac-sha256:[0-9a-f]{64}|raw:[!-?A-~]{1,256}@[!-?A-~]{1,63})$"
 MAX_SNAPSHOT_RECORDS = 250_000
 MAX_SNAPSHOT_CONVERSATIONS = 10_000
 MAX_MODELS_PER_CONVERSATION = 256
@@ -389,6 +389,16 @@ class SnapshotPayload(StrictRecord):
         )
         if total > MAX_SNAPSHOT_RECORDS:
             raise ValueError("too many records")
+        return self
+
+    @model_validator(mode="after")
+    def validate_git_commits(self) -> SnapshotPayload:
+        # Git counters are provider-neutral: they travel only in partial snapshots,
+        # which never replace a scope-owned graph, and each commit appears once.
+        if self.git_commits:
+            keys = {(commit.project, commit.fingerprint) for commit in self.git_commits}
+            if not self.partial or len(keys) != len(self.git_commits):
+                raise ValueError("invalid git commits")
         return self
 
     @model_validator(mode="after")

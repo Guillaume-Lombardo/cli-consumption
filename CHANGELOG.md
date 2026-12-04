@@ -40,6 +40,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Exclude copied Kilo Code fork history from usage and turn counts while keeping
+  the original session ID and any new activity in the fork.
+
 - Ignore Grok Build interjection chunks when reconstructing user turns.
 
 - Count visible Goose prompts consisting only of a document as user turns.

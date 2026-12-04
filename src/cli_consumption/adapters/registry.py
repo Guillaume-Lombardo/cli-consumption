@@ -456,6 +456,7 @@ ADAPTER_SPECS = (
         KiloAdapter,
         ".local/share/kilo",
         ("kilo.db",),
+        normalization_version=2,
         documented_source="~/.local/share/kilo/kilo.db",
         home_overrides=(HomeOverride("XDG_DATA_HOME", "kilo"),),
         token_semantics="additive",

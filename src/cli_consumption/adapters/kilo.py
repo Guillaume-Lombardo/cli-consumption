@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -39,6 +40,10 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.models import Snapshot, empty_tokens
+
+_MESSAGE_ID = re.compile(r"msg_([0-9a-f]{12})[0-9A-Za-z]{14}")
+# The 48-bit ID prefix has a 12-bit counter and a wrapping millisecond clock.
+_MESSAGE_ID_CLOCK_PERIOD = 1 << 36
 
 
 @dataclass(slots=True)
@@ -128,7 +133,12 @@ class KiloAdapter:
         compactions: list[tuple[str | None, datetime | None]] = []
         timestamps = [source.created_at, source.updated_at]
 
+        copied_user_messages: set[str] = set()
         for message in source.messages:
+            if _copied_message(message, source.created_at):
+                if message.data.get("role") == "user":
+                    copied_user_messages.add(message.external_id)
+                continue
             role = _label(message.data.get("role"), 32)
             timestamp = message.created_at or _timestamp(
                 _mapping(message.data.get("time")).get("created")
@@ -162,6 +172,8 @@ class KiloAdapter:
                 parent = _label(message.data.get("parentID"), 512)
                 if parent in turns:
                     turn_key = parent
+                elif parent in copied_user_messages:
+                    turn_key = None
                 model = _model(message.data) or "unknown"
                 tokens = _usage(message.data.get("tokens"))
                 calls.append((turn_key, timestamp, model, tokens))
@@ -433,6 +445,29 @@ def _read_database(
     finally:
         if "connection" in locals():
             manager.__exit__(None, None, None)
+
+
+def _copied_message(message: _Message, session_start: datetime | None) -> bool:
+    # Session.fork reissues ascending IDs but preserves message.time.created.
+    # Require evidence of both a historical message and an ID minted in the fork.
+    if (
+        session_start is None
+        or message.created_at is None
+        or message.created_at >= session_start
+    ):
+        return False
+    match = _MESSAGE_ID.fullmatch(message.external_id)
+    if match is None:
+        return False
+    issued_ms = int(match[1], 16) >> 12
+    start_ms = round(session_start.timestamp() * 1000)
+    original_ms = round(message.created_at.timestamp() * 1000)
+    if issued_ms == original_ms % _MESSAGE_ID_CLOCK_PERIOD:
+        return False
+    # Unwrap to the nearest clock epoch around session creation. Fork IDs are
+    # minted at creation, whereas an earlier ID lies on the other side.
+    offset = (issued_ms - start_ms) % _MESSAGE_ID_CLOCK_PERIOD
+    return offset < _MESSAGE_ID_CLOCK_PERIOD // 2
 
 
 def _rank(value: _Conversation) -> tuple[int, datetime, str]:

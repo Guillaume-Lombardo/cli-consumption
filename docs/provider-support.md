@@ -766,6 +766,17 @@ assistant model calls, model references, token usage, tool names, and compaction
 while discarding titles, prompts, responses, reasoning, tool inputs/results, commands,
 errors, paths, diffs, costs, snapshots, and arbitrary metadata.
 
+[Kilo forks](https://github.com/Kilo-Org/kilocode/blob/c0b44ac0b63b4c8354db3b36ac0ed19a552ccc56/packages/opencode/src/session/session.ts#L842-L909)
+preserve a message's original creation time while assigning a fresh
+[timestamped ID](https://github.com/Kilo-Org/kilocode/blob/c0b44ac0b63b4c8354db3b36ac0ed19a552ccc56/packages/schema/src/identifier.ts#L14-L28).
+The adapter excludes historical messages and their parts when the message predates
+its session and the ID was minted at or after session creation. The original session
+keeps its ID and history. Each fork contributes its own new activity, including
+new model calls made in response to a copied prompt. Those calls have no local
+turn if their prompt was copied. The adapter keeps messages with ambiguous
+timestamps or unknown ID formats. Copied messages are excluded even when the
+original is unavailable.
+
 Kilo Code reports uncached input, cache reads, cache writes, visible output, and
 reasoning separately. Normalized input and output totals include their respective
 components. The adapter does not read the legacy IDE extension's task files, cloud-only

@@ -98,6 +98,8 @@ class UsageQuery:
     share_safe: bool = False
     # None selects the price table bundled with this release.
     pricing: PriceTable | None = None
+    group_periods: bool = True
+    accept_provider_aliases: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,12 +411,16 @@ class _Aggregation:
         self.query = query
         self.zone = resolve_timezone(query.timezone)
         self.pricing = query.pricing or bundled_pricing()
-        self.semantics = {spec.name: spec.token_semantics for spec in ADAPTER_SPECS}
+        self.providers = {spec.name: spec for spec in ADAPTER_SPECS}
+        if query.accept_provider_aliases:
+            self.providers.update(
+                (alias, spec) for spec in ADAPTER_SPECS for alias in spec.aliases
+            )
         self.untimed_providers = tuple(
             sorted(
                 name
-                for name, semantics in self.semantics.items()
-                if semantics in UNTIMED_SEMANTICS
+                for name, spec in self.providers.items()
+                if spec.token_semantics in UNTIMED_SEMANTICS
             )
         )
         window = query.window
@@ -805,7 +811,8 @@ class _Aggregation:
         yield from result.mappings().yield_per(1_000)
 
     def _semantics(self, provider: str) -> str:
-        return self.semantics.get(provider, UNAVAILABLE)
+        spec = self.providers.get(provider)
+        return spec.token_semantics if spec is not None else UNAVAILABLE
 
     def _period(self, key: str | None) -> _Accumulator:
         accumulator = self.periods.get(key)
@@ -821,7 +828,7 @@ class _Aggregation:
         return accumulator
 
     def _period_key(self, value: Any) -> str | None:
-        if not isinstance(value, str):
+        if not self.query.group_periods or not isinstance(value, str):
             return None
         try:
             local = datetime.fromisoformat(value).astimezone(self.zone)
@@ -857,7 +864,9 @@ class _Aggregation:
     def _dimension_label(self, row: Any) -> str:
         breakdown = self.query.breakdown
         if breakdown is Breakdown.PROVIDER:
-            return str(row["provider"])
+            provider = str(row["provider"])
+            spec = self.providers.get(provider)
+            return spec.name if spec is not None else provider
         if breakdown is Breakdown.PROJECT:
             return self._label(self.projects, row["project"], "project")
         return self._label(self.machines, row["source_machine"], "machine")

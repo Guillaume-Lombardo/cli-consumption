@@ -8,6 +8,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Serve bounded usage and public list-price cost estimates over MCP stdio with
+  `cli-consumption[mcp]`. The server opens an existing SQLite database read-only
+  and supports `--share-safe` label pseudonyms.
+
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

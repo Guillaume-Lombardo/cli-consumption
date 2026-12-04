@@ -40,8 +40,8 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   and breakdown usage. It selects conversations through `reporting` and mirrors the
   dashboard's token-selection contract; a generated cross-check fixture keeps it
   equal to the TypeScript analytics. `terminal_report` renders its results for the
-  `report` and `quick` commands, and later consumers such as a status line, an MCP
-  server, or budgets can reuse the same versioned JSON contract.
+  `report` and `quick` commands. The optional `mcp_server` exposes bounded aggregates
+  from the same layer through stdio and opens the local SQLite database read-only.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

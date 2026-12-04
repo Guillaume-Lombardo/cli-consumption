@@ -398,6 +398,25 @@ strictly validated, and reduced to fixed error codes that never echo its path or
 content. Only its validated `version` string reaches the output. Pricing makes no
 network request.
 
+## MCP usage tools
+
+`cli-consumption mcp` reads an existing local SQLite usage database in read-only
+mode. It does not collect, migrate, inspect provider stores, or make network
+requests. **The calling client sends MCP results to the model provider as part of
+its context.** Use `--share-safe` to replace project, model, and tool labels with
+selection-local pseudonyms. Provider names, support and token-semantics categories,
+whether a provider has stored usage, UTC days, activity counts, aggregate tokens,
+cache rates, and bundled list-price cost estimates remain visible.
+
+Detailed mode returns bounded identifier-like project, model, and tool labels,
+including recognized public model names with a vendor prefix. It assigns distinct
+pseudonyms to unsupported labels, including paths, free-form text, and labels matching
+stored usage identifiers or digests. Both modes omit
+machine labels, original paths, raw identifiers, per-conversation and per-account
+details, quota samples, and the inputs to rejected tool calls. The SDK's request
+diagnostics are suppressed, and tool failures use fixed error codes. Results are
+bounded by the date window, row limit, and serialized tool result size.
+
 ## Public synthetic demo
 
 The repository preview is generated only by `docs/demo/generate.py`. Its provider,

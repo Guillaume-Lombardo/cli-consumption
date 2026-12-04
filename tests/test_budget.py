@@ -1207,6 +1207,35 @@ def test_budget_summary_cache_expiration_and_access_order(
         engine.dispose()
 
 
+def test_budget_summary_does_not_cache_failed_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    calls = 0
+
+    def evaluate(*args: Any, **kwargs: Any) -> tuple[budget.Status, None]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise TimeoutError(CANARY)
+        return budget.Status.OK, None
+
+    monkeypatch.setattr(reporting_api, "collector_budget_status", evaluate)
+    try:
+        application = create_app(engine, read_token=READ_VALUE, budgets=config)
+        with TestClient(application, raise_server_exceptions=False) as client:
+            failed = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert failed.status_code >= 500
+            assert CANARY not in failed.text
+            recovered = client.get(BUDGET_URL, headers=READ_HEADERS)
+            assert recovered.status_code == 200
+            assert recovered.json()["calendar"] == "ok"
+            assert calls == 2
+    finally:
+        engine.dispose()
+
+
 def test_budget_summary_allows_one_concurrent_refresh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -43,6 +43,11 @@ snapshots = [
 mcp = [
     "mcp==1.30.0",
 ]
+otlp = [
+    "googleapis-common-protos==1.76.0",
+    "opentelemetry-proto==1.45.3",
+    "protobuf==7.36.2",
+]
 
 [project.urls]
 Homepage = "https://github.com/Guillaume-Lombardo/cli-consumption"

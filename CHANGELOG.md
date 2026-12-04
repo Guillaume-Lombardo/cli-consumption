@@ -8,6 +8,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Receive authenticated OTLP/HTTP metrics from Claude Code, Codex, and Gemini CLI
+  with the optional `otlp` extra. The collector stores bounded counters separately
+  from conversations and reports an all-time token total that prefers collected
+  files for matching sessions. OTLP activity counters stay separate from git
+  history counters. Identity storage defaults to off. The receiver limits new
+  rows per rolling minute and rejects stale intervals.
+
 - Collect content-free git commit counters (commits, added and deleted lines, files
   changed) from repositories selected with `--git-repo` or `--git-activity` on
   `collect`, `snapshot create`, and `sync`, and correlate them with token usage and

@@ -1448,6 +1448,7 @@ def retention_command(
                     "ingestion_runs": result.ingestion_runs,
                     "git_commits": result.git_commits,
                     "statusline_quota_observations": expired_quotas,
+                    "metric_intervals": result.metric_intervals,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1460,7 +1461,8 @@ def retention_command(
             f"{result.conversations} conversations, {result.subagents} subagents, "
             f"{result.ingestion_runs} ingestion runs, "
             f"{result.git_commits} git commits, "
-            f"{expired_quotas} expired statusline quota observations."
+            f"{expired_quotas} expired statusline quota observations, "
+            f"{result.metric_intervals} metric intervals."
         )
 
 
@@ -2181,6 +2183,16 @@ def serve(
             help="Environment variable containing the dashboard layout mutation token."
         ),
     ] = "CLI_CONSUMPTION_LAYOUT_TOKEN",
+    metrics_token_env: Annotated[
+        str,
+        typer.Option(
+            help="Environment variable containing the OTLP metrics bearer token."
+        ),
+    ] = "CLI_CONSUMPTION_METRICS_TOKEN",
+    otlp_identity: Annotated[
+        str,
+        typer.Option(help="OTLP identity storage: off (default), hmac, or raw."),
+    ] = "off",
     front: Annotated[
         bool,
         typer.Option(help="Also run the bundled persistent Next.js dashboard."),
@@ -2221,10 +2233,23 @@ def serve(
     read_token = os.environ.get(read_token_env)
     export_token = os.environ.get(export_token_env)
     layout_token = os.environ.get(layout_token_env) or None
-    if any(value == "" for value in (token, read_token, export_token)):
+    metrics_token = os.environ.get(metrics_token_env)
+    if any(value == "" for value in (token, read_token, export_token, metrics_token)):
         raise typer.BadParameter(
             "Configured token environment variables must be non-empty."
         )
+    if otlp_identity not in {"off", "hmac", "raw"}:
+        raise typer.BadParameter("--otlp-identity must be off, hmac, or raw.")
+    if otlp_identity != "off" and metrics_token is None:
+        raise typer.BadParameter("--otlp-identity requires a configured metrics token.")
+    identity_key = None
+    if otlp_identity == "hmac":
+        identity_key = os.environ.get("CLI_CONSUMPTION_IDENTITY_KEY", "")
+        if len(identity_key.encode()) < 32:
+            raise typer.BadParameter(
+                "--otlp-identity hmac requires CLI_CONSUMPTION_IDENTITY_KEY "
+                "with at least 32 bytes."
+            )
     if front:
         read_token = read_token or secrets.token_urlsafe(32)
         export_token = export_token or secrets.token_urlsafe(32)
@@ -2234,6 +2259,7 @@ def serve(
         and read_token is None
         and export_token is None
         and layout_token is None
+        and metrics_token is None
         and host not in {"127.0.0.1", "localhost", "::1"}
     ):
         raise typer.BadParameter(
@@ -2245,23 +2271,37 @@ def serve(
         and read_token is None
         and export_token is None
         and layout_token is None
+        and metrics_token is None
     ):
         typer.echo(
             "Warning: service authentication is disabled on localhost.", err=True
         )
     engine = _open_database(database)
     try:
-        application = (
-            create_app(engine, token)
-            if read_token is None and export_token is None and layout_token is None
-            else create_app(
+        if metrics_token is not None:
+            try:
+                application = create_app(
+                    engine,
+                    token,
+                    read_token=read_token,
+                    export_token=export_token,
+                    layout_token=layout_token,
+                    metrics_token=metrics_token,
+                    metrics_identity=otlp_identity,
+                    identity_key=identity_key,
+                )
+            except MissingOptionalDependencyError as error:
+                raise typer.BadParameter(str(error)) from None
+        elif read_token is None and export_token is None and layout_token is None:
+            application = create_app(engine, token)
+        else:
+            application = create_app(
                 engine,
                 token,
                 read_token=read_token,
                 export_token=export_token,
                 layout_token=layout_token,
             )
-        )
         if not front:
             uvicorn.run(application, host=host, port=port, access_log=False)
             return

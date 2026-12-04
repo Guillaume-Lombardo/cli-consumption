@@ -1,9 +1,16 @@
-import type {
-  ActivityDay,
-  ActivityMetric,
-  DashboardChartCatalog,
-  TokenBreakdownDimension,
-  TokenSeriesBucket,
+import {
+  type ActivityDay,
+  type ActivityMetric,
+  type CacheInsightRow,
+  type DashboardChartCatalog,
+  INSIGHT_FREQUENT_COMPACTIONS,
+  INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
+  INSIGHT_LOW_CACHE_RATE,
+  INSIGHT_REPEATED_TOOL_RUN,
+  type InsightCoverage,
+  type TokenBreakdownDimension,
+  type TokenSeriesBucket,
+  type UsageInsights,
 } from "@cli-consumption/contracts";
 import {
   type CSSProperties,
@@ -12,7 +19,13 @@ import {
   useEffect,
   useState,
 } from "react";
-import { COST_ESTIMATE_LABEL, formatCost, formatCostSummary } from "./index";
+import {
+  COST_ESTIMATE_LABEL,
+  formatCost,
+  formatCostSummary,
+  formatInsightRatio,
+  INSIGHTS_LABEL,
+} from "./index";
 
 const ACTIVITY_LABELS: Record<ActivityMetric, string> = {
   tokens: "Tokens",
@@ -596,5 +609,192 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+/**
+ * Explain which providers cannot report a signal; their value is n/a, not zero.
+ * Without any covered provider the counts are not measurements, so none is shown.
+ */
+function coverageHelp(coverage: InsightCoverage, signal: string, definition: string) {
+  const missing = coverage.unavailableProviders;
+  if (!coverage.providers.length) {
+    return missing.length
+      ? `n/a for ${missing.join(", ")}: no ${signal} recorded.`
+      : `n/a: no ${signal} recorded.`;
+  }
+  return missing.length
+    ? `${definition} n/a for ${missing.join(", ")}: no ${signal} recorded.`
+    : definition;
+}
+
+function count(value: number) {
+  return value.toLocaleString("en");
+}
+
+function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <section
+      className="table-scroll"
+      aria-label={`Scrollable ${caption.toLowerCase()}`}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
+      tabIndex={0}
+    >
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Label</th>
+            <th scope="col">Cache read rate</th>
+            <th scope="col">Cache reads</th>
+            <th scope="col">Input tokens</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={`${row.kind}:${row.label}`}>
+              <th scope="row" title={row.label}>
+                {row.label}
+              </th>
+              <td>{formatInsightRatio(row.rate)}</td>
+              <td>{count(row.cacheReadTokens)}</td>
+              <td>{count(row.inputTokens)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/**
+ * Render the usage insight indicators. Every value is a correlation from
+ * content-free metadata; unavailable values read "n/a" and are never zero.
+ */
+export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
+  const { aborts, cache, compaction, delegation, pressure, toolRepeats, workItems } =
+    insights;
+  const lowCacheRate = `${Math.round(100 * INSIGHT_LOW_CACHE_RATE)}%`;
+  return (
+    <div className="usage-insights">
+      <p className="cost-label">{INSIGHTS_LABEL}</p>
+      <div className="mini-grid">
+        <Metric
+          label="Cache read rate"
+          value={formatInsightRatio(cache.rate)}
+          help={coverageHelp(
+            cache,
+            "cache reads",
+            `Cache reads / input tokens (${count(cache.cacheReadTokens)} of ${count(cache.inputTokens)}).`,
+          )}
+        />
+        <Metric
+          label="Low-cache sessions"
+          value={
+            cache.providers.length
+              ? `${count(cache.lowCacheSessions)} of ${count(cache.eligibleSessions)}`
+              : "n/a"
+          }
+          help={`Sessions with at least ${count(INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS)} input tokens and under ${lowCacheRate} cache reads.`}
+        />
+        <Metric
+          label="Compactions / 100 turns"
+          value={
+            compaction.per100Turns === null ? "n/a" : compaction.per100Turns.toFixed(1)
+          }
+          help={coverageHelp(
+            compaction,
+            "compaction events",
+            `${count(compaction.events)} compactions over ${count(compaction.turns)} turns; ${count(compaction.frequentSessions)} of ${count(compaction.compactedSessions)} compacted sessions had ${INSIGHT_FREQUENT_COMPACTIONS} or more.`,
+          )}
+        />
+        <Metric
+          label="High context pressure"
+          value={formatInsightRatio(pressure.share)}
+          help={coverageHelp(
+            pressure,
+            "context samples",
+            `${count(pressure.highPressureSessions)} of ${count(pressure.sampledSessions)} sampled sessions reached 80% of the context window.`,
+          )}
+        />
+        <Metric
+          label="Aborted turns"
+          value={formatInsightRatio(aborts.rate)}
+          help={coverageHelp(
+            aborts,
+            "aborted turns",
+            `${count(aborts.abortedTurns)} of ${count(aborts.closedTurns)} closed turns; a technical status, not task quality.`,
+          )}
+        />
+        <Metric
+          label="Failed work items"
+          value={formatInsightRatio(workItems.rate)}
+          help={coverageHelp(
+            workItems,
+            "failed work items",
+            `${count(workItems.failed)} of ${count(workItems.finished)} finished work items.`,
+          )}
+        />
+        <Metric
+          label="Repeated tool runs"
+          value={formatInsightRatio(toolRepeats.share)}
+          help={
+            toolRepeats.available
+              ? coverageHelp(
+                  toolRepeats,
+                  "tool calls attached to turns",
+                  `${count(toolRepeats.turnsWithRuns ?? 0)} of ${count(toolRepeats.toolTurns ?? 0)} turns with tools had ${INSIGHT_REPEATED_TOOL_RUN} or more identical consecutive tool calls.`,
+                )
+              : "n/a in share-safe output: tool names are replaced by categories."
+          }
+        />
+        <Metric
+          label="Subagent token share"
+          value={formatInsightRatio(delegation.share)}
+          help={coverageHelp(
+            delegation,
+            "subagent relationships",
+            `${count(delegation.delegatedTokens)} of ${count(delegation.totalTokens)} measured tokens in ${count(delegation.delegatedSessions)} subagent sessions.`,
+          )}
+        />
+      </div>
+      <div className="cost-breakdown">
+        <CacheTable caption="Cache read rate by model" rows={cache.byModel} />
+        <CacheTable caption="Cache read rate by project" rows={cache.byProject} />
+        {compaction.trend.length ? (
+          <section
+            className="table-scroll"
+            aria-label="Scrollable weekly compaction trend"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
+            tabIndex={0}
+          >
+            <table>
+              <caption>Weekly compaction trend (UTC weeks)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Week of</th>
+                  <th scope="col">Compactions</th>
+                  <th scope="col">Turns</th>
+                  <th scope="col">Per 100 turns</th>
+                </tr>
+              </thead>
+              <tbody>
+                {compaction.trend.map((week) => (
+                  <tr key={week.week}>
+                    <th scope="row">{week.week}</th>
+                    <td>{count(week.events)}</td>
+                    <td>{count(week.turns)}</td>
+                    <td>
+                      {week.per100Turns === null ? "n/a" : week.per100Turns.toFixed(1)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+      </div>
+    </div>
   );
 }

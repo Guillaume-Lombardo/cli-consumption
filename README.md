@@ -65,6 +65,7 @@ uv tool run cli-consumption report daily
 uv tool run cli-consumption report monthly --by model --since 2026-09-01
 uv tool run cli-consumption report session --provider claude --json
 uv tool run cli-consumption report blocks --timezone Europe/Paris
+uv tool run cli-consumption report insights
 uv tool run cli-consumption report git --project service
 ```
 
@@ -175,7 +176,7 @@ for ingestion, idempotency, migrations, report limits, and collector behavior.
 | --- | --- |
 | `quick` | Collect detected providers, then print the daily usage report. |
 | `collect` | Collect local or copied provider data into SQL. |
-| `report` | Print usage tables, quota or activity blocks, and git correlations from SQL. |
+| `report` | Print usage tables, usage insights, quota or activity blocks, and git correlations from SQL. |
 | `statusline` | Print a one-line Claude Code status line from SQL and stdin. |
 | `mcp` | Serve local SQLite usage aggregates over MCP stdio. |
 | `snapshot` | Create or ingest signed, compressed offline snapshot files. |

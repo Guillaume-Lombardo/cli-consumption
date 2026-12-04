@@ -17,6 +17,7 @@ export const DASHBOARD_WIDGET_REGISTRY = {
   "technical-work-items": { minWidth: 3, maxWidth: 12, minHeight: 1, maxHeight: 4 },
   cohorts: { minWidth: 6, maxWidth: 12, minHeight: 1, maxHeight: 6 },
   "data-quality": { minWidth: 3, maxWidth: 12, minHeight: 1, maxHeight: 4 },
+  "usage-insights": { minWidth: 6, maxWidth: 12, minHeight: 1, maxHeight: 6 },
   "conversation-explorer": {
     minWidth: 12,
     maxWidth: 12,
@@ -53,26 +54,61 @@ const DEFAULT_WIDGET_TYPES: readonly DashboardWidgetType[] = [
   "technical-work-items",
   "cohorts",
   "data-quality",
+  "usage-insights",
   "conversation-explorer",
 ];
+
+const FULL_WIDTH_DEFAULTS: ReadonlySet<DashboardWidgetType> = new Set([
+  "headline-metrics",
+  "usage-insights",
+  "conversation-explorer",
+]);
+const DEFAULT_HEIGHTS: Partial<Record<DashboardWidgetType, number>> = {
+  "usage-insights": 2,
+  "conversation-explorer": 2,
+};
+
+/** Pair half-width widgets left to right; full-width widgets take a new row. */
+function defaultWidgets(): DashboardWidgetV1[] {
+  const widgets: DashboardWidgetV1[] = [];
+  let row = 0;
+  let leftTaken = false;
+  for (const type of DEFAULT_WIDGET_TYPES) {
+    const height = DEFAULT_HEIGHTS[type] ?? 1;
+    let x = 0;
+    let y = row;
+    let width = 6;
+    if (FULL_WIDTH_DEFAULTS.has(type)) {
+      if (leftTaken) {
+        row += 1;
+        leftTaken = false;
+      }
+      y = row;
+      width = 12;
+      row += height;
+    } else if (leftTaken) {
+      x = 6;
+      row += 1;
+      leftTaken = false;
+    } else {
+      leftTaken = true;
+    }
+    widgets.push({
+      id: type,
+      type,
+      position: { x, y },
+      size: { width, height },
+      config: {},
+    });
+  }
+  return widgets;
+}
 
 /** Canonical replacement for the pre-layout dashboard composition. */
 export const DEFAULT_DASHBOARD_LAYOUT_V1: DashboardLayoutV1 = {
   version: DASHBOARD_LAYOUT_VERSION,
   columns: DASHBOARD_GRID_COLUMNS,
-  widgets: DEFAULT_WIDGET_TYPES.map((type, index) => {
-    const full = type === "headline-metrics" || type === "conversation-explorer";
-    return {
-      id: type,
-      type,
-      position: {
-        x: full || index % 2 === 1 ? 0 : 6,
-        y: index === 0 ? 0 : Math.ceil(index / 2),
-      },
-      size: { width: full ? 12 : 6, height: type === "conversation-explorer" ? 2 : 1 },
-      config: {},
-    };
-  }),
+  widgets: defaultWidgets(),
 };
 
 const INSTANCE_SUFFIXES = new Set(
@@ -277,6 +313,92 @@ export interface DashboardChartCatalog {
   };
 }
 
+/**
+ * Usage insights (G1L-668): correlations and estimates derived only from approved
+ * usage metadata. They are not a measure of quality, productivity, or billing.
+ * Every threshold below is part of the documented definition (docs/usage.md) and is
+ * mirrored by `cli_consumption.insights_report`; `usageInsights` in the
+ * analytics package computes them.
+ */
+export const INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS = 100_000;
+/** A session is low-cache when cache reads are below half of its input tokens. */
+export const INSIGHT_LOW_CACHE_RATE = 0.5;
+export const INSIGHT_FREQUENT_COMPACTIONS = 3;
+/** High context pressure: input at or above 4/5 of the context window. */
+export const INSIGHT_HIGH_PRESSURE = { numerator: 4, denominator: 5 } as const;
+export const INSIGHT_REPEATED_TOOL_RUN = 3;
+export const INSIGHT_TREND_WEEKS = 8;
+export const MAX_INSIGHT_ROWS = 10;
+
+/** Providers that record one signal, split by presence in the selection. */
+export interface InsightCoverage {
+  providers: string[];
+  unavailableProviders: string[];
+}
+
+export interface CacheInsightRow {
+  label: string;
+  kind: "label" | "remainder";
+  inputTokens: number;
+  cacheReadTokens: number;
+  rate: number | null;
+}
+
+export interface CompactionTrendWeek {
+  week: string;
+  events: number;
+  turns: number;
+  per100Turns: number | null;
+}
+
+export interface UsageInsights {
+  cache: InsightCoverage & {
+    inputTokens: number;
+    cacheReadTokens: number;
+    rate: number | null;
+    byModel: CacheInsightRow[];
+    byProject: CacheInsightRow[];
+    eligibleSessions: number;
+    lowCacheSessions: number;
+  };
+  compaction: InsightCoverage & {
+    events: number;
+    turns: number;
+    per100Turns: number | null;
+    compactedSessions: number;
+    frequentSessions: number;
+    trend: CompactionTrendWeek[];
+  };
+  pressure: InsightCoverage & {
+    sampledSessions: number;
+    highPressureSessions: number;
+    share: number | null;
+  };
+  aborts: InsightCoverage & {
+    closedTurns: number;
+    abortedTurns: number;
+    rate: number | null;
+  };
+  workItems: InsightCoverage & {
+    finished: number;
+    failed: number;
+    rate: number | null;
+  };
+  toolRepeats: InsightCoverage & {
+    available: boolean;
+    toolTurns: number | null;
+    turnsWithRuns: number | null;
+    runs: number | null;
+    share: number | null;
+  };
+  delegation: InsightCoverage & {
+    totalTokens: number;
+    delegatedTokens: number;
+    share: number | null;
+    delegatedSessions: number;
+  };
+}
+
 /** The prices behind every estimate of one dataset (ADR 0008). */
 export interface DashboardPricing {
   currency: string;
@@ -398,6 +520,19 @@ export interface DashboardIngestionRun {
   duplicates: number;
 }
 
+export const INSIGHT_SIGNAL_NAMES = [
+  "cache",
+  "compaction",
+  "aborts",
+  "workItems",
+  "delegation",
+  "pressure",
+  "toolRuns",
+] as const;
+
+export type InsightSignalName = (typeof INSIGHT_SIGNAL_NAMES)[number];
+export type DashboardInsightSignals = Record<InsightSignalName, string[]>;
+
 export interface DashboardDatasetV1 {
   contractVersion: typeof DASHBOARD_DATASET_VERSION;
   meta: {
@@ -406,6 +541,11 @@ export interface DashboardDatasetV1 {
     pricing?: DashboardPricing;
     /** Model filter of the query that produced the dataset (aliases if share-safe). */
     selectedModels?: string[];
+    /**
+     * Selected providers that record each usage-insight signal anywhere in storage,
+     * independent of the export window and filters (ADR 0008 coverage evidence).
+     */
+    insightSignals?: DashboardInsightSignals;
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -463,6 +603,21 @@ function validSelectedModels(value: unknown): boolean {
   );
 }
 
+function validInsightSignals(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (object(value) &&
+      exactKeys(value, INSIGHT_SIGNAL_NAMES) &&
+      INSIGHT_SIGNAL_NAMES.every((name) => {
+        const providers = value[name];
+        return (
+          Array.isArray(providers) &&
+          providers.every((provider) => typeof provider === "string")
+        );
+      }))
+  );
+}
+
 function validPricing(value: unknown): boolean {
   if (value === undefined) return true;
   if (!object(value) || !exactKeys(value, PRICING_KEYS)) return false;
@@ -495,6 +650,7 @@ export function assertDashboardDatasetV1(
     typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
     !validPricing((meta as Record<string, unknown>).pricing) ||
     !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
+    !validInsightSignals((meta as Record<string, unknown>).insightSignals) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
     throw new TypeError("invalid_dashboard_dataset");

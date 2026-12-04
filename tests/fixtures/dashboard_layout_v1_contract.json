@@ -20,6 +20,7 @@
     "technical-work-items": { "minWidth": 3, "maxWidth": 12, "minHeight": 1, "maxHeight": 4 },
     "cohorts": { "minWidth": 6, "maxWidth": 12, "minHeight": 1, "maxHeight": 6 },
     "data-quality": { "minWidth": 3, "maxWidth": 12, "minHeight": 1, "maxHeight": 4 },
+    "usage-insights": { "minWidth": 6, "maxWidth": 12, "minHeight": 1, "maxHeight": 6 },
     "conversation-explorer": { "minWidth": 12, "maxWidth": 12, "minHeight": 2, "maxHeight": 8 }
   },
   "default": {
@@ -37,7 +38,8 @@
       { "id": "technical-work-items", "type": "technical-work-items", "position": { "x": 6, "y": 4 }, "size": { "width": 6, "height": 1 }, "config": {} },
       { "id": "cohorts", "type": "cohorts", "position": { "x": 0, "y": 5 }, "size": { "width": 6, "height": 1 }, "config": {} },
       { "id": "data-quality", "type": "data-quality", "position": { "x": 6, "y": 5 }, "size": { "width": 6, "height": 1 }, "config": {} },
-      { "id": "conversation-explorer", "type": "conversation-explorer", "position": { "x": 0, "y": 6 }, "size": { "width": 12, "height": 2 }, "config": {} }
+      { "id": "usage-insights", "type": "usage-insights", "position": { "x": 0, "y": 6 }, "size": { "width": 12, "height": 2 }, "config": {} },
+      { "id": "conversation-explorer", "type": "conversation-explorer", "position": { "x": 0, "y": 8 }, "size": { "width": 12, "height": 2 }, "config": {} }
     ]
   }
 }

@@ -1,12 +1,13 @@
 import {
-  assertDashboardDatasetV1,
   type ActivityDay,
   type ActivityMetric,
-  type DashboardCompaction,
-  type DashboardConversation,
-  type DashboardContextSample,
-  type DashboardDatasetV1,
+  assertDashboardDatasetV1,
+  type CacheInsightRow,
   type DashboardChartCatalog,
+  type DashboardCompaction,
+  type DashboardContextSample,
+  type DashboardConversation,
+  type DashboardDatasetV1,
   type DashboardModelCall,
   type DashboardPricing,
   type DashboardSubagent,
@@ -14,9 +15,32 @@ import {
   type DashboardTurn,
   type DashboardTurnSetting,
   type DashboardWorkItem,
+  INSIGHT_FREQUENT_COMPACTIONS,
+  INSIGHT_HIGH_PRESSURE,
+  INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
+  INSIGHT_LOW_CACHE_RATE,
+  INSIGHT_REPEATED_TOOL_RUN,
+  INSIGHT_TREND_WEEKS,
+  type InsightCoverage,
+  type InsightSignalName,
+  MAX_INSIGHT_ROWS,
   MAX_TOKEN_SERIES_LABEL_BUCKETS,
   type TokenBreakdownDimension,
   type TokenSeriesBucket,
+  type UsageInsights,
+} from "@cli-consumption/contracts";
+
+export {
+  type CacheInsightRow,
+  INSIGHT_FREQUENT_COMPACTIONS,
+  INSIGHT_HIGH_PRESSURE,
+  INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
+  INSIGHT_LOW_CACHE_RATE,
+  INSIGHT_REPEATED_TOOL_RUN,
+  INSIGHT_TREND_WEEKS,
+  type InsightCoverage,
+  MAX_INSIGHT_ROWS,
+  type UsageInsights,
 } from "@cli-consumption/contracts";
 
 export interface DashboardRange {
@@ -1006,6 +1030,347 @@ export function createDashboardCalculations(input: unknown) {
       }));
   }
 
+  /** Return the provider of a record's conversation, or "unknown". */
+  function providerOf(conversationKey: number | null) {
+    return (
+      (conversationKey === null ? undefined : conversationByKey[conversationKey])
+        ?.provider || "unknown"
+    );
+  }
+
+  const measuredSemantics = (conversationKey: number) => {
+    const semantics = conversationByKey[conversationKey]?.tokenSemantics;
+    return (
+      semantics === "additive" ||
+      semantics === "conversation-aggregate" ||
+      semantics === "context-snapshot"
+    );
+  };
+
+  /**
+   * Providers that record each insight signal. Datasets carry whole-store evidence
+   * in `meta.insightSignals`, so every on-screen range and the terminal report agree;
+   * older datasets fall back to the evidence they contain. A provider that never
+   * recorded a signal cannot be told apart from one that does not report it, so its
+   * value is unavailable rather than zero (ADR 0008).
+   */
+  const storedSignals = data.meta.insightSignals;
+  const derivedSignals = {
+    cache: new Set(
+      data.modelCalls
+        .filter(
+          (call) =>
+            measuredSemantics(call.conversationKey) && call.cached_input_tokens > 0,
+        )
+        .map((call) => providerOf(call.conversationKey)),
+    ),
+    compaction: new Set(
+      data.compactions.map((compaction) => providerOf(compaction.conversationKey)),
+    ),
+    aborts: new Set(
+      data.turns
+        .filter((turn) => turn.status === "aborted")
+        .map((turn) => providerOf(turn.conversationKey)),
+    ),
+    workItems: new Set(
+      data.workItems
+        .filter((item) => item.status === "failed")
+        .map((item) => providerOf(item.conversationKey)),
+    ),
+    delegation: new Set(data.subagents.map((subagent) => subagent.provider)),
+    pressure: new Set(
+      data.contextSamples.map((sample) => providerOf(sample.conversationKey)),
+    ),
+    toolRuns: new Set(
+      data.toolCalls
+        .filter((tool) => tool.turnKey !== null)
+        .map((tool) => providerOf(tool.conversationKey)),
+    ),
+  };
+  const insightSignals: Record<InsightSignalName, ReadonlySet<string>> = storedSignals
+    ? {
+        cache: new Set(storedSignals.cache),
+        compaction: new Set(storedSignals.compaction),
+        aborts: new Set(storedSignals.aborts),
+        workItems: new Set(storedSignals.workItems),
+        delegation: new Set(storedSignals.delegation),
+        pressure: new Set(storedSignals.pressure),
+        toolRuns: new Set(storedSignals.toolRuns),
+      }
+    : derivedSignals;
+  const childConversationKeys = new Set(
+    data.subagents
+      .map((subagent) => subagent.childConversationKey)
+      .filter((key) => key !== null),
+  );
+
+  const share = (numerator: number, denominator: number) =>
+    denominator > 0 ? numerator / denominator : null;
+
+  /** ISO week start (Monday, UTC) of a timestamp, or null when it is undated. */
+  function utcWeek(value: string | null | undefined) {
+    if (!validDate(value)) return null;
+    const date = new Date(value);
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+    return date.toISOString().slice(0, 10);
+  }
+
+  /** Group cache counters, ordered by input tokens with a bounded remainder. */
+  function cacheRows(
+    calls: readonly DashboardModelCall[],
+    label: (call: DashboardModelCall) => string,
+    remainder: string,
+  ): CacheInsightRow[] {
+    const groups = new Map<string, [number, number]>();
+    for (const call of calls) {
+      const key = label(call) || "unknown";
+      const entry = groups.get(key) ?? [0, 0];
+      entry[0] += call.input_tokens;
+      entry[1] += call.cached_input_tokens;
+      groups.set(key, entry);
+    }
+    const rows = [...groups].map(
+      ([key, [input, cached]]): CacheInsightRow => ({
+        label: key,
+        kind: "label",
+        inputTokens: input,
+        cacheReadTokens: cached,
+        rate: share(cached, input),
+      }),
+    );
+    rows.sort(
+      (left, right) =>
+        right.inputTokens - left.inputTokens ||
+        compareCodeUnits(left.label, right.label),
+    );
+    if (rows.length <= MAX_INSIGHT_ROWS) return rows;
+    const kept = rows.slice(0, MAX_INSIGHT_ROWS - 1);
+    const rest = rows.slice(kept.length);
+    const input = rest.reduce((sum, row) => sum + row.inputTokens, 0);
+    const cached = rest.reduce((sum, row) => sum + row.cacheReadTokens, 0);
+    return [
+      ...kept,
+      {
+        label: remainder,
+        kind: "remainder",
+        inputTokens: input,
+        cacheReadTokens: cached,
+        rate: share(cached, input),
+      },
+    ];
+  }
+
+  /**
+   * Compute the usage insight indicators of one slice from content-free metadata.
+   * Definitions are documented in docs/usage.md; values are correlations, not a
+   * measure of quality, productivity, or billing, and unavailable values are null.
+   */
+  function usageInsights(slice: DashboardSlice): UsageInsights {
+    const present = [
+      ...new Set(slice.conversations.map((conversation) => conversation.provider)),
+    ].sort(compareCodeUnits);
+    const coverage = (covered: ReadonlySet<string>): InsightCoverage => ({
+      providers: present.filter((provider) => covered.has(provider)),
+      unavailableProviders: present.filter((provider) => !covered.has(provider)),
+    });
+
+    const cacheCalls = slice.calls.filter(
+      (call) =>
+        measuredSemantics(call.conversationKey) &&
+        insightSignals.cache.has(providerOf(call.conversationKey)),
+    );
+    const inputTokens = total(cacheCalls, "input_tokens");
+    const cacheReadTokens = total(cacheCalls, "cached_input_tokens");
+    const sessions = new Map<number, [number, number]>();
+    for (const call of cacheCalls) {
+      const entry = sessions.get(call.conversationKey) ?? [0, 0];
+      entry[0] += call.input_tokens;
+      entry[1] += call.cached_input_tokens;
+      sessions.set(call.conversationKey, entry);
+    }
+    const eligible = [...sessions.values()].filter(
+      ([input]) => input >= INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
+    );
+
+    const compactions = slice.compactions.filter((compaction) =>
+      insightSignals.compaction.has(providerOf(compaction.conversationKey)),
+    );
+    const compactionTurns = slice.turns.filter((turn) =>
+      insightSignals.compaction.has(providerOf(turn.conversationKey)),
+    );
+    const perSession = new Map<number, number>();
+    for (const compaction of compactions) {
+      perSession.set(
+        compaction.conversationKey,
+        (perSession.get(compaction.conversationKey) ?? 0) + 1,
+      );
+    }
+    const weeks = new Map<string, [number, number]>();
+    for (const compaction of compactions) {
+      const week = utcWeek(compaction.timestamp);
+      if (week === null) continue;
+      const entry = weeks.get(week) ?? [0, 0];
+      entry[0] += 1;
+      weeks.set(week, entry);
+    }
+    for (const turn of compactionTurns) {
+      const week = utcWeek(turn.startedAt);
+      if (week === null) continue;
+      const entry = weeks.get(week) ?? [0, 0];
+      entry[1] += 1;
+      weeks.set(week, entry);
+    }
+    const trend = [...weeks]
+      .sort((left, right) => compareCodeUnits(left[0], right[0]))
+      .slice(-INSIGHT_TREND_WEEKS)
+      .map(([week, [events, turns]]) => ({
+        week,
+        events,
+        turns,
+        per100Turns: turns > 0 ? (100 * events) / turns : null,
+      }));
+
+    const peaks = new Map<number, boolean>();
+    for (const sample of slice.contexts) {
+      const high =
+        INSIGHT_HIGH_PRESSURE.denominator * sample.inputTokens >=
+        INSIGHT_HIGH_PRESSURE.numerator * sample.contextWindowTokens;
+      peaks.set(
+        sample.conversationKey,
+        (peaks.get(sample.conversationKey) ?? false) || high,
+      );
+    }
+    const highPressureSessions = [...peaks.values()].filter(Boolean).length;
+
+    const closed = slice.turns.filter(
+      (turn) =>
+        insightSignals.aborts.has(providerOf(turn.conversationKey)) &&
+        (turn.status === "completed" || turn.status === "aborted"),
+    );
+    const aborted = closed.filter((turn) => turn.status === "aborted").length;
+
+    const finished = slice.work.filter(
+      (item) =>
+        insightSignals.workItems.has(providerOf(item.conversationKey)) &&
+        (item.status === "completed" || item.status === "failed"),
+    );
+    const failed = finished.filter((item) => item.status === "failed").length;
+
+    let toolRepeats: UsageInsights["toolRepeats"] = {
+      ...coverage(insightSignals.toolRuns),
+      available: false,
+      toolTurns: null,
+      turnsWithRuns: null,
+      runs: null,
+      share: null,
+    };
+    if (!data.meta.shareSafe) {
+      const byTurn = new Map<number, DashboardToolCall[]>();
+      for (const tool of slice.tools) {
+        if (tool.turnKey === null) continue;
+        const tools = byTurn.get(tool.turnKey) ?? [];
+        tools.push(tool);
+        byTurn.set(tool.turnKey, tools);
+      }
+      let runs = 0;
+      let turnsWithRuns = 0;
+      for (const tools of byTurn.values()) {
+        const ordered = [...tools].sort(
+          (left, right) => left.sequence - right.sequence,
+        );
+        let turnRuns = 0;
+        let length = 0;
+        let previous: string | null = null;
+        for (const tool of ordered) {
+          length = tool.tool !== null && tool.tool === previous ? length + 1 : 1;
+          previous = tool.tool;
+          if (tool.tool !== null && length === INSIGHT_REPEATED_TOOL_RUN) turnRuns += 1;
+        }
+        runs += turnRuns;
+        if (turnRuns) turnsWithRuns += 1;
+      }
+      toolRepeats = {
+        ...coverage(insightSignals.toolRuns),
+        available: true,
+        toolTurns: byTurn.size,
+        turnsWithRuns,
+        runs,
+        share: share(turnsWithRuns, byTurn.size),
+      };
+    }
+
+    const delegationCalls = slice.calls.filter(
+      (call) =>
+        measuredSemantics(call.conversationKey) &&
+        insightSignals.delegation.has(providerOf(call.conversationKey)),
+    );
+    const delegatedCalls = delegationCalls.filter((call) =>
+      childConversationKeys.has(call.conversationKey),
+    );
+    const totalTokens = total(delegationCalls, "total_tokens");
+    const delegatedTokens = total(delegatedCalls, "total_tokens");
+
+    return {
+      cache: {
+        ...coverage(insightSignals.cache),
+        inputTokens,
+        cacheReadTokens,
+        rate: share(cacheReadTokens, inputTokens),
+        byModel: cacheRows(cacheCalls, (call) => call.model, "Other models"),
+        byProject: cacheRows(
+          cacheCalls,
+          (call) => conversationByKey[call.conversationKey]?.project ?? "unknown",
+          "Other projects",
+        ),
+        eligibleSessions: eligible.length,
+        lowCacheSessions: eligible.filter(
+          ([input, cached]) => cached < INSIGHT_LOW_CACHE_RATE * input,
+        ).length,
+      },
+      compaction: {
+        ...coverage(insightSignals.compaction),
+        events: compactions.length,
+        turns: compactionTurns.length,
+        per100Turns: compactionTurns.length
+          ? (100 * compactions.length) / compactionTurns.length
+          : null,
+        compactedSessions: perSession.size,
+        frequentSessions: [...perSession.values()].filter(
+          (count) => count >= INSIGHT_FREQUENT_COMPACTIONS,
+        ).length,
+        trend,
+      },
+      pressure: {
+        ...coverage(insightSignals.pressure),
+        sampledSessions: peaks.size,
+        highPressureSessions,
+        share: share(highPressureSessions, peaks.size),
+      },
+      aborts: {
+        ...coverage(insightSignals.aborts),
+        closedTurns: closed.length,
+        abortedTurns: aborted,
+        rate: share(aborted, closed.length),
+      },
+      workItems: {
+        ...coverage(insightSignals.workItems),
+        finished: finished.length,
+        failed,
+        rate: share(failed, finished.length),
+      },
+      toolRepeats,
+      delegation: {
+        ...coverage(insightSignals.delegation),
+        totalTokens,
+        delegatedTokens,
+        share: share(delegatedTokens, totalTokens),
+        delegatedSessions: new Set(delegatedCalls.map((call) => call.conversationKey))
+          .size,
+      },
+    };
+  }
+
   return Object.freeze({
     activeMs,
     chartCatalog,
@@ -1026,6 +1391,7 @@ export function createDashboardCalculations(input: unknown) {
     selectSlice,
     semanticTokenCalls,
     total,
+    usageInsights,
     validDate,
   });
 }

@@ -34,7 +34,7 @@ describe("layout editor model", () => {
     const widget = firstFitWidget(DEFAULT_DASHBOARD_LAYOUT_V1, "activity");
     expect(widget).toMatchObject({
       id: "activity-1",
-      position: { x: 0, y: 8 },
+      position: { x: 0, y: 10 },
       size: { height: 1, width: 3 },
       type: "activity",
     });

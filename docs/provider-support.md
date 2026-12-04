@@ -18,7 +18,7 @@
 | Kilo Code | `kilo` | — | `supported` | `~/.local/share/kilo/kilo.db` | `additive` |
 | Kimi Code CLI | `kimi` | — | `supported` | `~/.kimi/sessions/ and ~/.kimi-code/sessions/` | `additive` |
 | Mistral Vibe CLI | `mistral-vibe` | — | `supported` | `~/.vibe/logs/session/` | `conversation-aggregate` |
-| OpenCode | `opencode` | — | `supported` | `~/.local/share/opencode/opencode.db` | `additive` |
+| OpenCode | `opencode` | — | `supported` | `~/.local/share/opencode/` (standard and channel databases) | `additive` |
 | OpenHands CLI | `openhands` | — | `supported` | `~/.openhands/conversations/` | `additive` |
 | Pi | `pi` | — | `supported` | `~/.pi/agent/sessions/` | `additive` |
 | Plandex | `plandex` | — | `supported` | `/plandex-server` | `additive` |
@@ -60,8 +60,8 @@ with both issues. The JSON `schema_version` is 3.
 The diagnostic is deliberately coarse: it does not persist collected records or emit
 local paths, environment values, provider identifiers, record counts, malformed
 values, or parser errors. The optional JSON field `warning` has the fixed value
-`provider_home_unavailable` when a configured directory could not be resolved or
-accessed. A provider with another usable store can still report `compatible`.
+`provider_home_unavailable` when a configured directory or database file cannot be
+used. A provider with another usable store can still report `compatible`.
 
 Collection failures expose only the canonical provider name and a fixed code:
 `provider_limit_exceeded` for an input or snapshot safety bound,
@@ -98,7 +98,7 @@ generation. A shared root may exist before a CLI creates its store.
 | Kilo Code | `XDG_DATA_HOME/kilo`. The adapter expects the standard `kilo.db` filename. | [Session history](https://github.com/Kilo-Org/kilocode/blob/v7.8.40/packages/kilo-docs/pages/code-with-ai/agents/session-history.md#L154) |
 | Kimi | `KIMI_SHARE_DIR` selects the legacy home. Independently, `KIMI_CODE_HOME` selects the 2.x home. | [Legacy share directory](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/share.py), [2.x bootstrap](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/app/bootstrap/bootstrap.ts#L208) |
 | Mistral Vibe | `VIBE_HOME` selects the base containing `logs/session/`. | [Vibe home](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/utils/vibe_home.py), [session log path](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/paths/_vibe_home.py#L18) |
-| OpenCode | `XDG_DATA_HOME/opencode`. The adapter expects the standard `opencode.db` filename. | [Database location](https://opencode.ai/docs/cli/providers/) |
+| OpenCode | `OPENCODE_DB` selects one database. Relative values use `XDG_DATA_HOME/opencode` or `~/.local/share/opencode/`. | [Database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts) |
 | OpenHands CLI | `OPENHANDS_CONVERSATIONS_DIR` points directly to conversations. Otherwise use `OPENHANDS_PERSISTENCE_DIR/conversations`. | [CLI locations](https://github.com/OpenHands/OpenHands-CLI/blob/1.16.0/openhands_cli/locations.py#L4-L22) |
 | Pi | `PI_CODING_AGENT_SESSION_DIR` points directly to session files. Otherwise use `PI_CODING_AGENT_DIR/sessions`. | [Environment variables](https://github.com/earendil-works/pi/blob/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/docs/environment-variables.md#L81-L82) |
 | Plandex | `PLANDEX_BASE_DIR` selects the self-hosted store layout. Use a trusted offline copy. | [Self-hosted storage](https://github.com/plandex-ai/plandex/blob/e2d772072efadbe41d2946d97d79be55532dbab5/docs/docs/hosting/self-hosting/advanced-self-hosting.md#L63-L73) |
@@ -133,7 +133,7 @@ changed between releases.
 | `kilo` | CLI 7.8.40 | `2026-12-03` | SQLite session, message, and part tables | [fixture](../tests/test_kilo_adapter.py) | [Kilo Code](https://github.com/Kilo-Org/kilocode/tree/v7.8.40) | CLI store only; no legacy IDE tasks, cloud sessions, or subagents. |
 | `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported sessions excluded; hashed work directories are not reversed. |
 | `mistral-vibe` | CLI 3.2.1 and 2.25.0 layouts | `2026-12-03` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v3.2.1) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
-| `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite session plus current message/part or projection records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, event-only usage, context windows, or costs. |
+| `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite sessions with message/part, projection, and usage-event records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, context windows, or costs. Event-only usage has no model or turn. |
 | `openhands` | CLI 1.16.0 | `2026-12-03` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
 | `pi` | Pi 1.8.0 / session schema v3 | `2026-12-03` | branched session JSONL | [fixture](../tests/test_pi_adapter.py) | [Pi](https://github.com/earendil-works/pi/tree/867444aa64f64a5dd69efe74a620530fa5fd37ea) | All branches counted; no branch graph, context windows, or durations. |
 | `plandex` | conversation JSON (unversioned) | `2026-12-03` | self-hosted conversation JSON | [fixture](../tests/test_plandex_adapter.py) | [Plandex](https://github.com/plandex-ai/plandex/tree/e2d772072efadbe41d2946d97d79be55532dbab5) | Offline self-hosted copy only; models and tools unavailable. |
@@ -569,14 +569,31 @@ internal format can change without notice.
 
 ## OpenCode
 
-OpenCode reads `opencode.db` from its XDG data directory (normally
-`~/.local/share/opencode/`). For OpenCode 2.x, qualified against v2.4.4, the adapter
+The adapter discovers `opencode.db` and `opencode-<channel>.db` in OpenCode's XDG data
+directory (normally `~/.local/share/opencode/`). An explicit `--source` selects
+the directory to scan. During local discovery, `OPENCODE_DB` selects a single file.
+Absolute values select that path directly and relative values resolve under the data
+directory. A missing, inaccessible or invalid file, or `:memory:`, produces
+`provider_home_unavailable` without exposing the value or falling back. A collection
+safety limit produces `provider_limit_exceeded`. OpenCode
+v2.4.4 shares `opencode.db` across its standard channels and gives other builds a
+channel-specific filename. [OpenCode database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts)
+
+For OpenCode 2.x, qualified against v2.4.4, the adapter
 reads `session_v2` and `session_message` in message sequence order, with tool calls
 from inline content and `session_part` when present. It deduplicates calls by message
 ID and call ID and keeps stored tool names such as `shell`, `subagent`, and `patch`.
 It skips messages older than the creation time of a fork. Completed and failed compactions
-contribute their message-reported usage once. Usage found only in the event stream
-is outside coverage.
+contribute their message-reported usage once. The durable `session.usage.recorded.1`
+events for `title` and `generate` add call timestamps and token counters to the session.
+They have no projected message or explicit model or turn, so their calls use the
+`unknown` model and no turn association. Compaction usage events are excluded
+because compactions have a separate message and migration recovery path.
+[Event schema](https://github.com/sst/opencode/blob/v2.4.4/packages/schema/src/session-event.ts),
+[SQLite event table](https://github.com/sst/opencode/blob/v2.4.4/packages/core/src/event/sql.ts),
+[title producer](https://github.com/sst/opencode/blob/v2.4.4/packages/core/src/session/title.ts),
+[generate producer](https://github.com/sst/opencode/blob/v2.4.4/packages/core/src/session/generate.ts),
+[message projection](https://github.com/sst/opencode/blob/v2.4.4/packages/core/src/session/message-updater.ts)
 
 On upgraded stores, `session_v2` takes precedence for migrated session IDs. When a
 migrated compaction has no counters, the adapter looks only in that session for a
@@ -594,6 +611,10 @@ errors, costs, and arbitrary metadata are discarded. Model labels combine OpenCo
 provider and model identifiers. When a finished assistant message has no explicit
 completion time, its provider-recorded update timestamp can supply it. Copies from
 separate databases use the same event count and normalized usage order as ingestion.
+Accepted title and generate events count toward that ranking. Conversation IDs depend
+on the stored session ID across database filenames and channels.
+An unreadable or incompatible channel degrades diagnostics while readable databases
+still contribute usage. All databases share the collection safety limits.
 Within an upgraded database, the 2.x session projection remains authoritative for
 migrated sessions.
 

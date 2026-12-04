@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from test_opencode_adapter import database as opencode_database
 from typer.testing import CliRunner
 
 from cli_consumption import cli
@@ -90,11 +91,130 @@ OVERRIDES = [
 def local_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for _, variable, _, _ in OVERRIDES:
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv("OPENCODE_DB", raising=False)
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(cli.platform, "node", lambda: "local-machine")
     return home
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_opencode_db_selects_one_file_and_explicit_source_wins(
+    local_home: Path, monkeypatch: pytest.MonkeyPatch, absolute: bool
+) -> None:
+    data = local_home / "data"
+    root = data / "opencode"
+    stable = opencode_database(root)
+    candidate = opencode_database(root / "custom").rename(
+        root / "custom" / "usage.sqlite"
+    )
+    with closing(sqlite3.connect(candidate)) as connection, connection:
+        connection.execute("DELETE FROM session_message")
+    monkeypatch.setenv("XDG_DATA_HOME", str(data) if not absolute else CANARY)
+    monkeypatch.setenv(
+        "OPENCODE_DB", str(candidate if absolute else candidate.relative_to(root))
+    )
+
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    sources = detect_local_sources(spec, for_collection=True)
+    assert sources.paths == (candidate,)
+    assert diagnose_provider(spec).status == "compatible"
+    explicit = ["--source", f"machine={stable.parent}"]
+    cases = (("opencode", [], 0), ("opencode", explicit, 178), ("all", explicit, 178))
+    for index, (provider, source, expected) in enumerate(cases):
+        destination = local_home / f"usage-{index}.sqlite"
+        result = runner.invoke(
+            cli.app,
+            [
+                "collect",
+                "--provider",
+                provider,
+                "--database",
+                str(destination),
+                *source,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        with closing(sqlite3.connect(destination)) as connection:
+            assert connection.execute(
+                "SELECT total_tokens FROM conversations"
+            ).fetchall() == [
+                (expected,),
+            ]
+
+
+@pytest.mark.parametrize(
+    "kind", ["empty", "memory", "missing", "directory", "corrupt", "symlink"]
+)
+def test_invalid_opencode_db_warns_without_disclosing_the_override(
+    local_home: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    stable = opencode_database(local_home / ".local" / "share" / "opencode")
+    candidate = local_home / CANARY
+    value = str(candidate)
+    if kind == "empty":
+        value = " "
+    elif kind == "memory":
+        value = ":memory:"
+    elif kind == "directory":
+        candidate.mkdir()
+    elif kind == "corrupt":
+        candidate.write_text(CANARY)
+    elif kind == "symlink":
+        candidate.symlink_to(stable)
+    monkeypatch.setenv("OPENCODE_DB", value)
+
+    diagnostics = runner.invoke(cli.app, ["providers", "--json"])
+    assert diagnostics.exit_code == 0
+    opencode = next(
+        row
+        for row in json.loads(diagnostics.stdout)["providers"]
+        if row["name"] == "opencode"
+    )
+    assert opencode["status"] == "degraded"
+    assert opencode["warning"] == "provider_home_unavailable"
+    collection = runner.invoke(
+        cli.app,
+        [
+            "collect",
+            "--provider",
+            "opencode",
+            "--database",
+            str(local_home / "usage.sqlite"),
+        ],
+    )
+    assert collection.exit_code != 0
+    assert "opencode: provider_home_unavailable" in collection.stderr
+    assert CANARY not in diagnostics.output + collection.output
+    assert ":memory:" not in diagnostics.output + collection.output
+
+
+def test_opencode_db_preserves_the_collection_limit_diagnostic(
+    local_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidate = opencode_database(local_home / CANARY)
+    monkeypatch.setenv("OPENCODE_DB", str(candidate))
+    monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_SQLITE_BYTES", 1)
+
+    args = [
+        "collect",
+        "--provider",
+        "opencode",
+        "--database",
+        str(local_home / "usage.sqlite"),
+        "--json",
+    ]
+    for source in ([], ["--source", f"machine={candidate.parent}"]):
+        result = runner.invoke(cli.app, [*args, *source])
+        assert result.exit_code != 0
+        assert json.loads(result.stdout)["error"] == {
+            "code": "provider_limit_exceeded",
+            "provider": "opencode",
+        }
+        assert CANARY not in result.output
+        assert "provider_home_unavailable" not in result.output
 
 
 def _touch(root: Path, marker: str) -> None:

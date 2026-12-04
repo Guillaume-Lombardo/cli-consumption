@@ -464,7 +464,11 @@ ADAPTER_SPECS = (
         "kimi",
         KimiAdapter,
         ".kimi",
-        ("sessions/*/*/wire.jsonl", "sessions/*/session_*/state.json"),
+        (
+            "sessions/*/*/wire.jsonl",
+            "sessions/*/session_*/state.json",
+            "sessions/*/ses_*/state.json",
+        ),
         documented_source="~/.kimi/sessions/ and ~/.kimi-code/sessions/",
         local_homes=(
             SourceHome(".kimi", (HomeOverride("KIMI_SHARE_DIR"),)),
@@ -475,14 +479,15 @@ ADAPTER_SPECS = (
         # whole and batched collections store the same graph (ADR 0011, G1L-674).
         subagent_ownership="child",
         # 2: Kimi Code copy hashes include the mapped project (G1L-674).
-        normalization_version=2,
+        # 3: imported Kimi Code sessions keep their post-import activity (G1L-891).
+        normalization_version=3,
         qualification=_qualification(
             "kimi",
             "Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1",
             "session state JSON and wire event JSONL",
             "https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58",
-            "Legacy selected model unavailable; imported sessions excluded; hashed "
-            "work directories are not reversed.",
+            "Legacy selected model unavailable; imported history and forks of "
+            "imported sessions excluded; hashed work directories are not reversed.",
         ),
     ),
     AdapterSpec(

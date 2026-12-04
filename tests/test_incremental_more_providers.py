@@ -25,6 +25,7 @@ from test_grok_adapter import session as grok_session
 from test_incremental_collection import _ingest_batches, _tables
 from test_kimi_adapter import _code_fixture as kimi_code_session
 from test_kimi_adapter import _fixture as kimi_wire_session
+from test_kimi_adapter import _imported_fixture as kimi_imported_session
 from test_kimi_adapter import _usage as kimi_usage
 from test_kimi_adapter import _write_code_wire
 from test_mistral_vibe_adapter import publish_unified_projection
@@ -105,6 +106,15 @@ def _kimi_code(home: Path, extra: bool) -> Path:
         wire = session / "agents" / "worker" / "wire.jsonl"
         records = [json.loads(line) for line in wire.read_text().splitlines()]
         _write_code_wire(session, "worker", *records[1:], kimi_usage("session"))
+    return session
+
+
+def _kimi_code_imported(home: Path, extra: bool) -> Path:
+    session = kimi_imported_session(home)
+    if extra:
+        wire = session / "agents" / "main" / "wire.jsonl"
+        with wire.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(kimi_usage("session", 1795098859000)) + "\n")
     return session
 
 
@@ -209,6 +219,21 @@ UNITS = [
         _parent_copy,
     ),
     Unit(
+        "kimi-code-imported",
+        "kimi",
+        KimiAdapter,
+        kimi_module,
+        _kimi_code_imported,
+        "kimi-1",
+        ("agents/main/wire.jsonl", '"inputOther": 10', '"inputOther": 9'),
+        (
+            kimi_code_module,
+            "iter_bounded_jsonl_bytes",
+            lambda path: path.parent.name == "main",
+        ),
+        _parent_copy,
+    ),
+    Unit(
         "mistral-vibe",
         "mistral-vibe",
         MistralVibeAdapter,
@@ -252,6 +277,11 @@ UNITS = [
     ),
 ]
 UNIT_IDS = [unit.key for unit in UNITS]
+
+
+def _id_prefix(unit: Unit) -> str:
+    """External ID prefix the provider adds to a unit's conversation ID."""
+    return {"kimi-code": "code:", "kimi-code-imported": "code:ses_"}.get(unit.key, "")
 
 
 class Store:
@@ -390,8 +420,7 @@ def test_batches_converge_with_one_collection(
         assert _tables(batched) == expected
         external_ids = {row["external_id"] for row in expected["conversations"]}
         assert {value.split(":agent:")[0] for value in external_ids} >= {
-            prefix + suffix
-            for prefix in ("code:",) * (unit.key == "kimi-code") or ("",)
+            _id_prefix(unit) + suffix
             for suffix in ("conv-a", "conv-b", "conv-c", "conv-d", "conv-e")
         }
         # A rerun of every batch writes nothing.
@@ -469,7 +498,7 @@ def test_one_oversized_file_skips_only_its_unit(
     batches = list(adapter.collect_incrementally([("desktop", home)]))
     assert sum(batch.oversized_groups for batch in batches) == 1
     collected = {
-        row["external_id"].removeprefix("code:").split(":agent:")[0]
+        row["external_id"].removeprefix(_id_prefix(unit)).split(":agent:")[0]
         for batch in batches
         for row in batch.snapshot.conversations
     }
@@ -803,7 +832,7 @@ def test_kimi_code_relationship_fills_only_from_the_selected_machine(
         batched.dispose()
 
 
-def test_kimi_code_version_2_replaces_rows_with_a_greater_legacy_hash(
+def test_kimi_code_new_version_replaces_rows_with_a_greater_legacy_hash(
     tmp_path: Path,
 ) -> None:
     orphan = {"agents": {"main": {"type": "main"}}}
@@ -835,7 +864,7 @@ def test_kimi_code_version_2_replaces_rows_with_a_greater_legacy_hash(
     engine = create_database_engine(database)
     try:
         rows = read_table(engine, "conversations")
-        assert {row["normalization_version"] for row in rows} == {2}
+        assert {row["normalization_version"] for row in rows} == {3}
         assert "f" * 64 not in {row["content_hash"] for row in rows}
         # The refreshed child copy also brings its relationship.
         assert len(read_table(engine, "subagents")) == 1

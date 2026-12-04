@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,13 @@ def _session_items(
     """List legacy wire logs, then Kimi Code session states, of one home."""
     sessions = home / "sessions"
     wires = sort(glob_provider_files(sessions, "*/*/wire.jsonl"))
-    states = sort(glob_provider_files(sessions, "*/session_*/state.json"))
+    # Kimi Code names its own sessions session_*, and imported sessions ses_*.
+    states = sort(
+        chain(
+            glob_provider_files(sessions, "*/session_*/state.json"),
+            glob_provider_files(sessions, "*/ses_*/state.json"),
+        )
+    )
     if not wires and not states:
         raise ValueError(f"Missing Kimi Code CLI sessions under: {sessions}")
     return [("wire", path) for path in wires] + [("state", path) for path in states]

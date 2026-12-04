@@ -131,7 +131,7 @@ changed between releases.
 | `claude` | transcript schema (unversioned), synthetic subagent and usage fixtures | `2026-12-03` | project session and subagent JSONL | [fixture](../tests/test_claude_adapter.py) | [Claude Code](https://github.com/anthropics/claude-code/tree/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50) | Sessions, subagents, thinking, advisor iterations, and cache-write durations; no context windows, effort, or latency. |
 | `cline` | SDK session schema (unversioned) | `2026-12-03` | SQLite session index and message JSON | [fixture](../tests/test_cline_adapter.py) | [Cline](https://github.com/cline/cline/tree/2a0f0485807a95c181bf8077da5689101f8b3cb1) | No costs or arbitrary task metadata; imported sessions excluded; artifacts must remain present. |
 | `kilo` | CLI 7.8.40 | `2026-12-03` | SQLite session, message, and part tables | [fixture](../tests/test_kilo_adapter.py) | [Kilo Code](https://github.com/Kilo-Org/kilocode/tree/v7.8.40) | CLI store only; no legacy IDE tasks, cloud sessions, or subagents. |
-| `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported sessions excluded; hashed work directories are not reversed. |
+| `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported history and forks of imported sessions excluded; hashed work directories are not reversed. |
 | `mistral-vibe` | CLI 3.2.1 and 2.25.0 layouts | `2026-12-03` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v3.2.1) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
 | `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite sessions with message/part, projection, and usage-event records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, context windows, or costs. Event-only usage has no model or turn. |
 | `openhands` | CLI 1.16.0 | `2026-12-03` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
@@ -261,7 +261,7 @@ stored winner could depend on where a batch boundary falls.
 | `qwen` | yes | One chat file. |
 | `copilot` | yes | One session directory: the active journal and every archive its `session.journal_link` chain reaches. |
 | `grok` | yes | One session directory: `summary.json`, `updates.jsonl`, and `events.jsonl`. |
-| `kimi` | yes | One legacy `wire.jsonl` session directory, or one Kimi Code `session_*` directory with `state.json` and every `agents/*/wire.jsonl`. |
+| `kimi` | yes | One legacy `wire.jsonl` session directory, or one Kimi Code `session_*` or imported `ses_*` directory with `state.json` and every `agents/*/wire.jsonl`. |
 | `mistral-vibe` | yes | One legacy session directory (`meta.json`, `messages.jsonl`) or one unified session directory (summary, metadata, `CURRENT`, projection, and journal prefix). |
 | `openhands` | yes | One conversation directory: `base_state.json` and every `events/event-*.json`. |
 | `aider`, `amazon-q`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | Outside the per-session-file scope of this mechanism; they keep one bounded snapshot. |
@@ -894,25 +894,69 @@ tool names, context-window samples, and compactions. Legacy model labels are
 `unknown` and hashed work-directory keys are left as-is.
 
 Kimi Code CLI 2.x uses `~/.kimi-code` or `KIMI_CODE_HOME`. The adapter reads
-`sessions/*/session_*/state.json` and `agents/*/wire.jsonl` within each session.
-The adapter accepts Wire 1.0 through 1.5, checked against [Kimi Code CLI 2.9.0](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58).
-Sessions marked `imported_from_kimi_cli` or `imported_from` are skipped in full,
-including turns created after import. Working directories are used only for explicit
-project mappings. Separate agent conversations retain their own usage, with subagent
+`sessions/*/session_*/state.json` (sessions Kimi Code creates),
+`sessions/*/ses_*/state.json` (imported sessions), and `agents/*/wire.jsonl` within
+each session. The adapter accepts Wire 1.0 through 1.5, checked against
+[Kimi Code CLI 2.9.0](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58).
+Working directories are used only for explicit project mappings. Separate agent conversations retain their own usage, with subagent
 relationships derived from session metadata. When copies overlap, each agent
 conversation keeps the copy with the greatest storage rank, and its relationship
 comes from that copy's session. Relationships are child-owned as for Claude Code
 ([ADR 0011](decisions/0011-child-owned-subagent-relationships.md)).
 
 Each accepted `usage.record` contributes one model call with uncached input, cache
-reads, cache writes, and output. `turn` contributes to the current turn. `session`
-(for example compaction), `prediction`, and missing or null scopes contribute only
-to the agent conversation. Unknown scopes are ignored. `step.end` supplies the first
+reads, cache writes, and output. `turn` contributes to the current turn. `session`,
+`prediction`, and missing or null scopes contribute only to the agent conversation.
+Unknown scopes are ignored. Kimi Code 2.9.0 assigns `turn` to requests of the agent
+loop, `prediction` to the optional next-prompt prediction, and `session` to every
+other request, such as full compaction
+([scope](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/session/usage/usageAgentModel.ts#L35-L39),
+[request kinds](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/agent/loop/requesterContract.ts#L13-L35)).
+The last two are real model requests made outside a turn, and their records carry
+no turn ID, so they stay conversation-level model calls: attributing them to the
+preceding turn would be a guess. `step.end` supplies the first
 measured token latency for a turn, and its duplicate usage is discarded. The adapter
 also collects turn timing, tool names, and completed
 compactions. Context-window samples and reasoning-token splits are unavailable in
 this format. Titles, prompts, model output, tool arguments/results, paths, and raw
 events are discarded.
+
+Kimi Code imports a kimi-cli session, or a Claude Code or Codex session, into a new
+`ses_*` session. The state's `custom` object marks it with
+`imported_from_kimi_cli: true` ([legacy migration](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/migration-legacy/src/sessions/state-writer.ts#L83-L98))
+or `imported_from: "claude-code" | "codex"` ([session import](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/apps/kimi-code/src/session-import/run-import.ts#L169-L174)).
+Both writers create each agent wire in one write with
+[`writeMainAgentWire`](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/migration-legacy/src/sessions/wire-writer.ts#L20-L58)
+or [`writeSubagentWire`](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/migration-legacy/src/sessions/subagents.ts#L231-L273).
+The copy holds only `turn.prompt` records without `turnId`
+([`buildTurnRecords`](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/migration-legacy/src/sessions/turn-structure.ts#L45-L75)),
+`context.append_message`, `turn.ended`, subagent `task.*`, `token_counting.measured`,
+and `tools.update_store`. Neither writer emits a `usage.record`: kimi-cli usage rows
+are [dropped](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/migration-legacy/src/sessions/translator.ts#L17).
+When the session is resumed, Kimi Code migrates the Wire 1.0 copy in place without
+reordering it or changing those records
+([migrations](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/wire/migration)).
+It then appends its own records, whose prompts always carry a `turnId`
+([journal](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/agent/loop/journal.ts#L646-L671)).
+
+In an imported session, the adapter therefore skips each wire's leading records
+shaped like the import copy and normalizes every record from the first other one
+on. Turns, tool calls, compactions, timing, and event counts start after the import.
+Every `usage.record` is post-import usage, so the original session, which its own
+provider still collects, is never counted twice. A wire with no post-import record
+yields no conversation, and a legacy subagent without post-import activity yields
+no relationship. Runtime records of an import-copy type written before the first
+resumed prompt are skipped with the copy. They carry no usage. A marker other than
+`true` or a source name, such as `"yes"` or `""`, is ambiguous: the session is read
+as imported and counted once as malformed. Forks copy the source's wires and
+`custom` object
+([fork](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts#L1305-L1387)),
+so a fork of an imported session (`forkedFrom` with an import marker) is still
+skipped in full until fork copies are separated
+([G1L-900](https://linear.app/g1lom/issue/G1L-900)).
+kimi-cli 1.52.0 has no session import. Its `/import` command adds context to the
+current session and writes only a turn without usage
+([source](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/ui/shell/export_import.py#L101-L106)).
 
 ## Amazon Q Developer CLI
 

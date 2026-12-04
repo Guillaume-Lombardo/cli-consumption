@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISDIR
 from typing import Literal
 
 from cli_consumption.adapters._incremental import (
@@ -32,8 +34,11 @@ from cli_consumption.adapters.kilo import KiloAdapter
 from cli_consumption.adapters.kimi import KimiAdapter
 from cli_consumption.adapters.mistral_vibe import MistralVibeAdapter
 from cli_consumption.adapters.opencode import OpenCodeAdapter
-from cli_consumption.adapters.openhands import OpenHandsAdapter
-from cli_consumption.adapters.pi import PiAdapter
+from cli_consumption.adapters.openhands import (
+    OpenHandsAdapter,
+    OpenHandsConversationDirectoryAdapter,
+)
+from cli_consumption.adapters.pi import PiAdapter, PiSessionDirectoryAdapter
 from cli_consumption.adapters.plandex import PlandexAdapter
 from cli_consumption.adapters.qwen import QwenAdapter
 
@@ -68,6 +73,27 @@ class AdapterQualification:
 
 
 @dataclass(frozen=True, slots=True)
+class HomeOverride:
+    """An environment variable and its relative path to the adapter's source."""
+
+    variable: str
+    suffix: str = ""
+    comma_separated: bool = False
+    # Some session directory overrides change the layout passed to the reader.
+    markers: tuple[str, ...] = ()
+    adapter_type: type[Adapter] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SourceHome:
+    """One local store with environment overrides in decreasing precedence."""
+
+    default: str
+    overrides: tuple[HomeOverride, ...] = ()
+    markers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class AdapterSpec:
     """Static registration data for a provider adapter."""
 
@@ -83,7 +109,8 @@ class AdapterSpec:
     documented_source: str = ""
     # Repository-only qualification metadata; never emitted by diagnostics.
     qualification: AdapterQualification | None = None
-    alternate_homes: tuple[tuple[str, str], ...] = ()
+    home_overrides: tuple[HomeOverride, ...] = ()
+    local_homes: tuple[SourceHome, ...] = ()
     # Increase when this adapter changes the normalization of existing sources.
     normalization_version: int = 1
 
@@ -98,9 +125,10 @@ class ProviderDiagnostic:
     status: CompatibilityStatus
     token_semantics: TokenSemantics
     issues: tuple[DiagnosticIssue, ...] = ()
+    home_unavailable: bool = False
 
     def to_dict(self) -> dict[str, str | list[str]]:
-        return {
+        result: dict[str, str | list[str]] = {
             "name": self.name,
             "aliases": list(self.aliases),
             "issues": list(self.issues),
@@ -108,8 +136,13 @@ class ProviderDiagnostic:
             "status": self.status,
             "token_semantics": self.token_semantics,
         }
+        if self.home_unavailable:
+            result["warning"] = PROVIDER_HOME_UNAVAILABLE
+        return result
 
 
+PROVIDER_HOME_UNAVAILABLE = "provider_home_unavailable"
+_CLAUDE_HOME = HomeOverride("CLAUDE_CONFIG_DIR", comma_separated=True)
 _QUALIFIED_ON = "2026-12-03"
 
 
@@ -154,6 +187,14 @@ ADAPTER_SPECS = (
         ".local/share/amazon-q",
         ("data.sqlite3",),
         documented_source="~/.local/share/amazon-q/data.sqlite3",
+        home_overrides=(
+            HomeOverride("Q_CLI_DATA_DIR"),
+            *(
+                (HomeOverride("XDG_DATA_HOME", "amazon-q"),)
+                if sys.platform.startswith("linux")
+                else ()
+            ),
+        ),
         qualification=_qualification(
             "amazon-q",
             "CLI 1.19.7 / conversation state (unversioned)",
@@ -169,6 +210,11 @@ ADAPTER_SPECS = (
         ".local/share/amp",
         ("threads",),
         documented_source="~/.local/share/amp/threads/",
+        home_overrides=(
+            (HomeOverride("XDG_DATA_HOME", "amp"),)
+            if sys.platform not in {"darwin", "win32"}
+            else ()
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "amp",
@@ -184,6 +230,7 @@ ADAPTER_SPECS = (
         ".codex",
         ("sessions",),
         documented_source="~/.codex/sessions/",
+        home_overrides=(HomeOverride("CODEX_HOME"),),
         token_semantics="additive",
         qualification=_qualification(
             "codex",
@@ -202,6 +249,7 @@ ADAPTER_SPECS = (
         ".copilot",
         ("session-state",),
         documented_source="~/.copilot/session-state/",
+        home_overrides=(HomeOverride("COPILOT_HOME"),),
         token_semantics="conversation-aggregate",
         qualification=_qualification(
             "copilot",
@@ -218,6 +266,7 @@ ADAPTER_SPECS = (
         ".continue",
         ("sessions",),
         documented_source="~/.continue/sessions/",
+        home_overrides=(HomeOverride("CONTINUE_GLOBAL_DIR"),),
         token_semantics="additive",
         qualification=_qualification(
             "continue",
@@ -234,6 +283,10 @@ ADAPTER_SPECS = (
         ".local/share/crush",
         ("projects.json", "crush.db", ".crush/crush.db"),
         documented_source="~/.local/share/crush/",
+        home_overrides=(
+            HomeOverride("CRUSH_GLOBAL_DATA"),
+            HomeOverride("XDG_DATA_HOME", "crush"),
+        ),
         token_semantics="context-snapshot",
         qualification=_qualification(
             "crush",
@@ -249,6 +302,21 @@ ADAPTER_SPECS = (
         ".cursor",
         ("chats", "projects/*/agent-transcripts"),
         documented_source="~/.cursor/",
+        local_homes=(
+            SourceHome(
+                ".cursor/chats",
+                (
+                    HomeOverride("CURSOR_CONFIG_DIR", "chats"),
+                    HomeOverride("XDG_CONFIG_HOME", "cursor/chats"),
+                ),
+                (".",),
+            ),
+            SourceHome(
+                ".cursor/projects",
+                (HomeOverride("CURSOR_DATA_DIR", "projects"),),
+                ("*/agent-transcripts",),
+            ),
+        ),
         qualification=_qualification(
             "cursor",
             "CLI 2026.12.02-8b70b6c",
@@ -264,6 +332,7 @@ ADAPTER_SPECS = (
         ".gemini",
         ("tmp",),
         documented_source="~/.gemini/tmp/",
+        home_overrides=(HomeOverride("GEMINI_CLI_HOME", ".gemini"),),
         token_semantics="additive",
         qualification=_qualification(
             "gemini",
@@ -279,6 +348,10 @@ ADAPTER_SPECS = (
         ".local/share/goose/sessions",
         ("sessions.db",),
         documented_source="~/.local/share/goose/sessions/sessions.db",
+        home_overrides=(
+            HomeOverride("GOOSE_PATH_ROOT", "data/sessions"),
+            HomeOverride("XDG_DATA_HOME", "goose/sessions"),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "goose",
@@ -294,6 +367,7 @@ ADAPTER_SPECS = (
         ".grok",
         ("sessions/*/*/summary.json",),
         documented_source="~/.grok/sessions/",
+        home_overrides=(HomeOverride("GROK_HOME"),),
         token_semantics="additive",
         qualification=_qualification(
             "grok",
@@ -306,9 +380,16 @@ ADAPTER_SPECS = (
     AdapterSpec(
         "claude",
         ClaudeAdapter,
-        ".claude",
+        ".config/claude",
         ("projects/*/*.jsonl",),
-        documented_source="~/.claude/projects/",
+        documented_source="~/.config/claude/projects/ and ~/.claude/projects/",
+        local_homes=(
+            SourceHome(
+                ".config/claude",
+                (_CLAUDE_HOME, HomeOverride("XDG_CONFIG_HOME", "claude")),
+            ),
+            SourceHome(".claude", (_CLAUDE_HOME,)),
+        ),
         aliases=("claude-code",),
         token_semantics="additive",
         subagent_ownership="child",
@@ -327,6 +408,10 @@ ADAPTER_SPECS = (
         ".cline/data",
         ("sessions/sessions.db",),
         documented_source="~/.cline/data/sessions/sessions.db",
+        home_overrides=(
+            HomeOverride("CLINE_DATA_DIR"),
+            HomeOverride("CLINE_DIR", "data"),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "cline",
@@ -343,6 +428,7 @@ ADAPTER_SPECS = (
         ".local/share/kilo",
         ("kilo.db",),
         documented_source="~/.local/share/kilo/kilo.db",
+        home_overrides=(HomeOverride("XDG_DATA_HOME", "kilo"),),
         token_semantics="additive",
         qualification=_qualification(
             "kilo",
@@ -358,7 +444,10 @@ ADAPTER_SPECS = (
         ".kimi",
         ("sessions/*/*/wire.jsonl", "sessions/*/session_*/state.json"),
         documented_source="~/.kimi/sessions/ and ~/.kimi-code/sessions/",
-        alternate_homes=((".kimi-code", "KIMI_CODE_HOME"),),
+        local_homes=(
+            SourceHome(".kimi", (HomeOverride("KIMI_SHARE_DIR"),)),
+            SourceHome(".kimi-code", (HomeOverride("KIMI_CODE_HOME"),)),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "kimi",
@@ -380,6 +469,7 @@ ADAPTER_SPECS = (
             "logs/session/unified/*/CURRENT",
         ),
         documented_source="~/.vibe/logs/session/",
+        home_overrides=(HomeOverride("VIBE_HOME"),),
         token_semantics="conversation-aggregate",
         qualification=_qualification(
             "mistral-vibe",
@@ -396,6 +486,7 @@ ADAPTER_SPECS = (
         ".local/share/opencode",
         ("opencode.db",),
         documented_source="~/.local/share/opencode/opencode.db",
+        home_overrides=(HomeOverride("XDG_DATA_HOME", "opencode"),),
         token_semantics="additive",
         qualification=_qualification(
             "opencode",
@@ -411,6 +502,14 @@ ADAPTER_SPECS = (
         ".openhands",
         ("conversations/*/base_state.json",),
         documented_source="~/.openhands/conversations/",
+        home_overrides=(
+            HomeOverride(
+                "OPENHANDS_CONVERSATIONS_DIR",
+                markers=("*/base_state.json",),
+                adapter_type=OpenHandsConversationDirectoryAdapter,
+            ),
+            HomeOverride("OPENHANDS_PERSISTENCE_DIR"),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "openhands",
@@ -426,6 +525,14 @@ ADAPTER_SPECS = (
         ".pi/agent",
         ("sessions",),
         documented_source="~/.pi/agent/sessions/",
+        home_overrides=(
+            HomeOverride(
+                "PI_CODING_AGENT_SESSION_DIR",
+                markers=("*.jsonl",),
+                adapter_type=PiSessionDirectoryAdapter,
+            ),
+            HomeOverride("PI_CODING_AGENT_DIR"),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "pi",
@@ -441,6 +548,7 @@ ADAPTER_SPECS = (
         "/plandex-server",
         ("orgs/*/plans/*/conversation",),
         documented_source="/plandex-server",
+        home_overrides=(HomeOverride("PLANDEX_BASE_DIR"),),
         token_semantics="additive",
         qualification=_qualification(
             "plandex",
@@ -456,6 +564,10 @@ ADAPTER_SPECS = (
         ".qwen",
         ("projects/*/chats",),
         documented_source="~/.qwen/projects/",
+        home_overrides=(
+            HomeOverride("QWEN_RUNTIME_DIR"),
+            HomeOverride("QWEN_HOME"),
+        ),
         token_semantics="additive",
         qualification=_qualification(
             "qwen",
@@ -476,38 +588,98 @@ def resolve_adapter_spec(name: str) -> AdapterSpec | None:
     )
 
 
-def default_source_path(spec: AdapterSpec, home: Path | None = None) -> Path:
-    """Return the provider's local source path without requiring it to exist."""
-    return _source_path(spec.default_home, home)
+@dataclass(frozen=True, slots=True)
+class LocalSources:
+    paths: tuple[Path, ...]
+    home_unavailable: bool = False
+    adapter_type: type[Adapter] | None = None
 
 
-def _source_path(source: str, home: Path | None) -> Path:
-    path = Path(source).expanduser()
-    if not path.is_absolute():
-        path = (home or Path.home()) / path
-    return path.resolve()
+def _check_directory(path: Path) -> None:
+    if not S_ISDIR(path.stat().st_mode) or not os.access(path, os.R_OK | os.X_OK):
+        raise OSError
 
 
-def default_source_paths(
-    spec: AdapterSpec, home: Path | None = None
-) -> tuple[Path, ...]:
-    """Return all default local stores, honoring overrides only for the local home."""
-    paths = [default_source_path(spec, home)]
-    for directory, variable in spec.alternate_homes:
-        override = os.environ.get(variable, "") if home is None else ""
-        paths.append(
-            Path(override).expanduser().resolve()
-            if override.strip()
-            else _source_path(directory, home)
-        )
-    return tuple(dict.fromkeys(paths))
+def _override_values(override: HomeOverride) -> list[str]:
+    value = os.environ.get(override.variable, "")
+    if override.comma_separated:
+        return [item for part in value.split(",") if (item := part.strip())]
+    return [value] if value.strip() else []
+
+
+def _override_path(value: str, suffix: str) -> Path | None:
+    root = Path(value).expanduser()
+    if not root.is_absolute():
+        raise ValueError
+    root = root.resolve(strict=True)
+    _check_directory(root)
+    if not suffix:
+        return root
+    # A shared root may exist even when this provider has never written its store.
+    try:
+        path = root / suffix
+        _check_directory(path)
+    except FileNotFoundError:
+        return None
+    return path
+
+
+def detect_local_sources(
+    spec: AdapterSpec, *, for_collection: bool = False
+) -> LocalSources:
+    """Detect stores while keeping environment values and path errors private."""
+    # Canonical identity deduplicates aliases. Keep the original leaf for stores
+    # whose adapter distinguishes layouts by directory name.
+    paths: dict[tuple[Path, tuple[str, ...]], Path] = {}
+    home_unavailable = False
+    adapter_type: type[Adapter] | None = None
+    for store in spec.local_homes or (
+        SourceHome(spec.default_home, spec.home_overrides),
+    ):
+        markers = store.markers or spec.markers
+        for override in store.overrides:
+            candidates = _override_values(override)
+            if not candidates:
+                continue
+            selected_markers = override.markers or markers
+            for candidate in candidates:
+                try:
+                    path = _override_path(candidate, override.suffix)
+                    if path is not None and _has_markers(
+                        selected_markers, path, for_collection=for_collection
+                    ):
+                        canonical = path.resolve(strict=True)
+                        paths.setdefault((canonical, selected_markers), path)
+                        if override.adapter_type is not None:
+                            adapter_type = override.adapter_type
+                except (OSError, RuntimeError, ValueError):
+                    home_unavailable = True
+            break
+        else:
+            try:
+                path = Path(store.default)
+                if not path.is_absolute():
+                    path = Path.home() / path
+                canonical = path.resolve(strict=True)
+                _check_directory(canonical)
+                if _has_markers(markers, path, for_collection=for_collection):
+                    paths.setdefault(
+                        (canonical, markers), path if store.markers else canonical
+                    )
+            except (OSError, RuntimeError, ValueError):
+                continue
+    return LocalSources(tuple(paths.values()), home_unavailable, adapter_type)
 
 
 def has_provider_data(
     spec: AdapterSpec, path: Path, *, for_collection: bool = False
 ) -> bool:
     """Return whether a source contains any of the provider's detection markers."""
-    for marker in spec.markers:
+    return _has_markers(spec.markers, path, for_collection=for_collection)
+
+
+def _has_markers(markers: tuple[str, ...], path: Path, *, for_collection: bool) -> bool:
+    for marker in markers:
         if for_collection and (Path(marker).suffix or Path(marker).name == "CURRENT"):
             if any(glob_provider_files(path, marker)):
                 return True
@@ -530,16 +702,19 @@ def diagnose_provider(
     """
     status: CompatibilityStatus
     issues: list[DiagnosticIssue] = []
-    sources = [
-        ("local", source)
-        for source in ((path,) if path is not None else default_source_paths(spec))
-        if has_provider_data(spec, source)
-    ]
+    local = (
+        detect_local_sources(spec)
+        if path is None
+        else LocalSources((path,) if has_provider_data(spec, path) else ())
+    )
+    sources = [("local", source) for source in local.paths]
     if not sources:
-        status = "no-data"
+        status = "degraded" if local.home_unavailable else "no-data"
     else:
         try:
-            malformed, oversized, conversations = _inspect_store(spec, sources)
+            malformed, oversized, conversations = _inspect_store(
+                local.adapter_type or spec.adapter_type, sources
+            )
         except UnsupportedProviderFormat:
             status = "unsupported-schema"
         except Exception:  # Provider stores are untrusted; diagnostics stay bounded.
@@ -565,14 +740,15 @@ def diagnose_provider(
         status,
         spec.token_semantics,
         tuple(issues),
+        local.home_unavailable,
     )
 
 
 def _inspect_store(
-    spec: AdapterSpec, sources: list[tuple[str, Path]]
+    adapter_type: type[Adapter], sources: list[tuple[str, Path]]
 ) -> tuple[int, int, bool]:
     """Return malformed records, skipped oversized groups, and conversation presence."""
-    adapter = spec.adapter_type()
+    adapter = adapter_type()
     try:
         snapshot = adapter.collect(sources, [])
     except Exception as error:

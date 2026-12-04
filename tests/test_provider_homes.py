@@ -1,0 +1,502 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from cli_consumption import cli
+from cli_consumption.adapters.openhands import OpenHandsConversationDirectoryAdapter
+from cli_consumption.adapters.pi import PiSessionDirectoryAdapter
+from cli_consumption.adapters.registry import (
+    ADAPTER_SPECS,
+    LocalSources,
+    detect_local_sources,
+    diagnose_provider,
+    resolve_adapter_spec,
+)
+from cli_consumption.models import Snapshot
+
+CANARY = "PRIVATE_PROVIDER_HOME_CANARY"
+PI_SESSION = "renamed.jsonl"
+DIRECT_ADAPTERS = {
+    "OPENHANDS_CONVERSATIONS_DIR": OpenHandsConversationDirectoryAdapter,
+    "PI_CODING_AGENT_SESSION_DIR": PiSessionDirectoryAdapter,
+}
+runner = CliRunner()
+
+# Provider, variable, relative store under the override, marker under that store.
+OVERRIDES = [
+    ("amazon-q", "Q_CLI_DATA_DIR", "", "data.sqlite3"),
+    *(
+        [("amazon-q", "XDG_DATA_HOME", "amazon-q", "data.sqlite3")]
+        if sys.platform.startswith("linux")
+        else []
+    ),
+    *(
+        [("amp", "XDG_DATA_HOME", "amp", "threads/thread.json")]
+        if sys.platform not in {"darwin", "win32"}
+        else []
+    ),
+    ("claude", "CLAUDE_CONFIG_DIR", "", "projects/project/session.jsonl"),
+    ("claude", "XDG_CONFIG_HOME", "claude", "projects/project/session.jsonl"),
+    ("cline", "CLINE_DATA_DIR", "", "sessions/sessions.db"),
+    ("cline", "CLINE_DIR", "data", "sessions/sessions.db"),
+    ("codex", "CODEX_HOME", "", "sessions/rollout-synthetic.jsonl"),
+    ("continue", "CONTINUE_GLOBAL_DIR", "", "sessions/example.json"),
+    ("copilot", "COPILOT_HOME", "", "session-state/session/events.jsonl"),
+    ("crush", "CRUSH_GLOBAL_DATA", "", "projects.json"),
+    ("crush", "XDG_DATA_HOME", "crush", "projects.json"),
+    ("cursor", "CURSOR_CONFIG_DIR", "chats", "workspace/session/store.db"),
+    ("cursor", "XDG_CONFIG_HOME", "cursor/chats", "workspace/session/store.db"),
+    (
+        "cursor",
+        "CURSOR_DATA_DIR",
+        "projects",
+        "workspace/agent-transcripts/id/id.jsonl",
+    ),
+    ("gemini", "GEMINI_CLI_HOME", ".gemini", "tmp/project/chats/session.json"),
+    ("goose", "GOOSE_PATH_ROOT", "data/sessions", "sessions.db"),
+    ("goose", "XDG_DATA_HOME", "goose/sessions", "sessions.db"),
+    ("grok", "GROK_HOME", "", "sessions/project/session/summary.json"),
+    ("kilo", "XDG_DATA_HOME", "kilo", "kilo.db"),
+    ("kimi", "KIMI_SHARE_DIR", "", "sessions/project/session/wire.jsonl"),
+    ("kimi", "KIMI_CODE_HOME", "", "sessions/project/session_1/state.json"),
+    ("mistral-vibe", "VIBE_HOME", "", "logs/session/session1/meta.json"),
+    ("opencode", "XDG_DATA_HOME", "opencode", "opencode.db"),
+    ("openhands", "OPENHANDS_CONVERSATIONS_DIR", "", "id/base_state.json"),
+    ("openhands", "OPENHANDS_PERSISTENCE_DIR", "", "conversations/id/base_state.json"),
+    ("pi", "PI_CODING_AGENT_DIR", "", "sessions/project/session.jsonl"),
+    ("pi", "PI_CODING_AGENT_SESSION_DIR", "", PI_SESSION),
+    (
+        "plandex",
+        "PLANDEX_BASE_DIR",
+        "",
+        "orgs/org/plans/plan/conversation/message.json",
+    ),
+    ("qwen", "QWEN_HOME", "", "projects/project/chats/session.jsonl"),
+    ("qwen", "QWEN_RUNTIME_DIR", "", "projects/project/chats/session.jsonl"),
+]
+
+
+@pytest.fixture
+def local_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for _, variable, _, _ in OVERRIDES:
+        monkeypatch.delenv(variable, raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(cli.platform, "node", lambda: "local-machine")
+    return home
+
+
+def _touch(root: Path, marker: str) -> None:
+    path = root / marker
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+
+
+def _collect_snapshots(
+    provider: str, sources: list[str] | None, projects: list[str] | None
+) -> list[Snapshot]:
+    """Collect every selected provider as one complete snapshot each."""
+    plans, _ = cli._plan_collection(provider, sources, projects, mode="never")
+    snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
+    assert len(snapshots) == len(plans)
+    return snapshots
+
+
+def test_override_matrix_covers_the_registry() -> None:
+    registered = {
+        (spec.name, override.variable, override.suffix)
+        for spec in ADAPTER_SPECS
+        for override in (
+            *spec.home_overrides,
+            *(override for store in spec.local_homes for override in store.overrides),
+        )
+    }
+    assert registered == {
+        (provider, variable, suffix) for provider, variable, suffix, _ in OVERRIDES
+    }
+
+
+@pytest.mark.parametrize(("provider", "variable", "suffix", "marker"), OVERRIDES)
+def test_override_selects_store_and_handles_empty_missing_and_symlink(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    variable: str,
+    suffix: str,
+    marker: str,
+) -> None:
+    spec = resolve_adapter_spec(provider)
+    assert spec is not None
+    if provider == "plandex":
+        assert spec.default_home == "/plandex-server"
+        spec = replace(spec, default_home=str(local_home / "plandex-server"))
+    default_home = spec.default_home
+    default_marker = marker
+    if provider == "cursor":
+        default_home = f".cursor/{Path(suffix).name}"
+    if variable == "KIMI_CODE_HOME":
+        default_home = ".kimi-code"
+    if variable == "OPENHANDS_CONVERSATIONS_DIR":
+        default_marker = f"conversations/{marker}"
+    if variable == "PI_CODING_AGENT_SESSION_DIR":
+        default_marker = f"sessions/project/{marker}"
+    default = local_home / default_home
+    _touch(default, default_marker)
+    assert detect_local_sources(spec, for_collection=True) == LocalSources((default,))
+
+    monkeypatch.setenv(variable, " \t ")
+    assert detect_local_sources(spec, for_collection=True) == LocalSources((default,))
+
+    root = local_home / CANARY
+    monkeypatch.setenv(variable, str(root))
+    assert detect_local_sources(spec, for_collection=True) == LocalSources((), True)
+    diagnostic = diagnose_provider(spec).to_dict()
+    assert diagnostic["status"] == "degraded"
+    assert diagnostic["warning"] == "provider_home_unavailable"
+    assert CANARY not in json.dumps(diagnostic)
+
+    relocated = root / suffix
+    _touch(relocated, marker)
+    expected = LocalSources((relocated,), adapter_type=DIRECT_ADAPTERS.get(variable))
+    assert detect_local_sources(spec, for_collection=True) == expected
+    assert "warning" not in diagnose_provider(spec).to_dict()
+
+    link = local_home / "directory-link"
+    link.symlink_to(root, target_is_directory=True)
+    monkeypatch.setenv(variable, str(link))
+    assert detect_local_sources(spec, for_collection=True) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "preferred", "alternate"),
+    [
+        ("amazon-q", "Q_CLI_DATA_DIR", "XDG_DATA_HOME"),
+        ("claude", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"),
+        ("cline", "CLINE_DATA_DIR", "CLINE_DIR"),
+        ("crush", "CRUSH_GLOBAL_DATA", "XDG_DATA_HOME"),
+        ("cursor", "CURSOR_CONFIG_DIR", "XDG_CONFIG_HOME"),
+        ("goose", "GOOSE_PATH_ROOT", "XDG_DATA_HOME"),
+        ("openhands", "OPENHANDS_CONVERSATIONS_DIR", "OPENHANDS_PERSISTENCE_DIR"),
+        ("pi", "PI_CODING_AGENT_SESSION_DIR", "PI_CODING_AGENT_DIR"),
+        ("qwen", "QWEN_RUNTIME_DIR", "QWEN_HOME"),
+    ],
+)
+def test_precedence_between_overrides(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    preferred: str,
+    alternate: str,
+) -> None:
+    spec = resolve_adapter_spec(provider)
+    assert spec is not None
+    if (provider, alternate) not in {(row[0], row[1]) for row in OVERRIDES}:
+        pytest.skip("This platform has no alternate override for this provider")
+    paths = []
+    for name, variable, suffix, marker in OVERRIDES:
+        if name == provider and variable in {preferred, alternate}:
+            root = local_home / variable
+            _touch(root / suffix, marker)
+            monkeypatch.setenv(variable, str(root))
+            if variable == preferred:
+                paths.append(root / suffix)
+    assert detect_local_sources(spec, for_collection=True) == LocalSources(
+        tuple(paths), adapter_type=DIRECT_ADAPTERS.get(preferred)
+    )
+    monkeypatch.setenv(preferred, str(local_home / CANARY))
+    assert detect_local_sources(spec, for_collection=True) == LocalSources((), True)
+
+
+def test_claude_combines_default_and_comma_separated_homes(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = resolve_adapter_spec("claude")
+    assert spec is not None
+    config, legacy = (local_home / path for path in (".config/claude", ".claude"))
+    for root in (config, legacy):
+        _touch(root, "projects/project/session.jsonl")
+    assert detect_local_sources(spec).paths == (config, legacy)
+
+    xdg_root = local_home / "xdg"
+    _touch(xdg_root / "claude", "projects/project/session.jsonl")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_root))
+    assert detect_local_sources(spec).paths == (xdg_root / "claude", legacy)
+
+    first, second = local_home / "primary", local_home / "secondary"
+    for root in (first, second):
+        _touch(root, "projects/project/session.jsonl")
+    monkeypatch.setenv(
+        "CLAUDE_CONFIG_DIR", f" ~/primary, {second}, {first}, , ~{CANARY}"
+    )
+    assert detect_local_sources(spec) == LocalSources((first, second), True)
+
+
+def test_kimi_keeps_both_generations_with_independent_overrides(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = resolve_adapter_spec("kimi")
+    assert spec is not None
+    legacy, modern = local_home / "legacy", local_home / "modern"
+    _touch(legacy, "sessions/project/session/wire.jsonl")
+    _touch(modern, "sessions/project/session_1/state.json")
+    monkeypatch.setenv("KIMI_SHARE_DIR", str(legacy))
+    monkeypatch.setenv("KIMI_CODE_HOME", str(modern))
+    assert detect_local_sources(spec).paths == (legacy, modern)
+    monkeypatch.setenv("KIMI_CODE_HOME", f"~{CANARY}")
+    assert detect_local_sources(spec) == LocalSources((legacy,), True)
+
+
+@pytest.mark.parametrize(
+    "kind", ["unexpandable", "relative", "loop", "file", "permission", "missing"]
+)
+def test_unavailable_home_reports_private_warning_and_other_providers_collect(
+    local_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    rollout_factory,
+    kind: str,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    codex = local_home / f"{CANARY}-valid"
+    rollout_factory(codex)
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    invalid = local_home / f"{CANARY}-invalid"
+    value = str(invalid)
+    if kind == "unexpandable":
+        value = f"~{CANARY}"
+    elif kind == "relative":
+        value = f"{CANARY}/relative"
+    elif kind == "loop":
+        invalid.symlink_to(invalid)
+    elif kind == "file":
+        invalid.touch()
+    elif kind == "permission":
+        invalid.mkdir()
+        original_access = os.access
+        monkeypatch.setattr(
+            "cli_consumption.adapters.registry.os.access",
+            lambda path, mode: path != invalid and original_access(path, mode),
+        )
+    monkeypatch.setenv("KIMI_CODE_HOME", value)
+    database = tmp_path / "usage.sqlite"
+
+    for command in (
+        ["providers"],
+        ["collect", "--provider", "all", "--database", str(database)],
+        ["quick", "--database", str(database)],
+    ):
+        for flags in ([], ["--json"]):
+            result = runner.invoke(cli.app, [*command, *flags])
+            assert result.exit_code == 0, result.output
+            assert CANARY not in result.output
+            assert "Traceback" not in result.output
+            assert "provider_home_unavailable" in result.output
+            assert "kimi" in result.output
+            if flags:
+                payload = json.loads(result.stdout)
+                if command[0] == "providers":
+                    providers = {item["name"]: item for item in payload["providers"]}
+                    assert providers["kimi"]["warning"] == "provider_home_unavailable"
+                    assert providers["codex"]["status"] == "compatible"
+                else:
+                    ingestions = payload.get("collection", payload)["ingestions"]
+                    assert [item["provider"] for item in ingestions] == ["codex"]
+                    assert "kimi: provider_home_unavailable" in result.stderr
+
+    result = runner.invoke(cli.app, ["collect", "--provider", "kimi", "--json"])
+    assert result.exit_code == 2, result.output
+    assert "provider_home_unavailable" in result.stderr
+    assert CANARY not in result.output
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT id FROM conversations").fetchall() == [
+            ("codex:conversation-1",)
+        ]
+        assert CANARY not in "\n".join(db.iterdump())
+    assert CANARY.encode() not in database.read_bytes()
+    assert CANARY not in caplog.text
+
+
+def test_explicit_source_overrides_invalid_environment_and_moved_id_is_stable(
+    local_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rollout_factory,
+) -> None:
+    default = local_home / ".codex"
+    rollout_factory(default)
+    database = tmp_path / "usage.sqlite"
+    args = ["collect", "--provider", "codex", "--database", str(database), "--json"]
+
+    def collect(*extra: str) -> dict:
+        result = runner.invoke(cli.app, [*args, *extra])
+        assert result.exit_code == 0, result.output
+        assert CANARY not in result.output
+        assert result.stderr == ""
+        return json.loads(result.stdout)["ingestions"][0]
+
+    assert collect()["written"] == 1
+    moved = default.rename(tmp_path / f"{CANARY}-moved=codex")
+    assert not default.exists()
+    monkeypatch.setenv("CODEX_HOME", str(moved))
+    assert collect()["skipped"] == 1
+    monkeypatch.setenv("CODEX_HOME", f"~{CANARY}")
+    assert collect("--source", f"local-machine={moved}")["skipped"] == 1
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT id FROM conversations").fetchall() == [
+            ("codex:conversation-1",)
+        ]
+        assert CANARY not in "\n".join(db.iterdump())
+
+
+def test_cursor_pairs_metadata_and_transcripts_from_split_homes(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_cursor_adapter import SESSION_ID, _meta_db, _transcript
+
+    config = local_home / f"{CANARY}-config"
+    data = local_home / f"{CANARY}-data"
+    _meta_db(config)
+    _transcript(data)
+    monkeypatch.setenv("CURSOR_CONFIG_DIR", str(config))
+    monkeypatch.setenv("CURSOR_DATA_DIR", str(data))
+    (snapshot,) = _collect_snapshots("cursor", None, None)
+    (conversation,) = snapshot.conversations
+    assert conversation["id"] == f"cursor:{SESSION_ID}"
+    assert conversation["iterations"] == 2
+    assert conversation["models"] == ["claude-4-sonnet"]
+    assert snapshot.duplicate_conversations == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_claude_counts_an_xdg_directory_alias_once(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_incremental_collection import _claude_sessions
+
+    legacy = _claude_sessions(local_home / ".claude", 1)
+    xdg_root = local_home / "xdg"
+    xdg_root.mkdir()
+    alias = xdg_root / "claude"
+    alias.symlink_to(legacy, target_is_directory=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_root))
+    spec = resolve_adapter_spec("claude")
+    assert spec is not None
+    assert detect_local_sources(spec).paths == (alias,)
+    (snapshot,) = _collect_snapshots("claude", None, None)
+    assert len(snapshot.conversations) == 1
+    assert snapshot.duplicate_conversations == 0
+
+
+@pytest.mark.parametrize("provider", ["openhands", "pi"])
+@pytest.mark.parametrize("nested_has_sessions", [False, True])
+def test_direct_session_stores_ignore_nested_legacy_layout(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    nested_has_sessions: bool,
+) -> None:
+    from test_openhands_adapter import conversation
+    from test_pi_adapter import session
+
+    source = local_home / CANARY
+    if provider == "openhands":
+        direct = conversation(local_home)
+        source.mkdir()
+        direct.rename(source / direct.name)
+        variable = "OPENHANDS_CONVERSATIONS_DIR"
+        expected_id = f"openhands:{direct.name}"
+        if nested_has_sessions:
+            nested = conversation(source)
+            state = nested / "base_state.json"
+            state.write_text(state.read_text().replace(direct.name, "nested-id"))
+        else:
+            (source / "conversations").mkdir()
+    else:
+        direct = session(local_home)
+        source.mkdir()
+        direct.rename(source / PI_SESSION)
+        variable = "PI_CODING_AGENT_SESSION_DIR"
+        expected_id = "pi:session-1"
+        if nested_has_sessions:
+            nested = session(source)
+            nested.write_text(nested.read_text().replace("session-1", "nested-id"))
+        else:
+            (source / "sessions").mkdir()
+    monkeypatch.setenv(variable, str(source))
+
+    # Diagnosis and both collection modes must choose the same layout.
+    spec = resolve_adapter_spec(provider)
+    assert spec is not None
+    assert diagnose_provider(spec).status == "compatible"
+    (snapshot,) = _collect_snapshots(provider, None, None)
+    assert [row["id"] for row in snapshot.conversations] == [expected_id]
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    database = local_home / "usage.sqlite"
+    result = runner.invoke(
+        cli.app,
+        [
+            "collect",
+            "--provider",
+            provider,
+            "--incremental",
+            "--database",
+            str(database),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT id FROM conversations").fetchall() == [(expected_id,)]
+
+    if nested_has_sessions:
+        (explicit,) = _collect_snapshots(provider, [f"local-machine={source}"], None)
+        assert [row["id"] for row in explicit.conversations] == [
+            f"{provider}:nested-id"
+        ]
+
+
+def test_openhands_direct_store_ignores_unrelated_inaccessible_directory(
+    local_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_openhands_adapter import conversation
+
+    from cli_consumption.adapters import _shared, openhands
+
+    path = conversation(local_home)
+    source = path.parent
+    unrelated = source / "unrelated"
+    unrelated.mkdir()
+    original = _shared.provider_file_present
+
+    def inaccessible(candidate: Path) -> bool:
+        if candidate.parent == unrelated:
+            raise PermissionError
+        return original(candidate)
+
+    monkeypatch.setattr(_shared, "provider_file_present", inaccessible)
+    monkeypatch.setattr(openhands, "provider_file_present", inaccessible)
+    monkeypatch.setenv("OPENHANDS_CONVERSATIONS_DIR", str(source))
+
+    database = local_home / "usage.sqlite"
+    result = runner.invoke(
+        cli.app,
+        ["collect", "--provider", "openhands", "--database", str(database), "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["ingestions"][0]["written"] == 1

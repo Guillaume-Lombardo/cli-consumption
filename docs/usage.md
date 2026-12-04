@@ -4,6 +4,21 @@ This guide expands the quick start with collection, reporting, storage, and cent
 sync details. Read the [privacy boundary](privacy.md) before copying provider data or
 sharing any output.
 
+## Collect from a relocated CLI store
+
+Run collection in the environment you use for the CLI. For example, when
+`CODEX_HOME` points to a different directory, `collect --provider codex` and `quick`
+discover its sessions there. The [provider support ledger](provider-support.md#local-directory-overrides)
+lists each supported variable, its precedence, and the expected store layout.
+
+An explicit `--source` takes precedence. Without it, discovery uses the first
+nonblank variable for each store, followed by its default when no override is set.
+An invalid, missing, or inaccessible override skips the affected store. `providers`
+reports `provider_home_unavailable`, and `collect` and `quick` warn on stderr while
+other detected stores continue. With `--json`, `providers` puts the code in its
+optional `warning` field. Collection and quick reports keep their JSON on stdout.
+Environment values and the selected paths stay private.
+
 ## Collect trusted offline copies
 
 `--source [LABEL=]PATH` points to a provider home directory and can be repeated. With
@@ -542,22 +557,23 @@ before rerunning `sync` or `upload-db` with the updated client.
 
 ## Diagnostics and automation
 
-`providers` reads the canonical adapter registry and can inspect local default stores:
+`providers` reads the canonical adapter registry and can inspect local stores, including supported directory overrides:
 
 ```bash
 uv run cli-consumption providers --json
 ```
 
 Results are deterministic and contain only provider names, support metadata, fixed
-compatibility states, and fixed `issues` labels. The store is inspected the way
-`collect` reads it, including the automatic switch to bounded batches, so a store that
-is only too large for one snapshot is still `compatible`. The states are `no-data`,
-`detected`, `compatible`, `oversized` (collection works but skips at least one file
-over a per-file size limit), `degraded` (inspection failed, or malformed records are
-skipped), and `unsupported-schema`. `issues` lists `inspection-failed`,
-`malformed-records`, and `oversized-file` as applicable; a `degraded` store with an
-oversized file reports both issues. The JSON `schema_version` is 3. Results never
-expose paths, identifiers, record content, counts, or parser errors.
+compatibility states, fixed `issues` labels, and fixed warning codes. The store is
+inspected the way `collect` reads it, including the automatic switch to bounded
+batches, so a store that is only too large for one snapshot is still `compatible`.
+The states are `no-data`, `detected`, `compatible`, `oversized` (collection works but
+skips at least one file over a per-file size limit), `degraded` (inspection failed,
+malformed records are skipped, or the only configured stores were unavailable), and
+`unsupported-schema`. `issues` lists `inspection-failed`, `malformed-records`, and
+`oversized-file` as applicable; a `degraded` store with an oversized file reports both
+issues. The JSON `schema_version` is 3. Results never expose paths, identifiers,
+record content, counts, or parser errors.
 
 `collect`, `snapshot create`, `snapshot ingest`, `sync`, `upload-db`, `export`,
 `retention`, `report`, and `quick` accept `--json`. Run

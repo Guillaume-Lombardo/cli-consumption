@@ -9,7 +9,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -41,8 +41,9 @@ from cli_consumption.adapters.base import (
 )
 from cli_consumption.adapters.registry import (
     ADAPTER_SPECS,
+    PROVIDER_HOME_UNAVAILABLE,
     AdapterSpec,
-    default_source_paths,
+    detect_local_sources,
     diagnose_provider,
     has_provider_data,
     resolve_adapter_spec,
@@ -207,7 +208,12 @@ def providers(
     typer.echo("all      auto-detect supported providers")
     for spec in ADAPTER_SPECS:
         separator = " " * max(1, 9 - len(spec.name))
-        typer.echo(f"{spec.name}{separator}{spec.support}")
+        warning = (
+            f" ({PROVIDER_HOME_UNAVAILABLE})"
+            if detect_local_sources(spec).home_unavailable
+            else ""
+        )
+        typer.echo(f"{spec.name}{separator}{spec.support}{warning}")
 
 
 @app.command()
@@ -1333,7 +1339,7 @@ def quick_command(
     except UsageQueryError as error:
         _abort_report(error.code, json_output=json_output)
     try:
-        inputs, mappings = _collection_inputs("all", None, None)
+        inputs, mappings = _collection_inputs("all", None, None, warn_unavailable=True)
     except typer.BadParameter:
         inputs, mappings = [], []
     summaries: dict[str, IncrementalIngestion] = {}
@@ -2277,6 +2283,8 @@ def _collection_inputs(
     provider: str,
     source_values: list[str] | None,
     project_values: list[str] | None,
+    *,
+    warn_unavailable: bool = False,
 ) -> tuple[list[tuple[AdapterSpec, list[tuple[str, Path]]]], list[tuple[str, str]]]:
     spec = resolve_adapter_spec(provider) if provider != "all" else None
     if provider != "all" and spec is None:
@@ -2285,7 +2293,12 @@ def _collection_inputs(
         )
     mappings = _parse_project_mappings(project_values or [])
     if spec is not None:
-        return [(spec, _parse_sources(source_values or [], spec))], mappings
+        if source_values:
+            return [(spec, _parse_sources(source_values, spec))], mappings
+        selected, sources = _detected_sources(spec, warn_unavailable)
+        if not sources:
+            raise typer.BadParameter(f"Missing provider data for {spec.name}.")
+        return [(selected, sources)], mappings
 
     inputs: list[tuple[AdapterSpec, list[tuple[str, Path]]]] = []
     if source_values:
@@ -2307,15 +2320,10 @@ def _collection_inputs(
                 + ", ".join(unmatched)
             )
     else:
-        machine = platform.node()
         for candidate in ADAPTER_SPECS:
-            sources = [
-                (machine, path)
-                for path in default_source_paths(candidate)
-                if has_provider_data(candidate, path, for_collection=True)
-            ]
+            selected, sources = _detected_sources(candidate, warn_unavailable)
             if sources:
-                inputs.append((candidate, sources))
+                inputs.append((selected, sources))
     if not inputs:
         raise typer.BadParameter("No supported provider data detected.")
     return inputs, mappings
@@ -2336,7 +2344,9 @@ def _plan_collection(
     normalized-record limit, or a per-file size limit that batches isolate and skip.
     ``never`` keeps the all-or-nothing behavior.
     """
-    inputs, mappings = _collection_inputs(provider, source_values, project_values)
+    inputs, mappings = _collection_inputs(
+        provider, source_values, project_values, warn_unavailable=True
+    )
     plans = [
         _plan_provider(spec, sources, mappings, mode=mode) for spec, sources in inputs
     ]
@@ -2484,20 +2494,22 @@ def _snapshot_failure(
     )
 
 
+def _detected_sources(
+    spec: AdapterSpec, warn_unavailable: bool
+) -> tuple[AdapterSpec, list[tuple[str, Path]]]:
+    local = detect_local_sources(spec, for_collection=True)
+    if local.home_unavailable and warn_unavailable:
+        typer.echo(f"{spec.name}: {PROVIDER_HOME_UNAVAILABLE}", err=True)
+    if local.adapter_type is not None:
+        spec = replace(spec, adapter_type=local.adapter_type)
+    machine = platform.node()
+    return spec, [(machine, path) for path in local.paths]
+
+
 def _parse_sources(
     values: list[str],
     spec: AdapterSpec,
 ) -> list[tuple[str, Path]]:
-    if not values:
-        paths = default_source_paths(spec)
-        detected = [
-            (platform.node(), path)
-            for path in paths
-            if has_provider_data(spec, path, for_collection=True)
-        ]
-        if detected:
-            return detected
-        values = [f"{platform.node()}={paths[0]}"]
     result = _parse_source_values(values)
     for _, path in result:
         if not has_provider_data(spec, path, for_collection=True):

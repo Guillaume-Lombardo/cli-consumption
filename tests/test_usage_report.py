@@ -139,7 +139,7 @@ async def test_all_history_totals_match_every_output(
     )
 
     # Exercise quick's report on the same database with no local sources.
-    monkeypatch.setattr(cli, "_collection_inputs", lambda *_args: ([], []))
+    monkeypatch.setattr(cli, "_collection_inputs", lambda *_args, **_kwargs: ([], []))
     assert report_totals(invoke("quick")["report"]) == expected
 
     dashboard = build_dashboard_dataset(engine)

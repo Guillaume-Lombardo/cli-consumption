@@ -33,7 +33,11 @@ import cli_consumption.snapshot_files as snapshot_files_module
 from cli_consumption.adapters._shared import ProviderDataLimitError
 from cli_consumption.adapters.claude import ClaudeAdapter
 from cli_consumption.adapters.codex import CodexAdapter
-from cli_consumption.adapters.registry import diagnose_provider, resolve_adapter_spec
+from cli_consumption.adapters.registry import (
+    LocalSources,
+    diagnose_provider,
+    resolve_adapter_spec,
+)
 from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.models import Snapshot, SnapshotValidationError
@@ -817,8 +821,8 @@ def test_providers_json_reports_the_diagnostic_schema(
     home = _claude_sessions(tmp_path / "claude", 4)
     monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 2)
     monkeypatch.setattr(
-        "cli_consumption.adapters.registry.default_source_paths",
-        lambda spec: [home] if spec.name == "claude" else [],
+        "cli_consumption.adapters.registry.detect_local_sources",
+        lambda spec, **_: LocalSources((home,) if spec.name == "claude" else ()),
     )
 
     result = runner.invoke(app, ["providers", "--json"])

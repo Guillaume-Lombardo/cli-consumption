@@ -19,6 +19,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Discover relocated provider stores from documented directory environment
+  variables. Report unavailable overrides without exposing paths or interrupting
+  discovery of other providers.
+
 - Align all-history terminal, dashboard, and model-call CSV totals, including tokens
   already recorded in open turns and calls with no timestamp.
 

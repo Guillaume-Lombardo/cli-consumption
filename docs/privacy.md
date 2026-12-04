@@ -50,6 +50,10 @@ mapping, but persistence records only the resulting project label and mapping so
 Tool arguments may be inspected transiently to identify nested tool names, but the
 arguments themselves are discarded.
 
+Local provider discovery reads supported directory overrides only to locate stores.
+It discards the values and the resolved paths at the collection boundary. Diagnostics
+identify the provider and use a fixed code for an unavailable configured home.
+
 Work-item records are reduced to a fixed category, optional constrained tool name,
 normalized technical status, relationship keys, and timestamps or durations. Error
 objects, exit output, commands, paths, patches, messages, and item-specific payloads are

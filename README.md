@@ -111,7 +111,8 @@ and line safety limits remain enforced: in batches, only the conversation holdin
 oversized file is skipped and counted. Pass `--no-incremental` to fail instead, or
 `--incremental` to force batches.
 
-Use `--source [LABEL=]PATH` for trusted offline copies and repeated
+Local collection honors supported provider directory overrides, such as `CODEX_HOME`
+and `CLAUDE_CONFIG_DIR`. Use `--source [LABEL=]PATH` for trusted offline copies and repeated
 `--project NAME=PATH_PREFIX` mappings for stable project labels. See the
 [usage and operations guide](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/usage.md)
 for signed offline transfers, multi-machine collection, reporting,

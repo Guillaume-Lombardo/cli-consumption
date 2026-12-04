@@ -12,12 +12,12 @@ from cli_consumption.storage import create_database_engine, ingest_snapshot
 
 def test_schema_version_is_emitted_and_absence_is_accepted() -> None:
     snapshot = Snapshot(provider="codex")
-    assert snapshot.to_dict()["schema_version"] == 5
+    assert snapshot.to_dict()["schema_version"] == 6
 
     legacy = snapshot.to_dict()
     legacy.pop("schema_version")
-    # An unversioned payload is schema 1 and is represented as schema 5 in memory.
-    assert Snapshot.from_dict(legacy).schema_version == 5
+    # An unversioned payload is schema 1 and is represented as schema 6 in memory.
+    assert Snapshot.from_dict(legacy).schema_version == 6
 
 
 def _call(**overrides: object) -> dict[str, object]:
@@ -55,7 +55,7 @@ def _payload(version: int | None, call: dict[str, object]) -> dict[str, object]:
 def test_schema_1_payloads_upgrade_without_a_cache_write_duration() -> None:
     for version in (None, 1):
         snapshot = Snapshot.from_dict(_payload(version, _call()))
-        assert snapshot.schema_version == 5
+        assert snapshot.schema_version == 6
         assert snapshot.model_calls[0]["cache_write_1h_input_tokens"] is None
         # The upgraded form is itself a valid current payload.
         assert Snapshot.from_dict(snapshot.to_dict()).to_dict() == snapshot.to_dict()
@@ -92,7 +92,7 @@ def test_strict_types_and_values_are_rejected_without_echoing_input() -> None:
         ("malformed_records", True),
         ("duplicate_conversations", -1),
         ("provider", "privacy canary\nsecret"),
-        ("schema_version", 6),
+        ("schema_version", 7),
         ("schema_version", 0),
     ):
         payload = Snapshot(provider="codex").to_dict()

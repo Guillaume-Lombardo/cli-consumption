@@ -20,6 +20,7 @@ _CHILD_COLLECTIONS = (
     "context_samples",
     "turn_settings",
     "compaction_events",
+    "rate_limit_samples",
 )
 
 

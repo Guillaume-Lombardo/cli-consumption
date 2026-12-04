@@ -503,6 +503,33 @@ The dry run reports what would be removed. `--apply` deletes old normalized meta
 not provider sources or existing exports. Internal replay guards remain to prevent an
 older graph-only copy from recreating retained relationships.
 
+## Inspect active quota and activity blocks
+
+```bash
+uv run cli-consumption report blocks --provider codex --timezone Europe/Paris
+uv run cli-consumption report blocks --machine laptop --json
+```
+
+Blocks are active as of now by default. Use `--until` to inspect the state at a
+historical timestamp (a plain date uses the following local midnight). The view also
+accepts `--database`, repeatable `--provider` and `--machine`, `--timezone` for terminal
+timestamps, and `--json`. It reads full local machine/provider scope. Project, model,
+breakdown, price, since, and share-safe options are unavailable for this view.
+
+Observed Codex rows show the last reported percentages, resets, and a projected time
+to 100% when the same rollout supplies enough evidence. The reported token rate
+counts local calls, while the quota percentage can reflect usage outside this database.
+A heuristic row starts with a timed additive call and groups the following five hours
+of activity. It gives a local token rate with no quota percentage or exhaustion claim.
+An empty report means no active window could be established from the stored data.
+
+JSON uses `cli-consumption/block-report` schema version 1. Its `blocks` have `kind`
+`observed` or `heuristic`, provider, machine, duration, UTC start/end, and local
+tokens per minute (null at the start of the block). Observed rows also carry the slot,
+observation timestamp, percentage, nullable limit reason and spend-control state, and
+nullable projected exhaustion time. Quota timing and machine labels are private
+operational metadata.
+
 ## Central collector and synchronization
 
 Copied files are simplest for personal or air-gapped use. For recurring collection,
@@ -625,11 +652,10 @@ available, otherwise a generic `503`, within a two-second application deadline. 
 routes are intentionally unauthenticated for infrastructure probes and every response
 has a bounded `X-Request-ID`.
 
-Clients send strict snapshot schema version 5; collectors accept versions 1 to 5 and
-a 32 MiB request-body limit. Schema 5 adds the optional `partial` flag used by batched
-`sync` and `snapshot create`. A client refuses to upload to a collector that does not
-advertise schema 5, so upgrade the server before clients whenever supported snapshot
-schemas change. The
+Clients send strict snapshot schema version 6. Collectors accept versions 1 to 6 and
+a 32 MiB request-body limit. Version 6 carries optional rate limit samples and
+retains the `partial` flag used by batched `sync` and `snapshot create`. A client
+requires its schema in the collector's advertised range, so upgrade receivers first. The
 [architecture guide](architecture.md) specifies retries, replay receipts, database
 timeouts, readiness locking, and deployment order.
 

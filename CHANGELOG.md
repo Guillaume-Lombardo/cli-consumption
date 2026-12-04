@@ -8,6 +8,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Record Codex quota window observations without account identifiers, and show active
+  quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
+  Snapshot schema 6 transfers the new observations.
+
 - Reuse unchanged eligible provider-file parses during local SQLite collection.
   `collect --full` forces a fresh parse.
 - `report daily|weekly|monthly|session` prints token usage tables from the database

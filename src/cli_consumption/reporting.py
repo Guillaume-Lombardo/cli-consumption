@@ -29,6 +29,7 @@ from cli_consumption.storage import (
     TABLES,
     Conversation,
     ModelCall,
+    RateLimitSample,
     Subagent,
     TurnSetting,
 )
@@ -44,6 +45,7 @@ CONVERSATION_CHILDREN = frozenset(
         "context_samples",
         "turn_settings",
         "compaction_events",
+        "rate_limit_samples",
     }
 )
 REPORT_TABLES = (
@@ -246,7 +248,11 @@ def report_statement(
     conversations, turns, and subagent relationships exclude them too (ADR 0010).
     Snapshot extraction disables it to transfer stored rows unchanged.
     """
-    model = TABLES.get(table_name)
+    model = (
+        RateLimitSample
+        if include_unreported and table_name == "rate_limit_samples"
+        else TABLES.get(table_name)
+    )
     if model is None:
         raise ValueError(f"Unknown table: {table_name}")
     table = model.__table__
@@ -263,7 +269,7 @@ def report_statement(
     )
     statement = (
         _deduplicated_statement(connection, table_name, names)
-        if deduplicate
+        if deduplicate and table_name in TABLES
         else select(*(table.c[name] for name in names))
     )
     active_window = window or ExportWindow()

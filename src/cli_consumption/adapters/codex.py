@@ -9,7 +9,7 @@ import sqlite3
 import stat
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import chain
 from pathlib import Path
@@ -44,6 +44,7 @@ from cli_consumption.file_parse_cache import (
     FileProbe,
 )
 from cli_consumption.models import (
+    MAX_RATE_LIMIT_WINDOW_MINUTES,
     TOKEN_FIELDS,
     Snapshot,
     empty_tokens,
@@ -212,7 +213,7 @@ def parse_timestamp(value: object) -> datetime | None:
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             return None
         return parsed.astimezone(UTC)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -264,6 +265,7 @@ _ROLLOUT_COLLECTIONS = (
     "context_samples",
     "turn_settings",
     "compaction_events",
+    "rate_limit_samples",
 )
 
 
@@ -654,6 +656,7 @@ class CodexAdapter:
         tool_sequence = 0
         work_sequence = 0
         compaction_sequence = 0
+        rate_limit_sequence = 0
         compactions = 0
         setting_defaults: dict[str, str | int | None] = {
             "model": None,
@@ -799,6 +802,17 @@ class CodexAdapter:
                 )
                 continue
             if event_type == "event_msg" and payload_type == "token_count":
+                for sample in _rate_limit_windows(
+                    payload.get("rate_limits"), timestamp
+                ):
+                    rate_limit_sequence += 1
+                    snapshot.rate_limit_samples.append(
+                        {
+                            "conversation_id": record_id,
+                            "sequence": rate_limit_sequence,
+                            **sample,
+                        }
+                    )
                 info = payload.get("info")
                 usage = info.get("last_token_usage") if isinstance(info, dict) else None
                 if not isinstance(usage, dict):
@@ -922,6 +936,63 @@ class CodexAdapter:
                 **totals,
             }
         )
+
+
+_REACHED_TYPES = {
+    "rate_limit_reached": "rate-limit",
+    "workspace_owner_credits_depleted": "credits",
+    "workspace_member_credits_depleted": "credits",
+    "workspace_owner_usage_limit_reached": "usage-limit",
+    "workspace_member_usage_limit_reached": "usage-limit",
+}
+
+
+def _rate_limit_windows(
+    value: object, timestamp: datetime | None
+) -> Iterator[dict[str, Any]]:
+    if timestamp is None or not isinstance(value, dict):
+        return
+    limit_id = value.get("limit_id")
+    if limit_id is not None and limit_id != "codex":
+        # Model-specific quota aliases cannot share the same anonymous series.
+        return
+    reason = value.get("rate_limit_reached_type")
+    reached = _REACHED_TYPES.get(reason) if isinstance(reason, str) else None
+    spend = value.get("spend_control_reached")
+    for slot in ("primary", "secondary"):
+        window = value.get(slot)
+        if not isinstance(window, dict):
+            continue
+        minutes = window.get("window_minutes")
+        percent = window.get("used_percent")
+        reset = window.get("resets_at")
+        if (
+            type(minutes) is not int
+            or not 1 <= minutes <= MAX_RATE_LIMIT_WINDOW_MINUTES
+        ):
+            continue
+        if type(reset) is not int or type(percent) not in (int, float):
+            continue
+        # The current upstream can report overage. Saturate at a full allowance.
+        # Compare integers directly to avoid converting huge input integers to float.
+        if not 0 <= percent < math.inf:
+            continue
+        try:
+            resets_at = datetime.fromtimestamp(reset, UTC)
+            start = resets_at - timedelta(minutes=minutes)
+        except (OverflowError, OSError, ValueError):
+            continue
+        if not start <= timestamp <= resets_at:
+            continue
+        yield {
+            "window": slot,
+            "window_minutes": minutes,
+            "used_percent": float(min(percent, 100)),
+            "timestamp": _iso(timestamp),
+            "resets_at": _iso(resets_at),
+            "rate_limit_reached_type": reached,
+            "spend_control_reached": spend if type(spend) is bool else None,
+        }
 
 
 CUMULATIVE_USAGE_FIELDS = (

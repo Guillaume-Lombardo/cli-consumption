@@ -12,6 +12,7 @@ from urllib.parse import quote_from_bytes
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Float,
     ForeignKey,
@@ -224,6 +225,43 @@ class CompactionEvent(Base):
     timestamp: Mapped[str | None] = mapped_column(String(64), index=True)
 
 
+class RateLimitSample(Base):
+    """One provider-reported window owned by the selected conversation copy."""
+
+    __tablename__ = "rate_limit_samples"
+    __table_args__ = (
+        CheckConstraint(
+            "sequence BETWEEN 1 AND 250000", name="ck_rate_limit_sample_sequence"
+        ),
+        CheckConstraint(
+            "\"window\" IN ('primary', 'secondary')", name="ck_rate_limit_sample_window"
+        ),
+        CheckConstraint(
+            "window_minutes BETWEEN 1 AND 527040", name="ck_rate_limit_sample_minutes"
+        ),
+        CheckConstraint(
+            "used_percent BETWEEN 0 AND 100", name="ck_rate_limit_sample_percent"
+        ),
+        CheckConstraint("resets_at >= timestamp", name="ck_rate_limit_sample_time"),
+        CheckConstraint(
+            "rate_limit_reached_type IN ('rate-limit', 'credits', 'usage-limit')",
+            name="ck_rate_limit_sample_reason",
+        ),
+    )
+
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    window: Mapped[str] = mapped_column(String(16))
+    window_minutes: Mapped[int] = mapped_column(Integer)
+    used_percent: Mapped[float] = mapped_column(Float)
+    timestamp: Mapped[str] = mapped_column(String(64), index=True)
+    resets_at: Mapped[str] = mapped_column(String(64))
+    rate_limit_reached_type: Mapped[str | None] = mapped_column(String(16))
+    spend_control_reached: Mapped[bool | None] = mapped_column(Boolean)
+
+
 class Subagent(Base):
     __tablename__ = "subagents"
 
@@ -327,6 +365,7 @@ SCHEMA_TABLES = {
     "sync_receipts": SyncReceipt,
     "dashboard_layouts": DashboardLayout,
     "file_parse_cache": FileParseCache,
+    "rate_limit_samples": RateLimitSample,
 }
 
 
@@ -480,7 +519,7 @@ def ingest_snapshot(
         else ([record] for record in snapshot.conversations)
     )
     skipped = 0
-    repaired_keys = False
+    repaired_metadata = False
     turns_by_conversation = _group(snapshot.turns)
 
     def incoming_rank(record: dict[str, Any]) -> CopyRank:
@@ -494,6 +533,7 @@ def ingest_snapshot(
     context_by_conversation = _group(snapshot.context_samples)
     settings_by_conversation = _group(snapshot.turn_settings)
     compactions_by_conversation = _group(snapshot.compaction_events)
+    limits_by_conversation = _group(snapshot.rate_limit_samples)
     inferred_subagent_scopes = {
         (snapshot.provider, str(record["source_machine"]))
         for record in (*snapshot.conversations, *snapshot.subagents)
@@ -540,7 +580,9 @@ def ingest_snapshot(
                         session, snapshot.provider, str(record["external_id"])
                     )
                     if child_owned
-                    else session.get(Conversation, str(record["id"]))
+                    else session.get(
+                        Conversation, str(record["id"]), with_for_update=True
+                    )
                 )
                 if len(copies) > 1:
                     # Prefer the stored machine on ties so its exact copy can
@@ -561,7 +603,13 @@ def ingest_snapshot(
                     and session.get(Conversation, source_id) is not None
                 ):
                     raise SnapshotValidationError()
+                if existing is not None and (
+                    existing.provider != snapshot.provider
+                    or existing.external_id != record["external_id"]
+                ):
+                    raise SnapshotValidationError()
                 conversation_id = existing.id if existing is not None else source_id
+                rate_limits = limits_by_conversation.get(source_id, [])
                 scope = (snapshot.provider, str(record["source_machine"]))
                 candidate_rank = incoming_rank(record)
                 existing_rank = None
@@ -593,48 +641,47 @@ def ingest_snapshot(
                 if existing_rank is not None and existing_rank >= candidate_rank:
                     skipped += 1
                     if existing is not None and existing_rank == candidate_rank:
-                        repaired_keys |= _fill_missing_dedup_keys(
+                        repaired_metadata |= _fill_missing_dedup_keys(
                             session,
                             existing.id,
                             calls_by_conversation.get(source_id, []),
                         )
+                        if rate_limits and not session.scalar(
+                            select(1)
+                            .where(RateLimitSample.conversation_id == conversation_id)
+                            .limit(1)
+                        ):
+                            # An exact copy can restore observations after a
+                            # downgrade or a transfer from an older client.
+                            _add_rate_limits(session, conversation_id, rate_limits)
+                            repaired_metadata = True
                         # An equal-ranked copy can repair its missing relationship
                         # only when it comes from the stored source machine.
                         if child_owned and existing.source_machine == scope[1]:
                             child_copies[(scope[1], str(record["external_id"]))] = False
                     continue
-                session.execute(
-                    delete(ModelCall).where(
-                        ModelCall.conversation_id == conversation_id
-                    )
-                )
-                session.execute(
-                    delete(ToolCall).where(ToolCall.conversation_id == conversation_id)
-                )
-                session.execute(
-                    delete(WorkItem).where(WorkItem.conversation_id == conversation_id)
-                )
-                session.execute(
-                    delete(ContextSample).where(
-                        ContextSample.conversation_id == conversation_id
-                    )
-                )
-                session.execute(
-                    delete(TurnSetting).where(
-                        TurnSetting.conversation_id == conversation_id
-                    )
-                )
-                session.execute(
-                    delete(CompactionEvent).where(
-                        CompactionEvent.conversation_id == conversation_id
-                    )
-                )
-                session.execute(
-                    delete(Turn).where(Turn.conversation_id == conversation_id)
-                )
-                session.merge(
-                    _conversation_from_record({**record, "id": conversation_id})
-                )
+                candidate = _conversation_from_record({**record, "id": conversation_id})
+                if existing is None:
+                    # Other providers use different advisory locks. Claim a new
+                    # ID with INSERT so a concurrent owner cannot be overwritten.
+                    session.add(candidate)
+                else:
+                    for child in (
+                        ModelCall,
+                        ToolCall,
+                        WorkItem,
+                        ContextSample,
+                        TurnSetting,
+                        CompactionEvent,
+                        RateLimitSample,
+                        Turn,
+                    ):
+                        session.execute(
+                            delete(child).where(
+                                child.conversation_id == conversation_id
+                            )
+                        )
+                    session.merge(candidate)
                 session.flush()
                 for turn in turns_by_conversation.get(source_id, []):
                     session.add(Turn(**{**turn, "conversation_id": conversation_id}))
@@ -664,6 +711,7 @@ def ingest_snapshot(
                             **{**compaction, "conversation_id": conversation_id}
                         )
                     )
+                _add_rate_limits(session, conversation_id, rate_limits)
                 written += 1
                 if child_owned:
                     child_copies[(scope[1], str(record["external_id"]))] = True
@@ -700,7 +748,7 @@ def ingest_snapshot(
                 record_unchanged
                 or idempotency_key is not None
                 or written
-                or repaired_keys
+                or repaired_metadata
                 or graph_changed
             ):
                 return IngestionResult(None, len(snapshot.conversations), 0, skipped)
@@ -727,13 +775,30 @@ def ingest_snapshot(
                         ingestion_run_id=run_id,
                     )
                 )
-    except IntegrityError:
+    except IntegrityError as error:
         if idempotency_key is not None and (
             previous := _replayed_ingestion(engine, idempotency_key)
         ):
             return previous
+        if (
+            getattr(error.orig, "sqlstate", None) == "23505"
+            and getattr(getattr(error.orig, "diag", None), "table_name", None)
+            == Conversation.__tablename__
+        ):
+            # A conversation ID collision can still race the first read on
+            # PostgreSQL. Its primary key is the table's sole unique constraint.
+            raise SnapshotValidationError() from None
         raise
     return IngestionResult(run_id, len(snapshot.conversations), written, skipped)
+
+
+def _add_rate_limits(
+    session: Session, conversation_id: str, samples: list[dict[str, Any]]
+) -> None:
+    session.add_all(
+        RateLimitSample(**{**sample, "conversation_id": conversation_id})
+        for sample in samples
+    )
 
 
 def _fill_missing_dedup_keys(
@@ -829,6 +894,7 @@ def _stored_child(
             Conversation.id,
         )
         .limit(1)
+        .with_for_update()
     )
 
 
@@ -981,6 +1047,15 @@ def validate_snapshot_payload(payload: SnapshotPayload) -> Snapshot:
                 if key in sequences:
                     raise SnapshotValidationError()
                 sequences.add(key)
+
+    sample_positions = {
+        (sample.conversation_id, sample.sequence)
+        for sample in payload.rate_limit_samples
+    }
+    if len(sample_positions) != len(payload.rate_limit_samples) or any(
+        owner not in conversation_ids for owner, _ in sample_positions
+    ):
+        raise SnapshotValidationError()
 
     for conversation in payload.conversations:
         if len(conversation.models) != len(set(conversation.models)):

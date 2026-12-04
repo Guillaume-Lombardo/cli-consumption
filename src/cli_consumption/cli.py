@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from types import ModuleType
 from typing import (
@@ -1261,17 +1262,28 @@ _REPORT_ERROR_MESSAGES = {
         "and/or --until."
     ),
     "unknown_provider": "Unknown provider. Run `cli-consumption providers`.",
+    "unsupported_blocks_options": (
+        "Blocks supports --provider, --machine, --until, --timezone, and --json."
+    ),
 }
+
+
+class _ReportCommandView(StrEnum):
+    DAILY = ReportView.DAILY.value
+    WEEKLY = ReportView.WEEKLY.value
+    MONTHLY = ReportView.MONTHLY.value
+    SESSION = ReportView.SESSION.value
+    BLOCKS = "blocks"
 
 
 @app.command("report")
 def report_command(
     view: Annotated[
-        ReportView,
+        _ReportCommandView,
         typer.Argument(
-            help="Group by day, ISO week (Monday start), month, or session.",
+            help="Daily, ISO weekly, monthly, session, or active quota blocks.",
         ),
-    ] = ReportView.DAILY,
+    ] = _ReportCommandView.DAILY,
     database: Annotated[
         str,
         typer.Option(
@@ -1336,6 +1348,29 @@ def report_command(
     ] = False,
 ) -> None:
     """Show token usage and estimated cost tables without collecting."""
+    if view is _ReportCommandView.BLOCKS:
+        from cli_consumption.block_report import aggregate_blocks, render_blocks
+        from cli_consumption.usage_report import resolve_timezone
+
+        if since is not None or project or model or by or share_safe or pricing:
+            _abort_report("unsupported_blocks_options", json_output=json_output)
+        try:
+            as_of = parse_report_window(None, until, timezone).until
+            filters = report_filters(providers=provider or (), machines=machine or ())
+            zone = resolve_timezone(timezone)
+        except UsageQueryError as error:
+            _abort_report(error.code, json_output=json_output)
+        with _usage_database(
+            database, json_output=json_output, require_existing=True
+        ) as engine:
+            blocks = aggregate_blocks(engine, filters, as_of=as_of)
+        typer.echo(
+            json.dumps(blocks, sort_keys=True, separators=(",", ":"))
+            if json_output
+            else render_blocks(blocks, zone)
+        )
+        return
+
     from cli_consumption.pricing import PricingError, load_pricing
 
     try:
@@ -1344,7 +1379,7 @@ def report_command(
         _abort_report(error.code, json_output=json_output)
     try:
         query = UsageQuery(
-            view=view,
+            view=ReportView(view.value),
             window=parse_report_window(since, until, timezone),
             filters=report_filters(
                 providers=provider or (),
@@ -2048,6 +2083,7 @@ def _carries_records(snapshot: Snapshot) -> bool:
             "context_samples",
             "turn_settings",
             "compaction_events",
+            "rate_limit_samples",
             "subagents",
         )
     )

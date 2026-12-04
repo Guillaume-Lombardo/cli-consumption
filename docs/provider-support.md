@@ -413,6 +413,19 @@ estimate as `last_token_usage.total_tokens`. Paginated forks reference the paren
 through `session_meta.history_base` instead of copying it, and paginated subagents copy
 an inherited prefix that ends before `subagent_history_start_ordinal`.
 
+The rollout policy persists `TokenCount` events with optional `rate_limits` in
+both history modes. This was checked at [2f761ae](https://github.com/openai/codex/blob/2f761ae8210082c21cdd471131fa2118680a6059/codex-rs/rollout/src/policy.rs)
+in the cited source, at [Codex 0.174.0](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rollout/src/policy.rs),
+and on [upstream main at 8e5955e](https://github.com/openai/codex/blob/8e5955ebab2f6a9d8a7d531cd2791d478d44b5ac/codex-rs/rollout/src/policy.rs).
+The [protocol types](https://github.com/openai/codex/blob/8e5955ebab2f6a9d8a7d531cd2791d478d44b5ac/codex-rs/protocol/src/protocol.rs)
+carry primary and secondary windows with `used_percent`, optional `window_minutes`,
+and optional epoch-second `resets_at`. Each snapshot may also carry `limit_id`,
+`limit_name`, `normal_model_slug`, `credits`, `individual_limit`, `plan_type`,
+`spend_control_reached`, and `rate_limit_reached_type`. Only the complete default
+quota windows and the two normalized limit states are retained, even when token
+`info` is absent. Current upstream permits an overage above 100%, which is stored
+as 100%. See [ADR 0013](decisions/0013-rate-limit-samples.md).
+
 Every Codex model call therefore carries a `dedup_key`
 ([ADR 0010](decisions/0010-replicated-model-call-deduplication.md)): a SHA-256 digest
 of `codex`, the turn identifier active when the cumulative usage first reached its

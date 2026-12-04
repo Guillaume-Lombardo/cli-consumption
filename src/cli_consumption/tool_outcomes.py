@@ -78,8 +78,11 @@ def tool_outcome_report(
         failed += row.failed
         unknown += unknown_calls
     known = completed + failed
+    label = TOOL_OUTCOME_LABEL
+    if known and unknown:
+        label = f"{label} — measured subset"
     return {
-        "label": TOOL_OUTCOME_LABEL,
+        "label": label,
         "completed": completed,
         "failed": failed,
         "unknown": unknown,

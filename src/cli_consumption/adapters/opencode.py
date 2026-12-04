@@ -96,6 +96,14 @@ class _RepeatedKey:
     tool: bool = False
 
 
+class _ToolProjectionObject(dict[str, Any]):
+    def __init__(
+        self, values: dict[str, Any], repeated: dict[str, _RepeatedKey]
+    ) -> None:
+        super().__init__(values)
+        self.repeated = repeated
+
+
 @dataclass(slots=True)
 class _Conversation:
     machine: str
@@ -840,7 +848,7 @@ def _read_projection_messages(
             _v2_message_id(row["id"]) if version_two else _label(row["id"], 512)
         )
         kind = _label(row["type"], 64)
-        data = _json_object(row["data"], strict_keys=version_two)
+        data = _json_object(row["data"], track_tool_keys=version_two)
         if not message_id or not kind or data is None:
             malformed += 1
             continue
@@ -907,7 +915,7 @@ def _read_v2_part_rows(
         if message is None:  # Includes parts of skipped fork history.
             continue
         budget.json_field(row["data"])
-        data = _json_object(row["data"], strict_keys=True)
+        data = _json_object(row["data"], track_tool_keys=True)
         part = _v2_tool_part(data or {}, "sqlite-v2-part", row["call_id"])
         if part.data["name"]:
             part.created_at = part.created_at or _timestamp(row["time_created"])
@@ -965,18 +973,18 @@ def _v2_message_metadata(kind: str, data: dict[str, Any]) -> dict[str, Any]:
 def _v2_tool_part(
     data: dict[str, Any], source: ToolOutcomeSource, call_id: object = None
 ) -> _Part:
-    name = _label(data.get("name"), 512)
-    time = _mapping(data.get("time"))
+    name = _label(_tool_field(data, "name"), 512)
+    time = _mapping(_tool_field(data, "time"))
     column_id = _tool_id(call_id)
-    embedded = data.get("id")
+    embedded = _tool_field(data, "id")
     embedded_id = _tool_id(embedded)
     conflicts = set(embedded.ids) if isinstance(embedded, _RepeatedKey) else set()
     if column_id and embedded_id and embedded_id != column_id:
         conflicts.add(embedded_id)
     identity = column_id or embedded_id
-    state = data.get("state")
-    status = _mapping(state).get("status")
-    kind = data.get("type")
+    state = _tool_field(data, "state")
+    status = _tool_field(_mapping(state), "status")
+    kind = _tool_field(data, "type")
     outcome: ToolOutcome | None = None
     if not name or (
         source == "sqlite-v2-inline"
@@ -1014,8 +1022,8 @@ def _v2_tool_part(
     return _Part(
         identity,
         "tool",
-        _timestamp(time.get("created")),
-        _timestamp(time.get("completed")),
+        _timestamp(_tool_field(time, "created")),
+        _timestamp(_tool_field(time, "completed")),
         {"name": name},
         outcome,
         source,
@@ -1086,7 +1094,7 @@ def _projection_parts(
         if not isinstance(value, dict):
             continue
         if version_two:
-            kind = value.get("type")
+            kind = _tool_field(value, "type")
             if kind == "tool" or (isinstance(kind, _RepeatedKey) and kind.tool):
                 result.append(_v2_tool_part(value, "sqlite-v2-inline"))
             continue
@@ -1106,33 +1114,41 @@ def _projection_parts(
     return result
 
 
-def _unique_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def _tool_field(data: dict[str, Any], key: str) -> Any:
+    if isinstance(data, _ToolProjectionObject) and key in data.repeated:
+        return data.repeated[key]
+    return data.get(key)
+
+
+def _track_tool_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
+    duplicates: dict[str, _RepeatedKey] = {}
     for key, value in pairs:
-        if key not in result:
-            result[key] = value
-            continue
-        previous = result[key]
-        if isinstance(previous, _RepeatedKey):
-            repeated = previous
-        else:
-            repeated = _RepeatedKey()
-            if key == "id" and (identifier := _tool_id(previous)):
-                repeated.ids.add(identifier)
-            repeated.tool = key == "type" and previous == "tool"
-            result[key] = repeated
-        if key == "id" and (identifier := _tool_id(value)):
-            repeated.ids.add(identifier)
-        repeated.tool |= key == "type" and value == "tool"
-    return result
+        if (
+            key
+            in {"completed", "created", "id", "name", "state", "status", "time", "type"}
+            and key in result
+        ):
+            previous = result[key]
+            repeated = duplicates.setdefault(key, _RepeatedKey())
+            if key == "id":
+                repeated.ids.update(filter(None, (_tool_id(previous), _tool_id(value))))
+            elif key == "type":
+                repeated.tool |= previous == "tool" or value == "tool"
+        result[key] = value
+    # Ordinary message metadata uses last-key precedence. Only tool-part
+    # readers consult the duplicate evidence.
+    return _ToolProjectionObject(result, duplicates) if duplicates else result
 
 
-def _json_object(value: object, *, strict_keys: bool = False) -> dict[str, Any] | None:
+def _json_object(
+    value: object, *, track_tool_keys: bool = False
+) -> dict[str, Any] | None:
     if not isinstance(value, str | bytes | bytearray):
         return None
     try:
         parsed = json.loads(
-            value, object_pairs_hook=_unique_json_keys if strict_keys else None
+            value, object_pairs_hook=_track_tool_keys if track_tool_keys else None
         )
     except (ValueError, RecursionError):
         return None

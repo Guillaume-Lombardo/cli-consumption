@@ -498,12 +498,16 @@ productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
 version 1 and contains only project labels, local days, commit, line, file, and
 conversation counts, token totals, estimated costs, and their ratios.
 
-`report insights` and the dashboard's Usage insights widget add only derived counts,
-token sums, and ratios computed at read time from fields the dashboard dataset already
-carries: provider names, model and project labels (or their share-safe aliases) in the
-bounded cache breakdowns, UTC week start dates, and, for the routing what-if, the two
-model names given on the command line, call counts, and estimated amounts. Nothing is
-stored and no migration is involved. Dashboard datasets gain one metadata field,
+`report insights` and the dashboard's Usage insights widget compute shared counts,
+token sums, and ratios at read time from the dashboard dataset fields. The fields
+include provider names, model and project labels (or share-safe aliases) in bounded
+cache breakdowns, and UTC week start dates. The terminal's routing what-if also uses
+the two model names supplied on the command line, call counts, and estimated amounts.
+Detailed terminal insights and the read-scoped tool outcomes API derive aggregate
+counts, projection coverage, and a failure rate from `tool_calls.outcome` and
+`tool_calls.outcome_source`, added by migration 0017 as described in
+[Allowed data](#allowed-data). Share-safe reports, dashboard datasets, standalone
+HTML, and CSV omit these outcomes and coverage. Dashboard datasets carry
 `meta.insightSignals`, that lists, per signal, which providers already present in the
 selection record it anywhere in the database; it carries provider names only, never
 counts, periods, projects, machines, or providers outside the selection, and, in

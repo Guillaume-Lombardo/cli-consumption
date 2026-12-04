@@ -748,6 +748,78 @@ def test_collects_v2_before_split_parts_were_introduced(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("key", "superseded"),
+    [
+        ("tokens", {"input": 1}),
+        ("content", [{"type": "text", "text": CANARY}]),
+        ("error", None),
+        ("time", {"completed": 1_800_000_000_000}),
+    ],
+)
+def test_v2_duplicate_message_keys_keep_last_metadata_value(
+    tmp_path: Path, key: str, superseded: object
+) -> None:
+    path = v2_database(tmp_path)
+    adapter = OpenCodeAdapter()
+    with closing(sqlite3.connect(path)) as connection, connection:
+        message = json.loads(
+            connection.execute(
+                "SELECT data FROM session_message WHERE id = 'msg_assistant_1'"
+            ).fetchone()[0]
+        )
+        message["error"] = {"message": CANARY}
+        encoded = json.dumps(message)
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_assistant_1'",
+            (encoded,),
+        )
+    expected = adapter.collect([("machine", tmp_path)])
+    assert expected.conversations[0]["input_tokens"] == 159
+    assert expected.turns[0]["status"] == "aborted"
+    assert [row["tool_name"] for row in expected.tool_calls] == [
+        "shell",
+        "patch",
+        "subagent",
+    ]
+
+    encoded = f"{{{json.dumps(key)}:{json.dumps(superseded)},{encoded[1:]}"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_assistant_1'",
+            (encoded,),
+        )
+    actual = adapter.collect([("machine", tmp_path)]).to_dict()
+    assert actual == expected.to_dict()
+    assert CANARY not in json.dumps(actual)
+
+
+def test_v2_duplicate_tool_times_use_existing_fallbacks(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    adapter = OpenCodeAdapter()
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("DROP TABLE session_part")
+        connection.execute(
+            "UPDATE session_message SET data = json_remove(data, '$.content[1].time') "
+            "WHERE id = 'msg_assistant_1'"
+        )
+    expected = adapter.collect([("machine", tmp_path)]).to_dict()
+
+    replacement = (
+        '{"type":"tool","id":"call%3Ashell","name":"shell",'
+        '"state":{"status":"completed"},'
+        '"time":{"created":1777114801500,"created":1800000000000,'
+        '"completed":1777114802000,"completed":1810000000000}}'
+    )
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE session_message SET data = json_set(data, '$.content[1]', json(?)) "
+            "WHERE id = 'msg_assistant_1'",
+            (replacement,),
+        )
+    assert adapter.collect([("machine", tmp_path)]).to_dict() == expected
+
+
+@pytest.mark.parametrize(
     "split_data",
     [
         {"name": "shell", "state": {"status": "error", "error": CANARY}},
@@ -873,6 +945,12 @@ def test_same_rank_opencode_copies_reconcile_terminal_evidence(tmp_path: Path) -
                 next(row["outcome"] for row in rows if row["tool_name"] == "patch")
                 == expected
             )
+            if expected == "completed":
+                metric = aggregate_insights(engine, InsightsQuery()).indicators[
+                    "tool_outcomes"
+                ]
+                assert (metric["known"], metric["unknown"]) == (3, 0)
+                assert "measured subset" not in metric["label"]
     finally:
         engine.dispose()
 
@@ -974,6 +1052,7 @@ def test_tool_outcomes_reingestion_report_export_and_retention(
         before = runner.invoke(app, report_args)
         assert before.exit_code == 0, before.output
         assert "n/a (0 of 0 known outcomes)" in before.output
+        assert "measured subset" not in before.output
 
         for _ in range(2):
             result = runner.invoke(app, [*args, "--database", str(usage)])
@@ -1008,6 +1087,10 @@ def test_tool_outcomes_reingestion_report_export_and_retention(
             metric["rate"],
         ) == (1, 2, 1, 0.5)
         assert "quality or productivity" in metric["label"]
+        assert "measured subset" in metric["label"]
+        terminal = runner.invoke(app, report_args)
+        assert terminal.exit_code == 0, terminal.output
+        assert "measured subset" in terminal.output
         safe = runner.invoke(app, [*report_args, "--share-safe", "--json"])
         assert safe.exit_code == 0, safe.output
         assert "tool_outcomes" not in safe.output

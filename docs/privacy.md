@@ -144,6 +144,17 @@ payload is validated again, and every failure exposes only a fixed code. Project
 machine labels plus activity timestamps remain private operational disclosure; this
 transfer is minimized, not anonymous.
 
+A budget check reads its bounded local configuration and normalized usage
+metadata. Selectors and the configuration path stay local to the check. Detailed
+output reports only numbered rules, fixed metrics and statuses, calendar dates,
+thresholds, aggregate token counts or estimated cost, and bundled pricing metadata.
+Unavailable and partial values are omitted from comparisons and appear as
+`null` in JSON. Share-safe output removes the per-rule data and exposes only the
+overall status and fixed report metadata. That status can still disclose a
+threshold event. Errors use fixed messages and codes. Budget rules and results
+are neither stored in the usage database nor sent to a collector. The documented
+hook ignores its input and returns only fixed messages to the caller.
+
 ## Threat model
 
 Provider files and incoming API payloads are untrusted. Parsers must tolerate malformed

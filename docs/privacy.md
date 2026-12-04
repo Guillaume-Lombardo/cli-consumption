@@ -435,7 +435,8 @@ model names given on the command line, call counts, and estimated amounts. Nothi
 stored and no migration is involved. Dashboard datasets gain one metadata field,
 `meta.insightSignals`, that lists, per signal, which providers already present in the
 selection record it anywhere in the database; it carries provider names only, never
-counts, periods, projects, machines, or providers outside the selection. Tool names are read only to compare consecutive
+counts, periods, projects, machines, or providers outside the selection, and, in
+share-safe output, no tool-run evidence. Tool names are read only to compare consecutive
 calls inside one turn; no tool name, identifier, path, timestamp finer than a UTC week,
 or content reaches an insight output, and the indicator is disabled in share-safe
 output, where names are already replaced by categories. Model names given to

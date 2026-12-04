@@ -784,9 +784,11 @@ the selection is covered, text and widget show the indicator's counts as `n/a` t
 (JSON keeps them, with an empty `providers` list). Because this evidence spans all
 stored history, a covered provider with no such record in the selected period shows a
 measured `0`, and the terminal report, an exported dashboard, and any on-screen range
-of that dashboard agree. Exported datasets carry the evidence as
-`meta.insightSignals`: for each signal, the selected providers that record it, and
-nothing else; datasets without it fall back to the records they contain. Because
+of that dashboard agree. Replicated model calls (ADR 0010) are not evidence. Exported
+datasets carry the evidence as `meta.insightSignals`: for each signal, the selected
+providers that record it, and nothing else; datasets without it fall back to the
+records they contain. Share-safe datasets carry no tool-run evidence, since that
+indicator is disabled there. Because
 coverage is observed rather than declared, a provider that supports a signal but has
 never produced it shows as unavailable; this is the conservative choice.
 

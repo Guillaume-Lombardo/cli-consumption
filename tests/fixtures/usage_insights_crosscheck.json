@@ -2899,9 +2899,7 @@
             "pressure": [
               "codex"
             ],
-            "toolRuns": [
-              "claude"
-            ],
+            "toolRuns": [],
             "workItems": [
               "codex"
             ]
@@ -3502,14 +3500,13 @@
         },
         "tool_repeats": {
           "available": false,
-          "providers": [
-            "claude"
-          ],
+          "providers": [],
           "runs": null,
           "share": null,
           "tool_turns": null,
           "turns_with_runs": null,
           "unavailable_providers": [
+            "claude",
             "codex",
             "cursor"
           ]

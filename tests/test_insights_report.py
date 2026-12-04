@@ -23,7 +23,11 @@ from sqlalchemy.engine import Engine
 from typer.testing import CliRunner
 
 from cli_consumption import cli
-from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
+from cli_consumption.dashboard import (
+    _dashboard_payload,
+    build_dashboard_dataset,
+    generate_dashboard,
+)
 from cli_consumption.insights_report import (
     INSIGHTS_NOTICE,
     MAX_INSIGHT_ROWS,
@@ -259,6 +263,57 @@ def test_signal_evidence_is_shared_across_windows_and_surfaces(tmp_path: Path) -
     legacy = copy.deepcopy(bounded)
     del legacy["meta"]["insightSignals"]
     assert compute_insights(legacy)["cache"]["rate"] is None
+
+
+def test_replicated_calls_are_not_cache_evidence(tmp_path: Path) -> None:
+    """Only a deduplicated call can show that a provider records cache reads."""
+    build = InsightBuilder()
+    for day, cache_read in (("10", 0), ("11", 500)):
+        conversation = build.conversation(
+            "claude",
+            f"copy-{day}",
+            project="alpha",
+            machine="laptop",
+            models=["claude-sonnet-4-5"],
+            started_at=f"2026-08-{day}T10:00:00+00:00",
+            ended_at=f"2026-08-{day}T10:30:00+00:00",
+        )
+        build.call(
+            "claude",
+            conversation,
+            turn_id=None,
+            timestamp=f"2026-08-{day}T10:01:00+00:00",
+            model="claude-sonnet-4-5",
+            usage=tokens(uncached=1_000, cache_read=cache_read, visible=10),
+        )
+        # The later copy of one response is a replica (ADR 0010).
+        build.snapshot("claude").model_calls[-1]["dedup_key"] = "d" * 64
+    engine = create_database_engine(tmp_path / "replicas.sqlite")
+    try:
+        for snapshot in build.snapshots.values():
+            ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+        dataset = build_dashboard_dataset(engine)
+        cache = aggregate_insights(engine, InsightsQuery()).to_dict()["indicators"][
+            "cache"
+        ]
+    finally:
+        engine.dispose()
+    assert dataset["meta"]["insightSignals"]["cache"] == []
+    assert cache["rate"] is None
+    assert cache["unavailable_providers"] == ["claude"]
+
+
+def test_signal_evidence_is_scoped_to_outputs_that_render_it(engine: Engine) -> None:
+    detailed = build_dashboard_dataset(engine)["meta"]["insightSignals"]
+    shared = build_dashboard_dataset(engine, share_safe=True)["meta"]["insightSignals"]
+    assert detailed["toolRuns"]
+    # Share-safe output disables repeated tool runs, so it reveals no tool evidence.
+    assert shared["toolRuns"] == []
+    assert {key: value for key, value in shared.items() if key != "toolRuns"} == {
+        key: value for key, value in detailed.items() if key != "toolRuns"
+    }
+    # Conversation list and detail payloads never run the whole-store probes.
+    assert "insightSignals" not in _dashboard_payload(engine)["meta"]
 
 
 def test_empty_database_reports_every_indicator_as_unavailable(tmp_path: Path) -> None:

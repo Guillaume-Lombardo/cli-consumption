@@ -33,6 +33,7 @@ from cli_consumption.reporting import (
     ReportFilters,
     estimate_report,
     iter_report_rows,
+    replicated_calls,
     report_statement,
 )
 from cli_consumption.storage import (
@@ -149,6 +150,7 @@ def generate_dashboard(
             window=window or ExportWindow(),
             filters=filters or ReportFilters(),
             pricing=pricing,
+            insight_signals=True,
         )
         _atomic_write(
             output,
@@ -185,6 +187,7 @@ def build_dashboard_dataset(
             window=active_window,
             filters=active_filters,
             pricing=pricing,
+            insight_signals=True,
             _connection=connection,
         )
 
@@ -217,6 +220,7 @@ def dashboard_dataset_snapshot(
                 window=active_window,
                 filters=active_filters,
                 pricing=pricing,
+                insight_signals=True,
                 _connection=connection,
             ),
             connection,
@@ -443,6 +447,7 @@ def _dashboard_context(
     window: ExportWindow,
     filters: ReportFilters,
     pricing: PriceTable | None = None,
+    insight_signals: bool = False,
 ) -> _DashboardContext:
     budget = _IndexBudget()
     token_semantics: dict[str, str] = {
@@ -553,7 +558,13 @@ def _dashboard_context(
         pricing=prices,
         conversation_semantics=conversation_semantics,
         conversation_costs=conversation_costs,
-        insight_signals=_insight_signals(connection, providers, token_semantics),
+        insight_signals=(
+            _insight_signals(
+                connection, providers, token_semantics, share_safe=share_safe
+            )
+            if insight_signals
+            else {}
+        ),
     )
 
 
@@ -567,14 +578,20 @@ def _insight_signals(
     connection: Connection,
     providers: set[str],
     token_semantics: dict[str, str],
+    *,
+    share_safe: bool,
 ) -> dict[str, list[str]]:
     """Return, per usage-insight signal, the selected providers that record it.
 
     The evidence spans all stored history, independent of the window and the
     project, machine, or model filters, so every surface and every on-screen range
     agrees on whether a provider's zero is a measurement or unavailable (ADR 0008).
-    Only providers already present in the selection are listed.
+    Only providers already present in the selection are listed. Replicated model
+    calls are ignored like everywhere else (ADR 0010). Share-safe output disables
+    the repeated tool runs indicator, so it carries no tool-run evidence either.
+    Each probe is an EXISTS query that stops at the first matching record.
     """
+    replicas = replicated_calls(connection)
 
     def owned(model: Any, *conditions: Any) -> Callable[[str], Any]:
         return lambda provider: exists().where(
@@ -584,7 +601,11 @@ def _insight_signals(
         )
 
     probes: dict[str, Callable[[str], Any]] = {
-        "cache": owned(ModelCall, ModelCall.cached_input_tokens > 0),
+        "cache": owned(
+            ModelCall,
+            ModelCall.cached_input_tokens > 0,
+            ModelCall.id.not_in(select(replicas.c.id)),
+        ),
         "compaction": owned(CompactionEvent),
         "aborts": owned(Turn, Turn.status == "aborted"),
         "workItems": owned(WorkItem, WorkItem.status == "failed"),
@@ -597,8 +618,11 @@ def _insight_signals(
         candidates = sorted(
             provider
             for provider in providers
-            if signal != "cache"
-            or token_semantics.get(provider) in INSIGHT_MEASURED_SEMANTICS
+            if (
+                signal != "cache"
+                or token_semantics.get(provider) in INSIGHT_MEASURED_SEMANTICS
+            )
+            and not (share_safe and signal == "toolRuns")
         )
         signals[signal] = [
             provider
@@ -768,9 +792,14 @@ def _dashboard_payload(
     window: ExportWindow | None = None,
     filters: ReportFilters | None = None,
     pricing: PriceTable | None = None,
+    insight_signals: bool = False,
     _connection: Connection | None = None,
 ) -> dict[str, Any]:
-    """Materialize a small payload for tests and direct library callers."""
+    """Materialize a small payload for tests and direct library callers.
+
+    ``insight_signals`` adds the whole-store usage-insight evidence; only outputs
+    that render the indicators request it, because its probes span all history.
+    """
     active_window = window or ExportWindow()
     if _connection is None:
         initialize_database(engine)
@@ -781,6 +810,7 @@ def _dashboard_payload(
                 window=active_window,
                 filters=filters,
                 pricing=pricing,
+                insight_signals=insight_signals,
                 _connection=connection,
             )
     context = _dashboard_context(
@@ -789,6 +819,7 @@ def _dashboard_payload(
         window=active_window,
         filters=filters or ReportFilters(),
         pricing=pricing,
+        insight_signals=insight_signals,
     )
     payload: dict[str, Any] = {
         "contractVersion": DASHBOARD_CONTRACT_VERSION,

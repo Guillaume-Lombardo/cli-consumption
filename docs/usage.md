@@ -887,17 +887,19 @@ selected records into memory, so the dashboard export's limits of 250,000 select
 records and an estimated 128 MiB of selected values do not apply: a year of history
 needs no `--since`. Memory follows the number of selected conversations, model names,
 projects, and ISO weeks, not the number of turns, calls, or events; on a synthetic
-year of 2,200 conversations and 310,200 records, the report takes about 3 seconds and
-120 MiB of resident memory on SQLite or PostgreSQL (`tests/benchmark_insights.py`).
+year of 2,200 conversations and 310,200 records, the report takes about 2 seconds and
+100 MiB of resident memory on SQLite or PostgreSQL (`tests/benchmark_insights.py`).
 One limit remains: the identifiers and provider keys of the selected conversations,
-with the model and project names of their calls, are bounded by the dashboard's 128
-MiB index budget, and the `--share-safe` aliases by a budget of the same size. A
-selection beyond it fails with `report_limit_exceeded` and `limit` `index_bytes`
-rather than reporting partial indicators, since a truncated selection would bias every
-ratio; narrow the report with `--since` and `--until`, or with `--provider`,
-`--project`, or `--machine`. The error never includes labels, paths, or counts from
-the database. The dashboard widget computes the same indicators from the exported
-dataset, so an export still needs a selection within the dashboard limits.
+with the model and project names of their calls, are charged to the dashboard's 128
+MiB index budget, and the `--share-safe` aliases to a budget of the same size. The
+budget is an estimate of the indexes, not of every working structure: a store with
+hundreds of thousands of distinct model names can use more memory than it before
+reaching it. A selection beyond it fails with `report_limit_exceeded` and `limit`
+`index_bytes` rather than reporting partial indicators, since a truncated selection
+would bias every ratio; narrow the report with `--since` and `--until`, or with
+`--provider`, `--project`, or `--machine`. The error never includes labels, paths, or
+counts from the database. The dashboard widget computes the same indicators from the
+exported dataset, so an export still needs a selection within the dashboard limits.
 
 ## Claude Code status line
 

@@ -10,7 +10,7 @@ from cli_consumption.adapters.plandex import PlandexAdapter
 CANARY = "SECRET_CANARY_plandex_do_not_export"
 
 
-def _fixture(home: Path) -> None:
+def _fixture(home: Path, *, stopped: bool = False) -> None:
     conversation = home / "orgs" / "org-1" / "plans" / "plan-1" / "conversation"
     conversation.mkdir(parents=True)
     values = [
@@ -34,7 +34,7 @@ def _fixture(home: Path) -> None:
             "tokens": 21,
             "num": 2,
             "message": CANARY,
-            "stopped": False,
+            "stopped": stopped,
             "flags": {"secret": CANARY},
             "createdAt": "2026-08-27T10:00:02Z",
         },
@@ -46,14 +46,20 @@ def _fixture(home: Path) -> None:
     (conversation / "broken.json").write_text("not-json", encoding="utf-8")
 
 
-def test_collects_plandex_server_metadata_and_discards_content(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("stopped", "status"), [(False, "completed"), (True, "aborted")]
+)
+def test_collects_plandex_server_metadata_and_discards_content(
+    tmp_path: Path, stopped: bool, status: str
+) -> None:
     home = tmp_path / "plandex-server"
-    _fixture(home)
+    _fixture(home, stopped=stopped)
     snapshot = PlandexAdapter().collect([("server", home)])
 
     assert snapshot.conversations[0]["external_id"] == "plan-1"
     assert snapshot.conversations[0]["total_tokens"] == 21
     assert snapshot.conversations[0]["unattributed_tokens"] == 21
+    assert snapshot.turns[0]["status"] == status
     assert snapshot.malformed_records == 1
     assert CANARY not in json.dumps(snapshot.to_dict())
 

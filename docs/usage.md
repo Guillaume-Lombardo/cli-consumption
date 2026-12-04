@@ -829,35 +829,35 @@ are selected like the dashboard's complete range: conversations that match the w
 and filters, then only their activity inside the window. Weeks are UTC ISO weeks
 starting on Monday.
 
-**Unavailable is never zero.** Providers record different signals: Cursor, for
-example, reports no token counters, and only some providers record compactions or
-work-item failures. A provider contributes to an indicator only when the database
-holds at least one record of that indicator's signal for it, in any period, project,
-or machine; otherwise it is listed as unavailable (`unavailable_providers` in JSON, `n/a for …` in text and in
-the widget's help text) and its records are left out of the numerator and the
-denominator. A ratio with no denominator is `null` (`n/a`), and when no provider in
-the selection is covered, text and widget show the indicator's counts as `n/a` too
-(JSON keeps them, with an empty `providers` list). Because this evidence spans all
-stored history, a covered provider with no such record in the selected period shows a
-measured `0`, and the terminal report, an exported dashboard, and any on-screen range
-of that dashboard agree. Replicated model calls (ADR 0010) are not evidence. Exported
-datasets carry the evidence as `meta.insightSignals`: for each signal, the selected
-providers that record it, and nothing else; datasets without it fall back to the
-records they contain. Share-safe datasets carry no tool-run evidence, since that
-indicator is disabled there. Because
-coverage is observed rather than declared, a provider that supports a signal but has
-never produced it shows as unavailable; this is the conservative choice.
+**Unavailable is never zero.** Adapter capabilities determine coverage for cache
+reads, compactions, interrupted turns, failed work items, and subagent relationships.
+A provider that declares a signal contributes even when it has never produced an
+event for that signal. A provider without the declaration is listed as unavailable
+(`unavailable_providers` in JSON, `n/a for …` in text). Its records are excluded from
+the numerator and denominator. Ratios without a denominator are `null` (`n/a`). When
+no provider is covered, text and widget show the counts as `n/a`, and JSON retains
+the aggregate count fields with an empty `providers` list.
+
+Coverage for context pressure and repeated tool runs still depends on whether the
+provider has stored context samples or turn-attached tool calls in any period,
+project, or machine. Share-safe output disables repeated tool runs.
+
+`meta.usageSignalCapabilities` lists the selected canonical providers that declare
+each of the five adapter signals. Version 1 datasets also carry combined coverage
+in `meta.insightSignals`. Readers of older datasets use that coverage when present
+or derive it from their rows. See [Provider support](provider-support.md) for the
+qualified source formats and limits.
 
 | Indicator | Definition | Signal that makes a provider covered |
 |---|---|---|
-| Cache read rate | Cache-read input tokens / input tokens, over measured calls (additive, conversation-aggregate, or context-snapshot semantics). Broken down by model and by project, at most 10 rows with an exact `Other models` / `Other projects` remainder. | A measured call with cache reads |
+| Cache read rate | Cache-read input tokens / input tokens, over measured calls (additive, conversation-aggregate, or context-snapshot semantics). Broken down by model and by project, at most 10 rows with an exact `Other models` / `Other projects` remainder. | Declared cache-read capability |
 | Low-cache sessions | Conversations with at least 100,000 input tokens whose cache reads are below 50% of their input. | Same as cache read rate |
-| Compactions per 100 turns | Compaction events × 100 / turns, plus conversations with at least one and with 3 or more compactions, and a trend over the 8 most recent UTC weeks with activity. | A compaction event |
+| Compactions per 100 turns | Compaction events × 100 / turns, plus conversations with at least one and with 3 or more compactions, and a trend over the 8 most recent UTC weeks with activity. | Declared compaction capability |
 | High context pressure | Conversations with a context sample at or above 80% of the context window / conversations with a context sample. | Conversations with context samples |
-| Aborted turns | Aborted turns / completed or aborted turns. A technical status, not task quality. | An aborted turn |
-| Failed work items | Failed work items / completed or failed work items. | A failed work item |
+| Aborted turns | Aborted turns / completed or aborted turns. A technical status, not task quality. | Declared interrupted-turn capability |
+| Failed work items | Failed work items / completed or failed work items. | Declared failed-work-item capability |
 | Repeated tool runs | Turns with at least one run of 3 or more identical consecutive tool names (ordered by sequence, each maximal run counted once; unnamed and unattached calls never form a run) / turns with tool calls. Unavailable in share-safe output, where tool names are replaced by categories. | Tool calls attached to turns |
-| Subagent token share | Measured tokens of subagent child conversations / measured tokens, over covered providers. | A subagent relationship |
+| Subagent token share | Measured tokens of subagent child conversations / measured tokens, over covered providers. | Declared subagent relationship capability |
 
 JSON uses `cli-consumption/usage-insights` schema version 1 with `window`, `filters`,
 `share_safe`, `notice`, `pricing`, `indicators`, and `routing`. Ratios are fractions

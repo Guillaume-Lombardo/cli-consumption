@@ -520,16 +520,24 @@ export interface DashboardIngestionRun {
   duplicates: number;
 }
 
-export const INSIGHT_SIGNAL_NAMES = [
+export const USAGE_SIGNAL_NAMES = [
   "cache",
   "compaction",
   "aborts",
   "workItems",
   "delegation",
+] as const;
+
+export const INSIGHT_SIGNAL_NAMES = [
+  ...USAGE_SIGNAL_NAMES,
   "pressure",
   "toolRuns",
 ] as const;
 
+export type DashboardUsageSignalCapabilities = Record<
+  (typeof USAGE_SIGNAL_NAMES)[number],
+  string[]
+>;
 export type InsightSignalName = (typeof INSIGHT_SIGNAL_NAMES)[number];
 export type DashboardInsightSignals = Record<InsightSignalName, string[]>;
 
@@ -541,11 +549,10 @@ export interface DashboardDatasetV1 {
     pricing?: DashboardPricing;
     /** Model filter of the query that produced the dataset (aliases if share-safe). */
     selectedModels?: string[];
-    /**
-     * Selected providers that record each usage-insight signal anywhere in storage,
-     * independent of the export window and filters (ADR 0008 coverage evidence).
-     */
+    /** Coverage for older v1 consumers. Pressure and tool runs use stored evidence. */
     insightSignals?: DashboardInsightSignals;
+    /** Selected providers that declare support for each adapter usage signal. */
+    usageSignalCapabilities?: DashboardUsageSignalCapabilities;
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -603,12 +610,12 @@ function validSelectedModels(value: unknown): boolean {
   );
 }
 
-function validInsightSignals(value: unknown): boolean {
+function validInsightSignals(value: unknown, names: readonly string[]): boolean {
   return (
     value === undefined ||
     (object(value) &&
-      exactKeys(value, INSIGHT_SIGNAL_NAMES) &&
-      INSIGHT_SIGNAL_NAMES.every((name) => {
+      exactKeys(value, names) &&
+      names.every((name) => {
         const providers = value[name];
         return (
           Array.isArray(providers) &&
@@ -650,7 +657,14 @@ export function assertDashboardDatasetV1(
     typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
     !validPricing((meta as Record<string, unknown>).pricing) ||
     !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
-    !validInsightSignals((meta as Record<string, unknown>).insightSignals) ||
+    !validInsightSignals(
+      (meta as Record<string, unknown>).insightSignals,
+      INSIGHT_SIGNAL_NAMES,
+    ) ||
+    !validInsightSignals(
+      (meta as Record<string, unknown>).usageSignalCapabilities,
+      USAGE_SIGNAL_NAMES,
+    ) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
     throw new TypeError("invalid_dashboard_dataset");

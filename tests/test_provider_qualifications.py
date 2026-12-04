@@ -34,6 +34,38 @@ def test_every_provider_has_verifiable_synthetic_qualification_provenance() -> N
         assert "snapshot.to_dict()" in fixture_source
 
 
+def test_qualified_usage_signals_match_the_provider_docs() -> None:
+    documented = (PROJECT_ROOT / "docs/provider-support.md").read_text(encoding="utf-8")
+    sections = {
+        "aider": "Aider",
+        "amazon-q": "Amazon Q Developer CLI",
+        "amp": "Amp",
+        "claude": "Claude Code",
+        "cline": "Cline CLI",
+        "codex": "Codex",
+        "continue": "Continue CLI",
+        "copilot": "GitHub Copilot CLI",
+        "crush": "Crush",
+        "cursor": "Cursor CLI",
+        "gemini": "Gemini CLI",
+        "goose": "Goose",
+        "grok": "Grok Build",
+        "kilo": "Kilo Code",
+        "kimi": "Kimi Code CLI",
+        "mistral-vibe": "Mistral Vibe CLI",
+        "opencode": "OpenCode",
+        "openhands": "OpenHands CLI",
+        "pi": "Pi",
+        "plandex": "Plandex",
+        "qwen": "Qwen Code",
+    }
+    assert set(sections) == {spec.name for spec in ADAPTER_SPECS}
+    for spec in ADAPTER_SPECS:
+        section = documented.split(f"\n## {sections[spec.name]}\n", 1)[1]
+        flags = ", ".join(f"`{flag}`" for flag in spec.usage_signals) or "none"
+        assert f"**Usage insight signals.** {flags}." in section.split("\n## ", 1)[0]
+
+
 def test_qualification_age_boundary_is_deterministic() -> None:
     assert qualification_problems(as_of=date(2027, 3, 3)) == ()
     problems = qualification_problems(as_of=date(2027, 3, 4))

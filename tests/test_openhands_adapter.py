@@ -19,11 +19,13 @@ from cli_consumption.storage import (
 CANARY = "privacy canary secret"
 
 
-def conversation(home: Path, *, extra: bool = False) -> Path:
+def conversation(
+    home: Path, *, extra: bool = False, execution_status: str = "finished"
+) -> Path:
     conversation_id = "11111111-2222-3333-4444-555555555555"
     root: dict[str, Any] = {
         "id": conversation_id,
-        "execution_status": "finished",
+        "execution_status": execution_status,
         "workspace": {
             "kind": "LocalWorkspace",
             "working_dir": "/srv/work/acme/service",
@@ -186,11 +188,15 @@ def conversation(home: Path, *, extra: bool = False) -> Path:
     return base.parent
 
 
+@pytest.mark.parametrize(
+    ("execution_status", "last_turn_status"),
+    [("finished", "completed"), ("error", "aborted")],
+)
 def test_collects_openhands_turns_models_tokens_tools_and_compactions(
-    tmp_path: Path,
+    tmp_path: Path, execution_status: str, last_turn_status: str
 ) -> None:
     home = tmp_path / "openhands"
-    conversation(home)
+    conversation(home, execution_status=execution_status)
 
     snapshot = OpenHandsAdapter().collect(
         [("laptop", home)], [("acme", "/srv/work/acme")]
@@ -215,7 +221,10 @@ def test_collects_openhands_turns_models_tokens_tools_and_compactions(
     assert value["reasoning_output_tokens"] == 6
     assert value["visible_output_tokens"] == 24
     assert value["total_tokens"] == 175
-    assert [turn["status"] for turn in snapshot.turns] == ["completed", "completed"]
+    assert [turn["status"] for turn in snapshot.turns] == [
+        "completed",
+        last_turn_status,
+    ]
     assert [call["model"] for call in snapshot.model_calls] == [
         "anthropic/claude-sonnet-4-6",
         "anthropic/claude-sonnet-4-6",

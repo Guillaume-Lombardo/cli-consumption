@@ -2,6 +2,7 @@ import {
   assertDashboardLayoutV1,
   type DashboardDatasetV1,
   type DashboardLayoutV1,
+  type DashboardPricing,
   resolveDashboardLayoutV1,
 } from "@cli-consumption/contracts";
 
@@ -50,12 +51,17 @@ export interface ConversationSummary {
   tokenSemantics: string;
   total_tokens: number;
   turns: number;
+  /** Optional, additive cost fields; null or absent is "unavailable", never zero. */
+  estimatedCost?: number | null;
+  pricedCalls?: number;
+  unpricedCalls?: number;
 }
 
 export interface ConversationPage {
   contractVersion: 1;
   items: ConversationSummary[];
   nextCursor: string | null;
+  pricing?: DashboardPricing;
 }
 
 export interface ConversationDetail {
@@ -68,6 +74,7 @@ export interface ConversationDetail {
   contextSamples: DashboardDatasetV1["contextSamples"];
   turnSettings: DashboardDatasetV1["turnSettings"];
   compactions: DashboardDatasetV1["compactions"];
+  pricing?: DashboardPricing;
 }
 
 export function initialWindow(now = new Date()): DashboardQueryV1["window"] {

@@ -28,6 +28,7 @@ from cli_consumption.dashboard import (
 )
 from cli_consumption.exporting import export_csv
 from cli_consumption.models import Snapshot
+from cli_consumption.pricing import bundled_pricing
 from cli_consumption.schema import SchemaCompatibilityError
 from cli_consumption.storage import (
     SCHEMA_TABLES,
@@ -134,7 +135,16 @@ def test_ingestion_is_idempotent_and_exports_are_self_contained(
         "ingestionRuns",
     }
     assert payload["contractVersion"] == DASHBOARD_CONTRACT_VERSION
-    assert payload["meta"] == {"shareSafe": False}
+    prices = bundled_pricing()
+    assert payload["meta"] == {
+        "shareSafe": False,
+        "pricing": {
+            "currency": prices.currency,
+            "version": prices.version,
+            "effectiveDate": prices.effective_date.isoformat(),
+            "overrideVersion": None,
+        },
+    }
     assert payload["conversations"][0]["tokenSemantics"] == "additive"
     assert set(payload["conversations"][0]) == {
         "key",
@@ -159,6 +169,9 @@ def test_ingestion_is_idempotent_and_exports_are_self_contained(
         "visible_output_tokens",
         "unattributed_tokens",
         "total_tokens",
+        "estimatedCost",
+        "pricedCalls",
+        "unpricedCalls",
     }
     assert set(payload["toolCalls"][0]) == {
         "conversationKey",

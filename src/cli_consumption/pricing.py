@@ -154,6 +154,38 @@ class PriceTable:
         }
 
 
+ADDITIVE_SEMANTICS = "additive"
+
+
+def stored_call_tokens(row: Mapping[Any, Any]) -> CallTokens:
+    """Read the normalized counters of one stored ``model_calls`` row."""
+    one_hour = row.get("cache_write_1h_input_tokens")
+    return CallTokens(
+        input=int(row["input_tokens"]),
+        cache_read=int(row["cached_input_tokens"]),
+        cache_write=int(row["cache_write_input_tokens"]),
+        uncached_input=int(row["uncached_input_tokens"]),
+        output=int(row["output_tokens"]),
+        reasoning=int(row["reasoning_output_tokens"]),
+        visible_output=int(row["visible_output_tokens"]),
+        unattributed=int(row["unattributed_tokens"]),
+        cache_write_1h=None if one_hour is None else int(one_hour),
+    )
+
+
+def estimate_stored_call(
+    prices: PriceTable, semantics: str, row: Mapping[Any, Any]
+) -> Decimal | None:
+    """Price one stored call; only additive token counters measure per-call usage.
+
+    Every surface (terminal report, dashboard dataset, CSV export) prices calls through
+    this function, so a call is priced, or left unpriced, identically everywhere.
+    """
+    if semantics != ADDITIVE_SEMANTICS:
+        return None
+    return prices.call_cost(row["model"], stored_call_tokens(row))
+
+
 def price_call(price: ModelPrice, tokens: CallTokens) -> Decimal | None:
     """Price one call counter by counter; any unpriceable counter voids the call."""
     counters = (

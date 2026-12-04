@@ -1,5 +1,5 @@
-import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 
 const layout = JSON.parse(
   readFileSync(
@@ -42,6 +42,9 @@ const conversation = {
   modelCalls: 1,
   toolCalls: 1,
   compactions: 0,
+  estimatedCost: 0.0123,
+  pricedCalls: 1,
+  unpricedCalls: 0,
   ...TOKENS,
 };
 const turn = {
@@ -61,6 +64,7 @@ const call = {
   turnKey: 10,
   timestamp: "2026-08-31T01:05:00Z",
   model: "model-a",
+  estimatedCost: 0.0123,
   ...TOKENS,
 };
 const tool = {
@@ -74,6 +78,12 @@ const dataset = {
   contractVersion: 1,
   meta: {
     shareSafe: false,
+    pricing: {
+      currency: "USD",
+      version: "2026.12.04",
+      effectiveDate: "2026-12-04",
+      overrideVersion: null,
+    },
     exportWindow: { since: "2026-08-03T00:00:00Z", until: "2026-09-02T00:00:00Z" },
   },
   conversations: [conversation],

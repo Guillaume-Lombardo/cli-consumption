@@ -559,6 +559,15 @@ entry point. Python still owns SQL selection, bounds, privacy transforms, and HT
 generation. The analytics package accepts only `DashboardDataset v1`, validates the
 version and required sections, and contains no DOM, storage, or network primitive.
 
+Estimated cost ([ADR 0008](decisions/0008-estimated-cost.md)) extends dataset v1
+compatibly; the `DashboardQuery v1` request is unchanged. Python prices each call
+with the same function as `report`, from the raw model name before share-safe
+aliasing, and ships per-call `estimatedCost`, per-conversation sums for the paginated
+explorer, and `meta.pricing`. The analytics package sums those per-call values into
+headline, daily, and provider, project, and model breakdowns; a cross-check test
+compares them with `report --json` on shared fixtures, share-safe included. All new
+fields are optional, so older datasets render without cost.
+
 The analytics and contracts packages build provider-neutral ESM for the persistent
 web application. Shared React cards, bars, and sections live in the UI package and are
 consumed by both Next.js and the standalone entry point. The offline package produces

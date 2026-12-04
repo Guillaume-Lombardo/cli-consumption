@@ -1294,6 +1294,38 @@ class _ReportCommandView(StrEnum):
     BLOCKS = "blocks"
 
 
+@app.command("mcp")
+def mcp_command(
+    database: Annotated[
+        str,
+        typer.Option(
+            "--database",
+            "-d",
+            envvar="CLI_CONSUMPTION_DATABASE",
+            help="Path to an existing local SQLite usage database.",
+        ),
+    ] = "cli-consumption.sqlite",
+    share_safe: Annotated[
+        bool, typer.Option(help="Pseudonymize project, model, and tool labels.")
+    ] = False,
+) -> None:
+    """Serve local usage aggregates over MCP stdio without collecting."""
+    try:
+        from cli_consumption.mcp_server import run_mcp
+    except ModuleNotFoundError as error:
+        if error.name != "mcp":
+            raise
+        typer.echo("Install cli-consumption[mcp] to enable this command.", err=True)
+        raise typer.Exit(2) from None
+    try:
+        run_mcp(database, share_safe=share_safe)
+    except Exception:  # Paths and SQLite errors can contain private values.
+        typer.echo(
+            "mcp_unavailable: expected a current local SQLite database.", err=True
+        )
+        raise typer.Exit(2) from None
+
+
 @app.command("report")
 def report_command(
     view: Annotated[

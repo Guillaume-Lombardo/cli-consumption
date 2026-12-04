@@ -485,6 +485,82 @@ Each ingestion carries the same counters as `collect --json` in batch mode:
 `batch_duplicates`. `incremental` is `true` when any provider was batched, and each
 failure has only `provider` and a fixed `code`.
 
+## Query local usage through MCP
+
+Install the optional extra with `uv tool install 'cli-consumption[mcp]'`. From a
+checkout, use `uv sync --extra mcp` and the executable in `.venv/bin/`. Run
+`collect` or `quick` separately to populate the SQLite database. The MCP command
+requires an existing database with the current schema. Run `collect` or `report`
+with the current release to upgrade an older database before starting MCP.
+
+Choose an absolute path for the installed executable and the database in the
+examples. The database defaults to `cli-consumption.sqlite` in the client's working
+directory and can also be set with `CLI_CONSUMPTION_DATABASE`. SQLite is opened
+read-only and there is no provider discovery or collection. Once installed, the
+server works offline. The client sends tool results to the model provider. These
+examples enable `--share-safe` to pseudonymize project, model, and tool labels.
+Omit it to see detailed labels. See the [MCP privacy boundary](privacy.md#mcp-usage-tools).
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user cli-consumption -- \
+  /absolute/path/to/cli-consumption mcp --database /absolute/path/to/usage.sqlite --share-safe
+```
+
+[Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
+
+### Codex
+
+Add this entry to your Codex `config.toml`.
+
+```toml
+[mcp_servers.cli-consumption]
+command = "/absolute/path/to/cli-consumption"
+args = ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+```
+
+[Codex MCP configuration](https://developers.openai.com/codex/mcp).
+
+### Gemini CLI
+
+Add this entry under `mcpServers` in your Gemini CLI `settings.json`.
+
+```json
+{
+  "mcpServers": {
+    "cli-consumption": {
+      "command": "/absolute/path/to/cli-consumption",
+      "args": ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+    }
+  }
+}
+```
+
+[Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/).
+
+### Tools and limits
+
+| Tool | Purpose |
+| --- | --- |
+| `usage_summary` | Token, conversation, turn, and call totals with estimated cost. |
+| `usage_by` | The same metrics grouped by `model`, `provider`, `project`, or UTC `day`. |
+| `top_tools` | Rank tool names by count of timestamped calls inside the window. |
+| `provider_status` | Adapter support, token semantics, and whether the database contains usage for each provider. |
+
+Every tool accepts an optional `provider` name or documented alias. The first
+three accept `days` from 1 to 90 (default 7) and an exclusive `end_date` in
+`YYYY-MM-DD` format (default tomorrow in UTC). `usage_by` requires `by`. It
+orders days chronologically and other groups by total tokens. Both `usage_by`
+and `top_tools` accept a row `limit` from 1 to 50 (default 20) and return a
+`truncated` flag. Usage totals cover the full selected window. Successful tool
+results contain structured JSON and equivalent text for older clients. A response
+exceeding 16 KiB as a serialized tool result
+returns `result_limit_exceeded`; use a smaller limit or a shorter window.
+
+Costs are estimates at public API list prices from the bundled table. Unpriced
+calls remain unpriced and are counted separately.
+
 ## SQLite, PostgreSQL, migrations, and retention
 
 A file path selects SQLite; a SQLAlchemy URL selects PostgreSQL:

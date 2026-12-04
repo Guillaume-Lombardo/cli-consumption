@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import re
 import secrets
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -441,26 +443,84 @@ class RequestSizeLimitMiddleware:
         await response(scope, receive, send)
 
 
+DEFAULT_METRICS_CLIENT = "default"
+MAX_METRICS_CLIENTS = 32
+METRICS_CLIENT_LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Credential:
+    # Keyed digest of the secret. Comparing fixed-length digests keeps the
+    # comparison time independent of the supplied and configured lengths.
+    digest: bytes
+    scopes: frozenset[str]
+    # Non-secret operator label, only for metrics credentials.
+    client: str | None
+
+
+def _metrics_clients(
+    metrics_token: str | None, metrics_clients: Mapping[str, str] | None
+) -> dict[str, str]:
+    clients = dict(metrics_clients or {})
+    for label, secret in clients.items():
+        if not isinstance(label, str) or METRICS_CLIENT_LABEL.fullmatch(label) is None:
+            raise ValueError("invalid metrics client label")
+        if not isinstance(secret, str):
+            # A named client without a token must not silently disable auth.
+            # The label is not quoted: it has not been checked against tokens.
+            raise ValueError("invalid API credential configuration")
+    if DEFAULT_METRICS_CLIENT in clients:
+        # Reserved even without the single token, so restoring it never clashes.
+        raise ValueError(
+            "invalid metrics client label: reserved for the single metrics token"
+        )
+    if metrics_token is not None:
+        clients = {DEFAULT_METRICS_CLIENT: metrics_token, **clients}
+    if len(clients) > MAX_METRICS_CLIENTS:
+        raise ValueError(f"at most {MAX_METRICS_CLIENTS} metrics clients are allowed")
+    return clients
+
+
 def _configured_credentials(
     api_token: str | None,
     read_token: str | None,
     export_token: str | None,
     layout_token: str | None,
-    metrics_token: str | None,
-) -> list[tuple[str, frozenset[str]]]:
-    credentials: list[tuple[str, frozenset[str]]] = []
+    metrics_clients: Mapping[str, str],
+) -> tuple[bytes, list[_Credential]]:
+    # Labels are stored in SQL. A label equal to a token would store it.
+    # Configuration errors never quote a label or a token.
+    tokens = {
+        value
+        for value in (
+            api_token,
+            read_token,
+            export_token,
+            layout_token,
+            *metrics_clients.values(),
+        )
+        if isinstance(value, str)
+    }
+    if not tokens.isdisjoint(metrics_clients):
+        raise ValueError("invalid API credential configuration")
+    key = secrets.token_bytes(32)
+    credentials: list[_Credential] = []
     configured_values: set[str] = set()
-    for credential, scopes in (
-        (api_token, frozenset({"ingest"})),
-        (read_token, frozenset({"read"})),
-        (export_token, frozenset({"read", "export"})),
-        (layout_token, frozenset({"layout"})),
-        (metrics_token, frozenset({"metrics"})),
+    for credential, scopes, client in (
+        (api_token, frozenset({"ingest"}), None),
+        (read_token, frozenset({"read"}), None),
+        (export_token, frozenset({"read", "export"}), None),
+        (layout_token, frozenset({"layout"}), None),
+        *(
+            (secret, frozenset({"metrics"}), label)
+            for label, secret in metrics_clients.items()
+        ),
     ):
         if credential is None:
             continue
         if (
-            not credential
+            not isinstance(credential, str)
+            or not credential
             or len(credential.encode("utf-8")) > 4_096
             or any(
                 character.isspace() or ord(character) < 32 for character in credential
@@ -468,10 +528,18 @@ def _configured_credentials(
         ):
             raise ValueError("invalid API credential configuration")
         if credential in configured_values:
-            raise ValueError("invalid API credential configuration")
+            # A shared secret would make its scopes or budget ambiguous.
+            raise ValueError(
+                "invalid API credential configuration"
+                + (": a metrics client reuses another credential" if client else "")
+            )
         configured_values.add(credential)
-        credentials.append((credential, scopes))
-    return credentials
+        credentials.append(_Credential(_digest(key, credential), scopes, client))
+    return key, credentials
+
+
+def _digest(key: bytes, credential: str) -> bytes:
+    return hmac.new(key, credential.encode("utf-8"), hashlib.sha256).digest()
 
 
 def create_app(
@@ -482,16 +550,25 @@ def create_app(
     export_token: str | None = None,
     layout_token: str | None = None,
     metrics_token: str | None = None,
+    metrics_clients: Mapping[str, str] | None = None,
     metrics_identity: str = "off",
     identity_key: str | None = None,
 ) -> SafeExceptionBoundary:
-    credentials = _configured_credentials(
-        api_token, read_token, export_token, layout_token, metrics_token
+    """Create the collector.
+
+    ``metrics_token`` is the single-token form and authenticates the ``default``
+    metrics client. ``metrics_clients`` maps further non-secret labels to their
+    secrets. Each metrics client has its own rolling OTLP write budget.
+    """
+    clients = _metrics_clients(metrics_token, metrics_clients)
+    credential_key, credentials = _configured_credentials(
+        api_token, read_token, export_token, layout_token, clients
     )
-    if metrics_token is None and metrics_identity != "off":
+    metrics_enabled = any("metrics" in item.scopes for item in credentials)
+    if not metrics_enabled and metrics_identity != "off":
         raise ValueError("OTLP identity requires a dedicated metrics token")
     otlp = None
-    if metrics_token is not None:
+    if metrics_enabled:
         try:
             from cli_consumption import otlp
         except ModuleNotFoundError as error:
@@ -583,16 +660,25 @@ def create_app(
     def require_scopes(*required: str) -> Any:
         required_scopes = frozenset(required)
 
-        def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
+        def authorize(
+            authorization: Annotated[str | None, Header()] = None,
+        ) -> str | None:
+            """Return the matched metrics client label, if any."""
             if not credentials:
-                return
+                return None
             scheme, separator, supplied = (authorization or "").partition(" ")
             if not separator or scheme.casefold() != "bearer":
                 supplied = ""
+            supplied_digest = _digest(credential_key, supplied)
             matched_scopes: set[str] = set()
-            for credential, scopes in credentials:
-                if secrets.compare_digest(supplied.encode(), credential.encode()):
-                    matched_scopes.update(scopes)
+            client: str | None = None
+            # Visit every candidate without an early exit. Configured secrets
+            # are distinct, so at most one credential matches.
+            for credential in credentials:
+                matched = hmac.compare_digest(supplied_digest, credential.digest)
+                if matched:
+                    matched_scopes.update(credential.scopes)
+                    client = credential.client
             if not matched_scopes:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -605,6 +691,7 @@ def create_app(
                     detail="authorization_denied",
                     headers=CACHE_HEADERS,
                 )
+            return client
 
         return authorize
 
@@ -700,6 +787,13 @@ def create_app(
     )
 
     if otlp is not None and identity is not None:
-        otlp.install_otlp_routes(app, engine, require_scopes, identity, reporting)
+        otlp.install_otlp_routes(
+            app,
+            engine,
+            require_scopes,
+            identity,
+            reporting,
+            sum("metrics" in item.scopes for item in credentials),
+        )
 
     return SafeExceptionBoundary(app)

@@ -611,7 +611,8 @@ credentials, or provider payloads, and token counts are not billing data.
 ## OpenTelemetry metrics
 
 `serve` accepts metric counters at `POST /v1/metrics` only with the optional
-`otlp` extra and a configured `CLI_CONSUMPTION_METRICS_TOKEN`. JSON and protobuf
+`otlp` extra and a configured `CLI_CONSUMPTION_METRICS_TOKEN` or
+`--metrics-client`. JSON and protobuf
 are decoded within a bounded request. Logs, events, and traces have no receiving
 route. Unknown metrics or attributes are rejected with generic errors. The
 [metric and attribute allowlist](../src/cli_consumption/adapters/otlp.py) admits
@@ -634,13 +635,18 @@ collector never logs payloads or rejected values.
 | `metric_identities.value` for `user.email` | printable email, lowercased, keyed HMAC by default when opting in or plaintext in raw mode | same | same as the series |
 | `metric_identities.value` for `user.account_uuid` | account UUID, keyed HMAC or plaintext | same | same as the series |
 | `metric_identities.value` for `organization.id` | organization UUID, keyed HMAC or plaintext | same | same as the series |
-| `metric_write_budget.second`, `intervals`, `series` | server receipt time in epoch seconds and aggregate counts of newly inserted OTLP intervals and series | metrics writes | expired buckets are removed on the next metrics write |
+| `metric_write_budget.client` | operator-chosen, non-secret label of the authenticated metrics client (`default` for `CLI_CONSUMPTION_METRICS_TOKEN`). Never the token or a digest of it | metrics writes | same as the bucket |
+| `metric_write_budget.second`, `intervals`, `series` | server receipt time in epoch seconds and aggregate counts of newly inserted OTLP intervals and series for that client | metrics writes | expired buckets are removed on the next metrics write after their one-minute window, so a revoked or idle client's rows remain until then |
 | `metric_retention.id`, `cutoff_ns` | fixed singleton and latest applied retention cutoff in epoch nanoseconds | metrics schema. The cutoff advances on `retention --apply` | until schema downgrade, to prevent late replay |
 
 The default `--otlp-identity off` drops identity attributes before inspecting
 their values. HMAC mode uses a domain and field-specific HMAC-SHA-256 of the
 identity keyed by `CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes). This key
-and the bearer token are supplied to the process and never stored or logged.
+and the bearer tokens are supplied to the process and never stored or logged.
+The authorization table keeps only a keyed digest of each token, under a random
+key generated at startup. The tokens stay in the process environment while
+`serve` runs. A client label links budget buckets to the operator's
+naming for a client. Series and intervals carry no client label.
 A pseudonym is linkable across observations under the same key. Raw mode stores
 personal identifiers. Changing the setting affects new series. Existing data follows the same
 retention schedule. Use operator-managed retention and backups

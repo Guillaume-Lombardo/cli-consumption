@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import secrets
 import subprocess
 import tempfile
@@ -2151,6 +2152,52 @@ def _abort_report(code: str, *, json_output: bool) -> Never:
     raise typer.Exit(code=2)
 
 
+@dataclass(frozen=True, slots=True)
+class _MetricsClientTokens:
+    tokens: dict[str, str]
+    env_names: frozenset[str]
+
+
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+
+
+def _metrics_client_tokens(
+    specs: list[str], label_pattern: re.Pattern[str], other_tokens: set[str | None]
+) -> _MetricsClientTokens:
+    """Resolve ``LABEL=ENV_VAR`` specs without echoing values in errors."""
+    pairs = [spec.partition("=") for spec in specs]
+    if any(
+        not separator
+        or label_pattern.fullmatch(label) is None
+        or _ENV_NAME.fullmatch(env_name) is None
+        for label, separator, env_name in pairs
+    ):
+        raise typer.BadParameter(
+            "--metrics-client must be LABEL=ENV_VAR with a lowercase label of "
+            "at most 32 characters and an environment variable name."
+        )
+    # Check before any message quotes a label, which could be a mistyped token.
+    configured = other_tokens | {os.environ.get(name) for *_, name in pairs}
+    if any(label in configured for label, *_ in pairs):
+        raise typer.BadParameter("--metrics-client labels must differ from tokens.")
+    tokens: dict[str, str] = {}
+    env_names: set[str] = set()
+    for label, _, env_name in pairs:
+        if label in tokens or env_name in env_names:
+            raise typer.BadParameter(
+                f"--metrics-client {label!r} repeats a label or environment variable."
+            )
+        value = os.environ.get(env_name)
+        if not value:
+            raise typer.BadParameter(
+                f"--metrics-client {label!r} names an unset or empty environment "
+                "variable."
+            )
+        tokens[label] = value
+        env_names.add(env_name)
+    return _MetricsClientTokens(tokens, frozenset(env_names))
+
+
 @app.command()
 def serve(
     database: Annotated[
@@ -2189,6 +2236,17 @@ def serve(
             help="Environment variable containing the OTLP metrics bearer token."
         ),
     ] = "CLI_CONSUMPTION_METRICS_TOKEN",
+    metrics_client: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--metrics-client",
+            envvar="CLI_CONSUMPTION_METRICS_CLIENTS",
+            help=(
+                "Additional OTLP metrics client as LABEL=ENV_VAR, where ENV_VAR "
+                "holds its bearer token. Repeat for each client."
+            ),
+        ),
+    ] = None,
     otlp_identity: Annotated[
         str,
         typer.Option(help="OTLP identity storage: off (default), hmac, or raw."),
@@ -2216,7 +2274,7 @@ def serve(
     try:
         import uvicorn
 
-        from cli_consumption.api import create_app
+        from cli_consumption.api import METRICS_CLIENT_LABEL, create_app
     except ModuleNotFoundError:
         raise typer.BadParameter(
             "serve requires FastAPI and Uvicorn; reinstall cli-consumption"
@@ -2233,14 +2291,31 @@ def serve(
     read_token = os.environ.get(read_token_env)
     export_token = os.environ.get(export_token_env)
     layout_token = os.environ.get(layout_token_env) or None
+    metrics_clients = _metrics_client_tokens(
+        metrics_client or [],
+        METRICS_CLIENT_LABEL,
+        {
+            token,
+            read_token,
+            export_token,
+            layout_token,
+            os.environ.get(metrics_token_env),
+        },
+    )
+    if metrics_token_env in metrics_clients.env_names:
+        # Removing such a client would silently re-enable its token as default.
+        raise typer.BadParameter(
+            "--metrics-client cannot use the single metrics token variable."
+        )
     metrics_token = os.environ.get(metrics_token_env)
     if any(value == "" for value in (token, read_token, export_token, metrics_token)):
         raise typer.BadParameter(
             "Configured token environment variables must be non-empty."
         )
+    metrics_enabled = metrics_token is not None or bool(metrics_clients.tokens)
     if otlp_identity not in {"off", "hmac", "raw"}:
         raise typer.BadParameter("--otlp-identity must be off, hmac, or raw.")
-    if otlp_identity != "off" and metrics_token is None:
+    if otlp_identity != "off" and not metrics_enabled:
         raise typer.BadParameter("--otlp-identity requires a configured metrics token.")
     identity_key = None
     if otlp_identity == "hmac":
@@ -2259,7 +2334,7 @@ def serve(
         and read_token is None
         and export_token is None
         and layout_token is None
-        and metrics_token is None
+        and not metrics_enabled
         and host not in {"127.0.0.1", "localhost", "::1"}
     ):
         raise typer.BadParameter(
@@ -2271,14 +2346,14 @@ def serve(
         and read_token is None
         and export_token is None
         and layout_token is None
-        and metrics_token is None
+        and not metrics_enabled
     ):
         typer.echo(
             "Warning: service authentication is disabled on localhost.", err=True
         )
     engine = _open_database(database)
     try:
-        if metrics_token is not None:
+        if metrics_enabled:
             try:
                 application = create_app(
                     engine,
@@ -2287,10 +2362,14 @@ def serve(
                     export_token=export_token,
                     layout_token=layout_token,
                     metrics_token=metrics_token,
+                    metrics_clients=metrics_clients.tokens,
                     metrics_identity=otlp_identity,
                     identity_key=identity_key,
                 )
             except MissingOptionalDependencyError as error:
+                raise typer.BadParameter(str(error)) from None
+            except ValueError as error:
+                # Messages name only non-secret labels.
                 raise typer.BadParameter(str(error)) from None
         elif read_token is None and export_token is None and layout_token is None:
             application = create_app(engine, token)

@@ -10,6 +10,7 @@ import re
 import time
 import zlib
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -38,6 +39,7 @@ from cli_consumption.adapters.otlp import (
 )
 from cli_consumption.dashboard import _dashboard_snapshot
 from cli_consumption.otlp_storage import (
+    DEFAULT_CLIENT,
     MetricPoint,
     MetricWriteLimit,
     metric_summary,
@@ -56,6 +58,8 @@ MAX_SERIES_PER_REQUEST = 512
 MAX_ATTRIBUTES = 32
 MAX_ATTRIBUTE_BYTES = 256
 MAX_CONCURRENT = 4
+# With several clients, one token cannot occupy every shared request slot.
+MAX_CONCURRENT_PER_CLIENT = 2
 BODY_TIMEOUT_SECONDS = 10.0
 NANOSECOND = 10**9
 MAX_DELTA_DURATION_NS = 86400 * NANOSECOND
@@ -362,7 +366,12 @@ def _decode(
 
 
 def _ingest(
-    engine: Engine, body: bytes, content_type: str, encoding: str, identity: Identity
+    engine: Engine,
+    body: bytes,
+    content_type: str,
+    encoding: str,
+    identity: Identity,
+    client: str = DEFAULT_CLIENT,
 ) -> int:
     if len(body) > MAX_BYTES:
         raise MetricLimit
@@ -377,7 +386,7 @@ def _ingest(
         if not decoder.eof or decoder.unused_data:
             raise InvalidMetrics
     points, rejected = _decode(body, content_type, identity)
-    return rejected + (store_points(engine, points) if points else 0)
+    return rejected + (store_points(engine, points, client) if points else 0)
 
 
 async def _read_body(request: Request) -> bytes:
@@ -420,22 +429,53 @@ def install_otlp_routes(
     require_scopes: Any,
     identity: Identity,
     reporting: ReportingRuntime,
+    client_count: int = 1,
 ) -> None:
     slots = asyncio.Semaphore(MAX_CONCURRENT)
+    # Keys are authenticated labels, bounded by the configured clients. A
+    # single client keeps the shared slots and their 503 response.
+    client_slots: dict[str, asyncio.Semaphore] = {}
 
-    @app.post("/v1/metrics", dependencies=[Depends(require_scopes("metrics"))])
-    async def receive_metrics(request: Request) -> Response:
+    # A default-value dependency survives postponed annotation evaluation.
+    authorize_metrics = Depends(require_scopes("metrics"))
+
+    @app.post("/v1/metrics")
+    async def receive_metrics(
+        request: Request,
+        client: str | None = authorize_metrics,
+    ) -> Response:
         content_type = _content_type(request.headers)
         encoding = request.headers.get("content-encoding", "identity").lower()
         if content_type not in _CONTENT_TYPES or encoding not in {"gzip", "identity"}:
             raise HTTPException(415, "unsupported_otlp_encoding", headers=CACHE_HEADERS)
+        label = client or DEFAULT_CLIENT
+        own_slots = (
+            client_slots.setdefault(label, asyncio.Semaphore(MAX_CONCURRENT_PER_CLIENT))
+            if client_count > 1
+            else nullcontext()
+        )
+        if isinstance(own_slots, asyncio.Semaphore) and own_slots.locked():
+            raise HTTPException(
+                429,
+                "otlp_busy",
+                headers={
+                    **CACHE_HEADERS,
+                    "Retry-After": str(int(BODY_TIMEOUT_SECONDS)),
+                },
+            )
         if slots.locked():
             raise HTTPException(503, "otlp_busy", headers=CACHE_HEADERS)
-        async with slots:
+        async with own_slots, slots:
             try:
                 body = await asyncio.wait_for(_read_body(request), BODY_TIMEOUT_SECONDS)
                 rejected = await run_in_threadpool(
-                    _ingest, engine, body, content_type, encoding, identity
+                    _ingest,
+                    engine,
+                    body,
+                    content_type,
+                    encoding,
+                    identity,
+                    label,
                 )
             except TimeoutError:
                 raise HTTPException(408, "otlp_body_timeout") from None

@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from secrets import token_urlsafe
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -27,8 +28,9 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
     ExportMetricsServiceRequest,
     ExportMetricsServiceResponse,
 )
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import MetaData, event, inspect, select, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DatabaseSession
 from storage_helpers import postgresql_engine
 
@@ -849,3 +851,515 @@ async def test_otlp_body_timeout_uses_otlp_error_status(sqlite: Engine, monkeypa
     assert response.status_code == 408
     assert response.headers["Content-Type"] == PROTO["Content-Type"]
     assert Status.FromString(response.content).message == "otlp_body_timeout"
+
+
+CLIENT_SECRETS = {
+    "laptop": f"{CANARY}-laptop-{token_urlsafe()}",
+    "ci-runner": f"{CANARY}-ci-{token_urlsafe()}",
+    "build.01": f"{CANARY}-build-{token_urlsafe()}",
+}
+
+
+def bearer(secret: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {secret}"}
+
+
+def send(client: TestClient, secret: str, message: ExportMetricsServiceRequest) -> Any:
+    return client.post(
+        "/v1/metrics",
+        content=message.SerializeToString(),
+        headers=bearer(secret) | PROTO,
+    )
+
+
+def multi_client_app(engine: Engine, labels: tuple[str, ...], **kwargs: Any):
+    return create_app(
+        engine,
+        read_token=READ_CREDENTIAL,
+        metrics_clients={label: CLIENT_SECRETS[label] for label in labels},
+        **kwargs,
+    )
+
+
+def budget_rows(engine: Engine) -> list[tuple[str, int, int]]:
+    with engine.connect() as connection:
+        return [
+            (row[0], int(row[1]), int(row[2]))
+            for row in connection.execute(
+                text(
+                    "SELECT client, SUM(intervals), SUM(series) "
+                    "FROM metric_write_budget GROUP BY client ORDER BY client"
+                )
+            )
+        ]
+
+
+def database_text(engine: Engine) -> str:
+    metadata = MetaData()
+    metadata.reflect(engine)
+    with engine.connect() as connection:
+        return repr(
+            [
+                connection.execute(select(table)).all()
+                for table in metadata.sorted_tables
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "labels", [("laptop", "ci-runner"), ("laptop", "ci-runner", "build.01")]
+)
+@pytest.mark.parametrize(
+    "limit", ["MAX_NEW_SERIES_PER_WINDOW", "MAX_NEW_INTERVALS_PER_WINDOW"]
+)
+def test_metrics_clients_have_isolated_rolling_budgets(
+    sqlite: Engine, monkeypatch, labels: tuple[str, ...], limit: str, caplog
+):
+    monkeypatch.setattr(otlp_storage, limit, 1)
+    clock = [600]
+    monkeypatch.setattr(otlp_storage, "time", lambda: clock[0])
+    sessions = [str(UUID(int=index + 1)) for index in range(2 * len(labels))]
+    with TestClient(multi_client_app(sqlite, labels)) as client:
+        exhausted, *others = labels
+        assert (
+            send(
+                client,
+                CLIENT_SECRETS[exhausted],
+                request(session=sessions[0], cumulative=False)[0],
+            ).status_code
+            == 200
+        )
+        refused = send(
+            client,
+            CLIENT_SECRETS[exhausted],
+            request(session=sessions[1], cumulative=False)[0],
+        )
+        assert refused.status_code == 429
+        assert refused.headers["retry-after"] == "61"
+        assert Status.FromString(refused.content).message == (
+            "otlp_write_rate_exceeded"
+        )
+        # A saturated client leaves every other client's budget intact.
+        for index, label in enumerate(others, start=1):
+            post_ok = send(
+                client,
+                CLIENT_SECRETS[label],
+                request(session=sessions[2 * index], cumulative=False)[0],
+            )
+            assert post_ok.status_code == 200, post_ok.text
+            assert (
+                send(
+                    client,
+                    CLIENT_SECRETS[label],
+                    request(session=sessions[2 * index + 1], cumulative=False)[0],
+                ).status_code
+                == 429
+            )
+        assert summary(client)["total_tokens"] == 7 * len(labels)
+        assert [row[0] for row in budget_rows(sqlite)] == sorted(labels)
+        clock[0] += 61
+        assert (
+            send(
+                client,
+                CLIENT_SECRETS[exhausted],
+                request(session=sessions[1], cumulative=False)[0],
+            ).status_code
+            == 200
+        )
+        bodies = refused.text + caplog.text
+    assert all(secret not in bodies for secret in CLIENT_SECRETS.values())
+    assert CANARY not in database_text(sqlite)
+
+
+def test_global_storage_cap_applies_to_every_client(sqlite: Engine, monkeypatch):
+    monkeypatch.setattr(otlp_storage, "MAX_INTERVALS", 2)
+    labels = ("laptop", "ci-runner", "build.01")
+    with TestClient(multi_client_app(sqlite, labels)) as client:
+        for label, session in zip(labels[:2], (SESSION, OTHER), strict=True):
+            assert (
+                send(
+                    client, CLIENT_SECRETS[label], request(session=session)[0]
+                ).status_code
+                == 200
+            )
+        # The third client still has its own budget but no global capacity.
+        for label in labels:
+            response = send(
+                client,
+                CLIENT_SECRETS[label],
+                request(session=str(UUID(int=99)))[0],
+            )
+            assert response.status_code == 503
+            assert "retry-after" not in response.headers
+            assert Status.FromString(response.content).message == "otlp_storage_full"
+        # Existing observations remain retryable by any client.
+        for label in labels:
+            assert (
+                send(
+                    client, CLIENT_SECRETS[label], request(session=SESSION)[0]
+                ).status_code
+                == 200
+            )
+        assert summary(client)["total_tokens"] == 14
+
+
+@pytest.mark.parametrize("postgresql", [False, True])
+def test_replays_from_several_clients_are_idempotent_and_free(
+    sqlite: Engine, postgresql: bool, monkeypatch
+):
+    monkeypatch.setattr(otlp_storage, "MAX_NEW_INTERVALS_PER_WINDOW", 2)
+    labels = ("laptop", "ci-runner", "build.01")
+    delta, _ = request(cumulative=False, value=5)
+    cumulative, _ = request(session=OTHER, value=9)
+    batch = ExportMetricsServiceRequest()
+    batch.resource_metrics.extend(delta.resource_metrics)
+    batch.resource_metrics.extend(cumulative.resource_metrics)
+    with (
+        postgresql_engine() if postgresql else nullcontext(sqlite) as engine,
+        TestClient(multi_client_app(engine, labels)) as client,
+    ):
+        assert send(client, CLIENT_SECRETS["laptop"], batch).status_code == 200
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            statuses = list(
+                executor.map(
+                    lambda label: (
+                        send(client, CLIENT_SECRETS[label], batch).status_code
+                    ),
+                    labels * 3,
+                )
+            )
+        assert statuses == [200] * 9
+        assert summary(client)["total_tokens"] == 14
+        # Only the first writer paid for the new rows; replays are free.
+        assert budget_rows(engine) == [("laptop", 2, 2)]
+        # The first client is now saturated, but its replays still succeed.
+        assert send(client, CLIENT_SECRETS["laptop"], batch).status_code == 200
+        conflict, _ = request(cumulative=False, value=6)
+        assert send(client, CLIENT_SECRETS["ci-runner"], conflict).status_code == 200
+        assert summary(client)["total_tokens"] == 14
+
+
+def test_revoked_metrics_client_is_refused_and_others_continue(sqlite: Engine):
+    labels = ("laptop", "ci-runner")
+    with TestClient(multi_client_app(sqlite, labels)) as client:
+        for label in labels:
+            assert (
+                send(
+                    client, CLIENT_SECRETS[label], request(session=SESSION)[0]
+                ).status_code
+                == 200
+            )
+    # Revocation removes one label from the configuration and restarts.
+    with TestClient(multi_client_app(sqlite, ("laptop",))) as client:
+        revoked = send(client, CLIENT_SECRETS["ci-runner"], request()[0])
+        assert revoked.status_code == 401
+        assert Status.FromString(revoked.content).message == ("authentication_required")
+        assert (
+            send(
+                client,
+                CLIENT_SECRETS["laptop"],
+                request(start=START + 1, end=START + 2, value=9)[0],
+            ).status_code
+            == 200
+        )
+        # The replayed first interval is counted once, plus the new run.
+        assert summary(client)["total_tokens"] == 16
+
+
+def test_single_metrics_token_is_the_default_client(sqlite: Engine, client: TestClient):
+    post(client, request()[0])
+    assert budget_rows(sqlite) == [("default", 1, 1)]
+    with TestClient(
+        create_app(
+            sqlite,
+            read_token=READ_CREDENTIAL,
+            metrics_token=METRICS_CREDENTIAL,
+            metrics_clients={"laptop": CLIENT_SECRETS["laptop"]},
+        )
+    ) as combined:
+        post(combined, request(session=OTHER)[0])
+        assert (
+            send(
+                combined, CLIENT_SECRETS["laptop"], request(start=START + 1)[0]
+            ).status_code
+            == 200
+        )
+    assert budget_rows(sqlite) == [("default", 2, 2), ("laptop", 1, 0)]
+
+
+def test_unknown_or_other_scope_tokens_cannot_write_metrics(sqlite: Engine, caplog):
+    ingest = f"{CANARY}-ingest-{token_urlsafe()}"
+    with TestClient(
+        create_app(
+            sqlite,
+            ingest,
+            read_token=READ_CREDENTIAL,
+            metrics_clients={"laptop": CLIENT_SECRETS["laptop"]},
+        )
+    ) as client:
+        message = request()[0]
+        prefix = CLIENT_SECRETS["laptop"][:-1]
+        for headers, code in (
+            (bearer(CLIENT_SECRETS["ci-runner"]), 401),
+            (bearer(prefix), 401),
+            (bearer(CLIENT_SECRETS["laptop"] + "x"), 401),
+            ({"Authorization": CLIENT_SECRETS["laptop"]}, 401),
+            (bearer(ingest), 403),
+            (READ, 403),
+        ):
+            response = client.post(
+                "/v1/metrics",
+                content=message.SerializeToString(),
+                headers=PROTO | headers,
+            )
+            assert response.status_code == code
+            assert CANARY not in response.text
+            assert all(CANARY not in value for value in response.headers.values())
+        laptop = bearer(CLIENT_SECRETS["laptop"])
+        assert client.get("/api/v1/reporting/otlp", headers=laptop).status_code == 403
+        assert (
+            client.post("/api/v1/snapshots", json={}, headers=laptop).status_code == 403
+        )
+        assert summary(client)["total_tokens"] == 0
+    assert CANARY not in caplog.text
+    assert CANARY not in database_text(sqlite)
+
+
+@pytest.mark.parametrize(
+    "kwargs,message",
+    [
+        ({"metrics_clients": {"Laptop": "a" * 32}}, "invalid metrics client label"),
+        ({"metrics_clients": {"": "a" * 32}}, "invalid metrics client label"),
+        ({"metrics_clients": {"x" * 33: "a" * 32}}, "invalid metrics client label"),
+        ({"metrics_clients": {"-lead": "a" * 32}}, "invalid metrics client label"),
+        ({"metrics_clients": {CANARY: "a" * 32}}, "invalid metrics client label"),
+        (
+            {"metrics_token": "a" * 32, "metrics_clients": {"default": "b" * 32}},
+            "reserved",
+        ),
+        ({"metrics_clients": {"default": "b" * 32}}, "reserved"),
+        (
+            {"metrics_clients": {"laptop": "a" * 32, "ci": "a" * 32}},
+            "a metrics client reuses another credential",
+        ),
+        (
+            {"read_token": "a" * 32, "metrics_clients": {"laptop": "a" * 32}},
+            "a metrics client reuses another credential",
+        ),
+        (
+            {"metrics_token": "a" * 32, "metrics_clients": {"laptop": "a" * 32}},
+            "a metrics client reuses another credential",
+        ),
+        ({"metrics_clients": {"laptop": ""}}, "invalid API credential"),
+        ({"metrics_clients": {"laptop": "with space"}}, "invalid API credential"),
+        (
+            {"metrics_clients": {f"c{index}": f"s{index:02}" for index in range(33)}},
+            "at most 32",
+        ),
+    ],
+)
+def test_metrics_client_configuration_is_validated_without_secrets(
+    sqlite: Engine, kwargs: dict[str, Any], message: str
+):
+    with pytest.raises(ValueError, match=message) as raised:
+        create_app(sqlite, **kwargs)
+    rendered = str(raised.value)
+    assert "a" * 32 not in rendered
+    assert "b" * 32 not in rendered
+    assert CANARY not in rendered
+    assert "with space" not in rendered
+
+
+def test_api_credential_shared_with_metrics_client_is_rejected(sqlite: Engine):
+    with pytest.raises(ValueError, match="a metrics client reuses another credential"):
+        create_app(
+            sqlite,
+            CLIENT_SECRETS["laptop"],
+            metrics_clients={"laptop": CLIENT_SECRETS["laptop"]},
+        )
+    with pytest.raises(ValueError, match="dedicated metrics token"):
+        create_app(sqlite, metrics_clients={}, metrics_identity="hmac")
+
+
+@pytest.mark.parametrize("postgresql", [False, True])
+def test_client_budget_migration_round_trip(sqlite: Engine, postgresql: bool):
+    with postgresql_engine() if postgresql else nullcontext(sqlite) as engine:
+        upgrade_database(engine)
+        downgrade_database(engine, "0015")
+        columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("metric_write_budget")
+        }
+        assert columns == {"second", "intervals", "series"}
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO metric_write_budget (second, intervals, series) "
+                    "VALUES (100, 3, 1), (101, 4, 2)"
+                )
+            )
+        upgrade_database(engine)
+        assert budget_rows(engine) == [("default", 7, 3)]
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO metric_write_budget "
+                    "(client, second, intervals, series) "
+                    "VALUES ('laptop', 100, 5, 2), ('laptop', 102, 1, 0)"
+                )
+            )
+        downgrade_database(engine, "0015")
+        with engine.connect() as connection:
+            assert [
+                tuple(int(value) for value in row)
+                for row in connection.execute(
+                    text(
+                        "SELECT second, intervals, series "
+                        "FROM metric_write_budget ORDER BY second"
+                    )
+                )
+            ] == [(100, 8, 3), (101, 4, 2), (102, 1, 0)]
+        upgrade_database(engine)
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == "0016"
+            )
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO metric_write_budget "
+                    "(client, second, intervals, series) VALUES ('', 1, 1, 1)"
+                )
+            )
+
+
+def test_shared_series_cap_wins_over_client_interval_budget(
+    sqlite: Engine, monkeypatch
+):
+    monkeypatch.setattr(otlp_storage, "MAX_SERIES", 1)
+    monkeypatch.setattr(otlp_storage, "MAX_NEW_INTERVALS_PER_WINDOW", 1)
+    with TestClient(multi_client_app(sqlite, ("laptop", "ci-runner"))) as client:
+        assert send(client, CLIENT_SECRETS["laptop"], request()[0]).status_code == 200
+        # Both clients see the same storage error for a new series.
+        for label in ("laptop", "ci-runner"):
+            response = send(client, CLIENT_SECRETS[label], request(session=OTHER)[0])
+            assert response.status_code == 503
+            assert "retry-after" not in response.headers
+            assert Status.FromString(response.content).message == "otlp_storage_full"
+
+
+def test_named_metrics_client_requires_a_distinct_token(sqlite: Engine):
+    with pytest.raises(ValueError, match="invalid API credential") as raised:
+        create_app(sqlite, metrics_clients=cast(Any, {"build": None}))
+    assert "build" not in str(raised.value)
+    # A label equal to a configured token would store that token in SQL.
+    label_shaped = "synthetic-token-shaped-as-label"
+    with pytest.raises(ValueError, match="invalid API credential") as raised:
+        create_app(
+            sqlite, metrics_clients={"laptop": label_shaped, label_shaped: "x" * 32}
+        )
+    assert label_shaped not in str(raised.value)
+    # The collision is refused before any message quotes the label.
+    for clients in ({label_shaped: ""}, {label_shaped: cast(Any, None)}):
+        with pytest.raises(ValueError, match="invalid API credential") as raised:
+            create_app(
+                sqlite,
+                read_token=label_shaped,
+                metrics_token="z" * 32,
+                metrics_clients=clients,
+            )
+        assert label_shaped not in str(raised.value)
+    # Neither a reserved label nor a malformed token quotes a configured value.
+    reserved = "default"
+    with pytest.raises(ValueError, match="reserved") as raised:
+        create_app(
+            sqlite,
+            read_token=reserved,
+            metrics_token="z" * 32,
+            metrics_clients={reserved: "y" * 32},
+        )
+    assert "'default'" not in str(raised.value)
+    with pytest.raises(ValueError, match="invalid API credential"):
+        create_app(sqlite, read_token=cast(Any, ["unhashable"]))
+
+
+@pytest.mark.anyio
+async def test_one_client_cannot_hold_every_request_slot(sqlite: Engine):
+    release = asyncio.Event()
+    started = asyncio.Event()
+    waiting = 0
+
+    async def held_body():
+        nonlocal waiting
+        waiting += 1
+        if waiting == otlp.MAX_CONCURRENT_PER_CLIENT:
+            started.set()
+        await release.wait()
+        yield request()[0].SerializeToString()
+
+    app = multi_client_app(sqlite, ("laptop", "ci-runner"))
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        laptop = bearer(CLIENT_SECRETS["laptop"]) | PROTO
+        held = [
+            asyncio.create_task(
+                client.post("/v1/metrics", headers=laptop, content=held_body())
+            )
+            for _ in range(otlp.MAX_CONCURRENT_PER_CLIENT)
+        ]
+        await asyncio.wait_for(started.wait(), 5)
+        busy = await client.post(
+            "/v1/metrics", headers=laptop, content=request()[0].SerializeToString()
+        )
+        other = await client.post(
+            "/v1/metrics",
+            headers=bearer(CLIENT_SECRETS["ci-runner"]) | PROTO,
+            content=request(session=OTHER)[0].SerializeToString(),
+        )
+        release.set()
+        responses = await asyncio.gather(*held)
+    assert busy.status_code == 429
+    assert busy.headers["retry-after"] == "10"
+    assert Status.FromString(busy.content).message == "otlp_busy"
+    assert other.status_code == 200
+    assert [response.status_code for response in responses] == [200, 200]
+
+
+@pytest.mark.anyio
+async def test_single_metrics_token_keeps_shared_slots(sqlite: Engine):
+    release = asyncio.Event()
+    started = asyncio.Event()
+    waiting = 0
+
+    async def held_body():
+        nonlocal waiting
+        waiting += 1
+        if waiting == otlp.MAX_CONCURRENT:
+            started.set()
+        await release.wait()
+        yield request()[0].SerializeToString()
+
+    app = create_app(sqlite, metrics_token=METRICS_CREDENTIAL)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        held = [
+            asyncio.create_task(
+                client.post("/v1/metrics", headers=METRICS | PROTO, content=held_body())
+            )
+            for _ in range(otlp.MAX_CONCURRENT)
+        ]
+        await asyncio.wait_for(started.wait(), 5)
+        busy = await client.post(
+            "/v1/metrics",
+            headers=METRICS | PROTO,
+            content=request()[0].SerializeToString(),
+        )
+        release.set()
+        responses = await asyncio.gather(*held)
+    assert busy.status_code == 503
+    assert "retry-after" not in busy.headers
+    assert Status.FromString(busy.content).message == "otlp_busy"
+    assert {response.status_code for response in responses} == {200}

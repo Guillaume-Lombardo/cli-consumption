@@ -200,7 +200,10 @@ limiter competing with that boundary.
 The optional receiver has a write-only `metrics` scope and a summary with the
 existing `read` scope. It validates and projects each accepted counter before a SQL
 transaction. The fixed retention row serializes quota checks and interval writes
-across processes on SQLite and PostgreSQL. Replaying a delta interval is a no-op.
+across processes on SQLite and PostgreSQL. Each `metrics` token is a labelled
+client with its own rolling write budget under shared storage caps
+([ADR 0016](decisions/0016-otlp-client-budgets.md)). Replaying a delta interval is
+a no-op.
 A cumulative run updates the row for its start timestamp as newer observations
 arrive. See [ADR 0015](decisions/0015-otlp-metrics.md) for the reset, overlap, and
 file-priority rules, and the [deployment guide](deployment.md#receive-otlp-metrics)

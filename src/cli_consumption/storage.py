@@ -387,8 +387,16 @@ class MetricRetention(Base):
 
 
 class MetricWriteBudget(Base):
-    __tablename__ = "metric_write_budget"
+    """Rolling write budget per non-secret metrics client label."""
 
+    __tablename__ = "metric_write_budget"
+    __table_args__ = (
+        CheckConstraint(
+            "length(client) BETWEEN 1 AND 32", name="ck_metric_write_budget_client"
+        ),
+    )
+
+    client: Mapped[str] = mapped_column(String(32), primary_key=True)
     second: Mapped[int] = mapped_column(
         BigInteger, primary_key=True, autoincrement=False
     )

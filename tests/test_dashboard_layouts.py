@@ -102,6 +102,7 @@ def test_default_layout_is_the_deterministic_legacy_composition() -> None:
         "technical-work-items",
         "cohorts",
         "data-quality",
+        "usage-insights",
         "conversation-explorer",
     ]
     assert CANARY not in json.dumps(layout)

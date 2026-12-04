@@ -206,7 +206,7 @@ describe("persistent dashboard", () => {
     expect(
       await screen.findByRole("heading", { name: "Activity" }),
     ).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(12);
+    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(13);
     expect(document.body).not.toHaveTextContent(canary);
     expect(screen.getByRole("button", { name: "Reload saved layout" })).toBeEnabled();
 
@@ -651,7 +651,7 @@ describe("persistent dashboard", () => {
     const dialog = screen.getByRole("dialog", { name: "Review offline snapshot" });
     expect(dialog).toHaveTextContent("Share-safe");
     expect(dialog).toHaveTextContent("dark");
-    expect(dialog).toHaveTextContent("11 visible widgets");
+    expect(dialog).toHaveTextContent("12 visible widgets");
     expect(dialog).toHaveTextContent("1 active filters");
     expect(dialog).not.toHaveTextContent(PROJECT);
     await user.click(screen.getByRole("button", { name: "Download snapshot" }));

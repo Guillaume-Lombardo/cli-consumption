@@ -484,6 +484,23 @@ productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
 version 1 and contains only project labels, local days, commit, line, file, and
 conversation counts, token totals, estimated costs, and their ratios.
 
+`report insights` and the dashboard's Usage insights widget add only derived counts,
+token sums, and ratios computed at read time from fields the dashboard dataset already
+carries: provider names, model and project labels (or their share-safe aliases) in the
+bounded cache breakdowns, UTC week start dates, and, for the routing what-if, the two
+model names given on the command line, call counts, and estimated amounts. Nothing is
+stored and no migration is involved. Dashboard datasets gain one metadata field,
+`meta.insightSignals`, that lists, per signal, which providers already present in the
+selection record it anywhere in the database; it carries provider names only, never
+counts, periods, projects, machines, or providers outside the selection, and, in
+share-safe output, no tool-run evidence. Tool names are read only to compare consecutive
+calls inside one turn; no tool name, identifier, path, timestamp finer than a UTC week,
+or content reaches an insight output, and the indicator is disabled in share-safe
+output, where names are already replaced by categories. Model names given to
+`--route-from` and `--route-to` are validated against a strict pattern before use and
+never echoed in errors. Every insight output states that the indicators are
+correlations from metadata, not a measure of quality, productivity, or billing.
+
 ## Claude Code status line
 
 `statusline` treats the JSON that Claude Code writes on stdin as untrusted input. It

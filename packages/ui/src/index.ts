@@ -94,3 +94,14 @@ export function costHelp(summary: { unpricedCalls: number }): string {
     ? `${COST_ESTIMATE_LABEL}, not an invoice. ${unpriced.toLocaleString("en")} unpriced call${unpriced === 1 ? "" : "s"} excluded, not counted as zero.`
     : `${COST_ESTIMATE_LABEL}, not an invoice.`;
 }
+
+/** The label shown beside every usage insight (G1L-668). */
+export const INSIGHTS_LABEL =
+  "Correlations from content-free metadata · not a measure of quality, productivity, or billing";
+
+/** Format an insight fraction as a percentage; null is unavailable, never zero. */
+export function formatInsightRatio(value: number | null | undefined): string {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? COST_UNAVAILABLE
+    : `${(100 * value).toFixed(1)}%`;
+}

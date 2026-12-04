@@ -19,6 +19,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   COST_ESTIMATE_LABEL,
@@ -92,6 +93,53 @@ export function useOverflowEdges<T extends HTMLElement>() {
     };
   }, []);
   return ref;
+}
+
+/*
+ * Every trend on the page shares one grain, chosen by the narrowest of them: a
+ * trend 30rem wide or less switches all of them to the coarse rendering, so the
+ * headline trend and the token series never show days beside weeks.
+ */
+const trendFigures = new Set<HTMLElement>();
+const trendListeners = new Set<() => void>();
+let trendObserver: ResizeObserver | null = null;
+let trendsCoarse = false;
+
+function updateTrendDensity() {
+  let narrowest = Number.POSITIVE_INFINITY;
+  for (const figure of trendFigures) {
+    const width = figure.getBoundingClientRect().width;
+    // A hidden widget has no width and no say.
+    if (width > 0) narrowest = Math.min(narrowest, width);
+  }
+  const rem =
+    Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const coarse = narrowest <= 30 * rem;
+  if (coarse === trendsCoarse) return;
+  trendsCoarse = coarse;
+  for (const listener of trendListeners) listener();
+}
+
+/** Callback ref registering a trend figure; React calls the cleanup on detach. */
+function trackTrend(figure: HTMLElement | null) {
+  if (!figure) return;
+  trendFigures.add(figure);
+  if (!trendObserver && typeof ResizeObserver !== "undefined")
+    trendObserver = new ResizeObserver(updateTrendDensity);
+  trendObserver?.observe(figure);
+  updateTrendDensity();
+  return () => {
+    trendObserver?.unobserve(figure);
+    trendFigures.delete(figure);
+    updateTrendDensity();
+  };
+}
+
+function subscribeTrendDensity(listener: () => void) {
+  trendListeners.add(listener);
+  return () => {
+    trendListeners.delete(listener);
+  };
 }
 
 /**
@@ -1255,6 +1303,11 @@ export function TrendColumns({
   /** A hidden daily table; off when the caller already shows one. */
   table?: boolean;
 }) {
+  const coarseShown = useSyncExternalStore(
+    subscribeTrendDensity,
+    () => trendsCoarse,
+    () => false,
+  );
   if (!points.some((point) => point.value > 0)) {
     return (
       <figure className="trend trend-empty">
@@ -1266,7 +1319,12 @@ export function TrendColumns({
   const fine = trendGrain(points.length, 120);
   const coarse = trendGrain(points.length, 36);
   return (
-    <figure className="trend" data-stack={parts ? "true" : undefined}>
+    <figure
+      className="trend"
+      data-coarse={coarseShown ? "true" : undefined}
+      data-stack={parts ? "true" : undefined}
+      ref={trackTrend}
+    >
       <figcaption className="sr-only">{`${label}, ${points.length} UTC days`}</figcaption>
       <TrendPlot
         buckets={bucketTrend(points, fine)}

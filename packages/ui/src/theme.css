@@ -262,9 +262,6 @@ label {
 
 /* Shell, nameplate and filters. */
 .dashboard-shell {
-  /* The page, not each chart, picks the trend grain, so the headline trend and
-     the token series always show the same days, weeks or months. */
-  container: dashboard / inline-size;
   margin: 0 auto;
   max-width: 96rem;
   padding: 1.25rem clamp(1rem, 3vw, 3rem) 4rem;
@@ -623,7 +620,8 @@ label {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-/* Trend columns: a fine and a coarse rendering; the page width picks one. */
+/* Trend columns: a fine and a coarse rendering. The narrowest trend on the page
+   picks one for all of them (data-coarse, set by TrendColumns). */
 .trend {
   display: grid;
   margin: 0;
@@ -642,15 +640,13 @@ label {
   display: none;
 }
 
-/* 56rem keeps every default-layout trend at least 30rem wide in fine grain. */
-@container dashboard (max-width: 56rem) {
+.trend[data-coarse]
   .trend-variant[data-density="fine"]:has(~ .trend-variant[data-density="coarse"]) {
-    display: none;
-  }
+  display: none;
+}
 
-  .trend-variant[data-density="coarse"] {
-    display: grid;
-  }
+.trend[data-coarse] .trend-variant[data-density="coarse"] {
+  display: grid;
 }
 
 .trend-caption {

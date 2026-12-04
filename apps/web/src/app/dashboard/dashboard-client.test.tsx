@@ -497,22 +497,28 @@ describe("persistent dashboard", () => {
     ).toHaveTextContent("1 active filters");
   });
 
-  it("never pairs a retry with the comparison of the failed attempt", async () => {
-    let attempt = 0;
+  it("asks for the comparison only once the selection has loaded", async () => {
+    // The collector has few reporting slots: the comparison must never take one
+    // the selection is waiting for, nor follow a selection that failed.
+    const order: string[] = [];
+    const releaseCurrent: { current?: () => void } = {};
+    const release = () => releaseCurrent.current?.();
+    let fail = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/dashboard")) {
         if (isPrevious(init)) {
-          // The first attempt's comparison is valid; the retry's has no window.
-          if (attempt === 0) return Response.json(previousDataset(init));
+          order.push("previous");
+          // The retry's comparison answers without a window: no delta at all.
           const { window: _window, ...rest } = previousDataset(init);
           return Response.json(rest);
         }
-        if (attempt === 0) {
-          // Let the valid comparison land before the current selection fails.
-          await new Promise((resolve) => setTimeout(resolve, 20));
+        order.push("current");
+        await new Promise<void>((resolve) => {
+          releaseCurrent.current = resolve;
+        });
+        if (fail)
           return Response.json({ detail: "reporting_unavailable" }, { status: 503 });
-        }
         return Response.json(dataset());
       }
       if (url.endsWith("/conversations"))
@@ -521,13 +527,22 @@ describe("persistent dashboard", () => {
     });
     const user = userEvent.setup();
     const { container } = render(<DashboardClient />);
+    await waitFor(() => expect(releaseCurrent.current).toBeDefined());
+    expect(order).toEqual(["current"]);
+    release();
     const alert = await screen.findByRole("alert");
-    attempt = 1;
+    // A failed selection asks for no comparison.
+    expect(order).toEqual(["current"]);
+
+    fail = false;
+    releaseCurrent.current = undefined;
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(releaseCurrent.current).toBeDefined());
+    expect(order).toEqual(["current", "current"]);
+    release();
     await screen.findByRole("heading", { name: "Activity" });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-    });
+    await waitFor(() => expect(order).toEqual(["current", "current", "previous"]));
+    await act(async () => undefined);
     expect(container.querySelector(".metric-delta")).toBeNull();
     expect(screen.queryByText(/^compared with/)).toBeNull();
   });

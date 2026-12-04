@@ -451,26 +451,62 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
 
 test("draws the headline trend and the token series at one grain", async ({ page }) => {
   await collectorAction("reset");
+  // A real 90-day window: daily columns when every trend is wider than 30rem,
+  // weekly ones for all of them as soon as one is narrower.
+  await collectorAction("echo-window");
   await page.goto("/login");
   await page.getByLabel("Dashboard password").fill("e2e dashboard password");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.goto("/dashboard?range=90");
-  const trends = page.locator(".trend");
-  await expect(trends).toHaveCount(2);
-  // 850 px used to give the side-by-side headline trend weeks and the
-  // full-width token series days.
-  for (const width of [390, 700, 850, 900, 1100, 1440]) {
+  const grainsAt = async (width: number) => {
     await page.setViewportSize({ width, height: 900 });
-    const grains = await trends.evaluateAll((figures) =>
-      figures.map((figure) =>
-        [...figure.querySelectorAll<HTMLElement>(".trend-variant")]
-          .filter((variant) => getComputedStyle(variant).display !== "none")
-          .map((variant) => variant.dataset.grain)
-          .join(","),
-      ),
-    );
-    expect(grains, `trend grains at ${width} px`).toHaveLength(2);
-    expect(new Set(grains).size, `trend grains at ${width} px: ${grains}`).toBe(1);
-    expect(grains[0]).toMatch(/^(day|week|month)$/);
+    const trends = page.locator(".trend:not(.trend-empty)");
+    await expect(trends).toHaveCount(2);
+    return trends.evaluateAll((figures) => {
+      const rem = Number.parseFloat(
+        getComputedStyle(document.documentElement).fontSize,
+      );
+      const narrowest = Math.min(
+        ...figures.map((figure) => figure.getBoundingClientRect().width),
+      );
+      return {
+        expected: narrowest <= 30 * rem ? "week" : "day",
+        grains: figures.map((figure) =>
+          [...figure.querySelectorAll<HTMLElement>(".trend-variant")]
+            .filter((variant) => getComputedStyle(variant).display !== "none")
+            .map((variant) => variant.dataset.grain)
+            .join(","),
+        ),
+        narrowest: Math.round(narrowest),
+      };
+    });
+  };
+  const open = async () => {
+    await page.goto("/dashboard?range=custom&from=2026-06-04&to=2026-09-02");
+    await expect(page.locator(".headline-period b")).toHaveText(/90 d$/);
+  };
+
+  await open();
+  const seen = new Set<string>();
+  for (const width of [390, 700, 850, 1100, 1440]) {
+    await expect
+      .poll(
+        async () => {
+          const { expected, grains } = await grainsAt(width);
+          return grains.every((grain) => grain === expected);
+        },
+        { message: `one grain at ${width} px` },
+      )
+      .toBe(true);
+    const { grains, narrowest } = await grainsAt(width);
+    seen.add(grains[0] ?? "");
+    expect(grains, `${width} px, narrowest trend ${narrowest} px`).toHaveLength(2);
   }
+  // The sweep crosses the threshold, so both grains are exercised.
+  expect([...seen].sort()).toEqual(["day", "week"]);
+
+  // A three-column Activity widget on a wide page keeps both trends weekly.
+  await collectorAction("activity-width/3");
+  await open();
+  await page.setViewportSize({ width: 960, height: 900 });
+  await expect.poll(async () => (await grainsAt(960)).grains).toEqual(["week", "week"]);
 });

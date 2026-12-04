@@ -1129,11 +1129,13 @@ export function DashboardClient() {
     setError("");
     const prior = previousWindow(query);
     // The equally long previous window only feeds the headline deltas. It is
-    // requested alongside the current selection on the same signal, never waited
-    // for, and published only once its response is validated against the request
-    // that asked for it: a failed, mismatched or malformed comparison hides the
-    // deltas, never the dashboard.
-    if (prior) {
+    // requested once the current selection has loaded, on the same signal, so it
+    // never takes a collector reporting slot the selection needs; it is published
+    // only once its response is validated against the request that asked for it:
+    // a failed, mismatched or malformed comparison hides the deltas, never the
+    // dashboard.
+    const compare = () => {
+      if (!prior) return;
       void postReporting<DashboardDatasetResponse>(
         "dashboard",
         prior,
@@ -1150,7 +1152,7 @@ export function DashboardClient() {
           });
         })
         .catch(() => undefined);
-    }
+    };
     void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
       .then((payload) => {
         // A response that resolved just before a new query must not replace it.
@@ -1161,6 +1163,7 @@ export function DashboardClient() {
           request,
           slice: selectRenderedSlice(payload, model),
         });
+        compare();
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;

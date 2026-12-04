@@ -31,6 +31,8 @@ let layoutRevision = 0;
 let failNextLayoutMutation = false;
 // Screenshot runs scale the synthetic token counters to stress wide figures.
 let tokenScale = 1;
+// Grain checks answer for the requested window instead of the fixed 30 days.
+let echoWindow = false;
 
 function layoutEtag() {
   const value = Buffer.alloc(16);
@@ -259,6 +261,7 @@ createServer((request, response) => {
     layoutRevision = 0;
     failNextLayoutMutation = false;
     tokenScale = 1;
+    echoWindow = false;
     send(response, 200, { status: "reset" });
     return;
   }
@@ -266,6 +269,20 @@ createServer((request, response) => {
     const factor = Number(request.url.split("/").at(-1));
     tokenScale = Number.isSafeInteger(factor) && factor > 0 ? factor : 1;
     send(response, 200, { status: "scaled" });
+    return;
+  }
+  if (request.method === "POST" && request.url === "/__e2e/echo-window") {
+    echoWindow = true;
+    send(response, 200, { status: "echoing" });
+    return;
+  }
+  if (request.method === "POST" && request.url?.startsWith("/__e2e/activity-width/")) {
+    const width = Number(request.url.split("/").at(-1));
+    const activity = savedLayout.widgets.find((widget) => widget.type === "activity");
+    if (activity && Number.isSafeInteger(width) && width >= 3 && width <= 12)
+      activity.size.width = width;
+    layoutRevision += 1;
+    send(response, 200, { status: "resized" });
     return;
   }
   if (request.method === "POST" && request.url === "/__e2e/fail-next-layout") {
@@ -356,7 +373,16 @@ createServer((request, response) => {
       });
       response.end(html);
     } else if (request.url === "/api/v1/reporting/dashboard") {
-      send(response, 200, demoMode ? demoSelection(JSON.parse(body)) : served);
+      const query = JSON.parse(body);
+      send(
+        response,
+        200,
+        demoMode
+          ? demoSelection(query)
+          : echoWindow
+            ? { ...served, window: query.window ?? served.window }
+            : served,
+      );
     } else if (demoMode && request.url === "/api/v1/reporting/conversations") {
       send(response, 200, {
         contractVersion: 1,

@@ -2,9 +2,9 @@
 
 import "@testing-library/jest-dom/vitest";
 import type { DashboardChartCatalog } from "@cli-consumption/contracts";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMPARISON_TITLE,
   comparableWindow,
@@ -388,5 +388,68 @@ describe("trend columns", () => {
     expect(
       tokenTrend({ tokenSeries: [] } as unknown as DashboardChartCatalog, true),
     ).toEqual([]);
+  });
+});
+
+describe("one grain for every trend", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("lets the narrowest trend pick the grain of all of them", () => {
+    const resized: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const widths = new Map<string, number>([
+      ["wide", 800],
+      ["narrow", 200],
+    ]);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const slot = this.closest<HTMLElement>("[data-slot]")?.dataset.slot ?? "";
+        return { width: widths.get(slot) ?? 0 } as DOMRect;
+      },
+    );
+    const points = Array.from({ length: 90 }, (_, index) => ({
+      date: new Date(Date.UTC(2026, 5, 1 + index)).toISOString().slice(0, 10),
+      value: index + 1,
+    }));
+    const trend = (slot: string) =>
+      createElement(
+        "div",
+        { "data-slot": slot, key: slot },
+        createElement(TrendColumns, {
+          emptyText: "empty",
+          format: (value: number) => `${value}`,
+          label: "Tokens",
+          points,
+        }),
+      );
+    const { container } = render(
+      createElement("div", null, [trend("wide"), trend("narrow")]),
+    );
+    const figures = () => [...container.querySelectorAll<HTMLElement>("figure.trend")];
+    // A 200 px trend makes both weekly, including the 800 px one.
+    expect(figures().map((figure) => figure.dataset.coarse)).toEqual(["true", "true"]);
+
+    // Once the narrow one widens past 30rem, both go back to days.
+    widths.set("narrow", 600);
+    act(() => {
+      for (const callback of resized) callback();
+    });
+    expect(figures().map((figure) => figure.dataset.coarse)).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });

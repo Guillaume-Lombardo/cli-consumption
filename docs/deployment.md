@@ -100,6 +100,34 @@ Revoke the old value after clients use the new one. A lost or exposed database p
 requires a coordinated PostgreSQL role-password change and collector recreation; do
 not merely edit `.env`, because that would strand the application.
 
+## Publish a calendar budget status
+
+Pass `serve --budgets-config PATH` to publish a calendar budget summary. Use the
+[version 1 budget format](usage.md#check-local-budgets) in a regular file of at
+most 64 KiB. The collector refuses a symbolic link as the final path component but
+does not check file permissions: keep the file readable only by the collector user,
+and mount it read-only when running the collector in a container. Budgets are only
+readable with a `read` token, so configure one when you pass `--budgets-config`.
+The collector loads the file once at startup and reports `budget_config_invalid`
+if it cannot read or validate the file. Restart the collector to apply changes.
+
+`GET /api/v1/reporting/budgets` requires a bearer token with database-wide `read`
+access, including on localhost. An export token also has `read` access. The
+optional `profile` query parameter defaults to `detailed`. The route accepts no
+date range or data filters. A detailed response contains exactly these fields.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `cli-consumption/budget-summary` |
+| `schema_version` | `1` |
+| `calendar` | `disabled` without configuration. Otherwise the highest authorized rule status in this order: `exceeded`, `warning`, `unavailable`, `ok`. |
+| `notice` | Fixed explanation of recorded usage and estimated USD at public API list prices. |
+
+`unavailable` means the applicable measurement is incomplete or absent. A
+complete rule can still raise a warning or exceed its limit. `profile=share-safe`
+returns HTTP 204 with an empty body. Responses include `Cache-Control: no-store`.
+The summary is separate from dashboard datasets, HTML, CSV and MCP.
+
 ## Run the persistent dashboard
 
 The persistent dashboard is an optional Node service in `apps/web/`. It must reach the

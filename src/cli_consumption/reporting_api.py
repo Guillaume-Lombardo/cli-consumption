@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, Response
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import (
     BaseModel,
@@ -26,6 +26,7 @@ from pydantic import (
 )
 from sqlalchemy.engine import Engine
 
+from cli_consumption.budget import BudgetConfig, collector_budget_status
 from cli_consumption.dashboard import (
     DASHBOARD_CONTRACT_VERSION,
     MAX_DASHBOARD_ESTIMATED_BYTES,
@@ -80,6 +81,11 @@ CACHE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
 }
+BUDGET_NOTICE = (
+    "Budgets describe recorded usage. Estimated USD uses public API list prices, "
+    "including API-equivalent estimates for subscriptions. "
+    "These figures cannot establish a bill, payment, balance or plan limit."
+)
 
 
 class PrivateExportResponse(FileResponse):
@@ -622,6 +628,8 @@ def install_reporting_routes(
     authorize_read: Callable[..., None],
     authorize_export: Callable[..., None],
     authorize_layout: Callable[..., None],
+    authorize_budgets: Callable[..., None],
+    budgets: BudgetConfig | None,
 ) -> ReportingRuntime:
     runtime = ReportingRuntime(engine)
     app.state.reporting = runtime
@@ -650,6 +658,34 @@ def install_reporting_routes(
     )
     def dashboard(query: DashboardQuery) -> Response:
         return _bounded_json(runtime.dashboard(query))
+
+    @app.get("/api/v1/reporting/budgets", dependencies=[Depends(authorize_budgets)])
+    def budget_summary(request: Request) -> Response:
+        params = request.query_params.multi_items()
+        if params == [("profile", "share-safe")]:
+            return Response(status_code=204, headers=CACHE_HEADERS)
+        if params and params != [("profile", "detailed")]:
+            raise ReportingError("invalid_reporting_request", 422)
+
+        calendar = "disabled"
+        if budgets is not None:
+            # A read credential covers the whole collector database. Client
+            # input never narrows the dataset that an operator rule evaluates.
+            with runtime.report_slot():
+                state = collector_budget_status(
+                    engine,
+                    budgets,
+                    timeout_seconds=REPORTING_TIMEOUT_SECONDS,
+                )
+            calendar = state.name.lower()
+        return _bounded_json(
+            {
+                "schema": "cli-consumption/budget-summary",
+                "schema_version": 1,
+                "calendar": calendar,
+                "notice": BUDGET_NOTICE,
+            }
+        )
 
     @app.get(
         "/api/v1/reporting/layout",

@@ -1,4 +1,4 @@
-"""Evaluate local usage budgets from normalized, deduplicated model calls."""
+"""Evaluate calendar budgets and collector quotas from normalized observations."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from cli_consumption.adapters._shared import (
     read_bounded_bytes,
 )
 from cli_consumption.adapters.registry import ADAPTER_SPECS
+from cli_consumption.models import MAX_RATE_LIMIT_WINDOW_MINUTES
 from cli_consumption.pricing import (
     COST_NOTICE,
     PriceTable,
@@ -38,7 +39,13 @@ from cli_consumption.reporting import (
     report_snapshot,
 )
 from cli_consumption.schema import verify_current_database_schema
-from cli_consumption.storage import Conversation, ModelCall
+from cli_consumption.statusline_quota import WINDOW_MINUTES
+from cli_consumption.storage import (
+    Conversation,
+    ModelCall,
+    RateLimitSample,
+    StatuslineQuotaObservation,
+)
 from cli_consumption.timestamps import canonical_timestamp
 from cli_consumption.usage_report import (
     ADDITIVE,
@@ -100,12 +107,31 @@ class BudgetRule:
 
 
 @dataclass(frozen=True, slots=True)
+class QuotaRule:
+    provider: str
+    window: str
+    window_minutes: int
+    max_age: timedelta
+    warning: float
+    limit: float
+    source_machine: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _QuotaObservation:
+    observed_at: datetime
+    window_minutes: int
+    used_percent: float
+
+
+@dataclass(frozen=True, slots=True)
 class BudgetConfig:
     zone: tzinfo
     rules: tuple[BudgetRule, ...]
+    quota_rules: tuple[QuotaRule, ...] = ()
 
 
-def load_budgets(path: Path) -> BudgetConfig:
+def load_budgets(path: Path, *, collector: bool = False) -> BudgetConfig:
     """Load a bounded, strict UTF-8 JSON file without disclosing its contents."""
     try:
         data = read_bounded_bytes(path.expanduser(), maximum=MAX_CONFIG_BYTES)
@@ -122,24 +148,27 @@ def load_budgets(path: Path) -> BudgetConfig:
         raise UsageQueryError("budget_file_unreadable") from None
     try:
         document = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
-        if not isinstance(document, dict) or set(document) - {
-            "version",
-            "timezone",
-            "budgets",
-        }:
+        keys = {"version", "timezone", "budgets"}
+        if collector:
+            keys.add("quota")
+        if not isinstance(document, dict) or set(document) - keys:
             raise ValueError
-        version, rules = document["version"], document["budgets"]
+        version, rules = document["version"], document.get("budgets", [])
         timezone = document.get("timezone", "UTC")
+        quota_rules = _quota_rules(document["quota"]) if "quota" in document else ()
         if (
             type(version) is not int
             or version != 1
             or not isinstance(timezone, str)
             or not isinstance(rules, list)
-            or not 1 <= len(rules) <= MAX_RULES
+            or len(rules) > MAX_RULES
+            or not (rules or quota_rules)
         ):
             raise ValueError
         return BudgetConfig(
-            resolve_timezone(timezone), tuple(_rule(rule) for rule in rules)
+            resolve_timezone(timezone),
+            tuple(_rule(rule) for rule in rules),
+            quota_rules,
         )
     except (KeyError, ValueError, RecursionError):
         raise UsageQueryError("budget_file_invalid") from None
@@ -202,6 +231,176 @@ def _rule(value: object) -> BudgetRule:
         models=_selector(value, "model", 255),
     )
     return BudgetRule(metric, period, warning, limit, filters)
+
+
+def _quota_rules(value: object) -> tuple[QuotaRule, ...]:
+    if not isinstance(value, dict) or set(value) != {"version", "rules"}:
+        raise ValueError
+    version, rules = value["version"], value["rules"]
+    if (
+        type(version) is not int
+        or version != 1
+        or not isinstance(rules, list)
+        or not 1 <= len(rules) <= MAX_RULES
+    ):
+        raise ValueError
+    return tuple(_quota_rule(rule) for rule in rules)
+
+
+def _quota_rule(value: object) -> QuotaRule:
+    if not isinstance(value, dict):
+        raise ValueError
+    provider, window = value["provider"], value["window"]
+    keys = {"provider", "window", "max_age_seconds", "warning", "limit"}
+    source_machine = None
+    if provider == "codex" and window in ("primary", "secondary"):
+        keys.update(("source_machine", "window_minutes"))
+        source_machine = value["source_machine"]
+        # Match the stored source label rather than a report filter.
+        if (
+            not isinstance(source_machine, str)
+            or not 1 <= len(source_machine) <= 255
+            or any(
+                ord(character) < 32 or unicodedata.category(character) == "Cs"
+                for character in source_machine
+            )
+        ):
+            raise ValueError
+        minutes = value["window_minutes"]
+        if (
+            type(minutes) is not int
+            or not 1 <= minutes <= MAX_RATE_LIMIT_WINDOW_MINUTES
+        ):
+            raise ValueError
+    elif provider == "claude" and window in ("5h", "7d"):
+        minutes = WINDOW_MINUTES[window]
+        if minutes is None:
+            raise ValueError
+    else:
+        raise ValueError
+    if set(value) != keys:
+        raise ValueError
+    age, warning, limit = value["max_age_seconds"], value["warning"], value["limit"]
+    if (
+        type(age) is not int
+        or not 1 <= age <= minutes * 60
+        or type(warning) not in (int, float)
+        or type(limit) not in (int, float)
+        or not 0 < warning < limit <= 100
+    ):
+        raise ValueError
+    return QuotaRule(
+        provider,
+        window,
+        minutes,
+        timedelta(seconds=age),
+        warning,
+        limit,
+        source_machine,
+    )
+
+
+def _latest_quota_observation(
+    connection: Connection, rule: QuotaRule, now: datetime, deadline: float
+) -> _QuotaObservation | None:
+    if rule.provider == "codex":
+        sample = RateLimitSample.__table__
+        conversation = Conversation.__table__
+        observed = sample.c.timestamp
+        statement = (
+            select(
+                observed.label("observed_at"),
+                sample.c.resets_at,
+                sample.c.used_percent,
+                sample.c.window_minutes,
+            )
+            .join(conversation, conversation.c.id == sample.c.conversation_id)
+            .where(
+                conversation.c.provider == rule.provider,
+                conversation.c.source_machine == rule.source_machine,
+            )
+        )
+    elif rule.provider == "claude" and connection.dialect.name == "sqlite":
+        # Only the local SQLite statusline can populate this table.
+        sample = StatuslineQuotaObservation.__table__
+        statement = select(
+            sample.c.observed_at, sample.c.resets_at, sample.c.used_percent
+        )
+    else:
+        return None
+
+    # A lexical range cannot safely exclude malformed timestamps. Read only the
+    # selected stream, then compare actual instants under the shared deadline.
+    until = canonical_timestamp(now)
+    latest = None
+    latest_instant = ""
+    conflicting = False
+    with _budget_rows(
+        connection, statement.where(sample.c.window == rule.window), deadline
+    ) as rows:
+        for row in rows:
+            timestamp = row["observed_at"]
+            if not isinstance(timestamp, str):
+                return None
+            try:
+                instant = canonical_timestamp(timestamp)
+            except ValueError:
+                # Its order cannot be established.
+                return None
+            if instant > until:
+                continue
+            if instant > latest_instant:
+                latest, latest_instant, conflicting = row, instant, False
+            elif instant == latest_instant and row != latest:
+                conflicting = True
+    if latest is None or conflicting or latest["observed_at"] != latest_instant:
+        return None
+
+    reset, percent = latest["resets_at"], latest["used_percent"]
+    minutes = latest.get("window_minutes", rule.window_minutes)
+    if (
+        type(minutes) is not int
+        or not 1 <= minutes <= MAX_RATE_LIMIT_WINDOW_MINUTES
+        or type(percent) not in (int, float)
+        or not 0 <= percent <= 100
+        or not isinstance(reset, str)
+    ):
+        return None
+    try:
+        if canonical_timestamp(reset) != reset:
+            return None
+        resets_at = datetime.fromisoformat(reset)
+    except ValueError:
+        return None
+    observed_at = datetime.fromisoformat(latest_instant)
+    if not now < resets_at or resets_at - observed_at > timedelta(minutes=minutes):
+        return None
+    return _QuotaObservation(observed_at, minutes, percent)
+
+
+def _evaluate_quotas(
+    connection: Connection, rules: Sequence[QuotaRule], now: datetime, deadline: float
+) -> Status | None:
+    observations: dict[tuple[str, str | None, str], _QuotaObservation | None] = {}
+    status = None
+    for rule in rules:
+        stream = (rule.provider, rule.source_machine, rule.window)
+        # Rules on the same stream can have different durations, ages or thresholds.
+        if stream not in observations:
+            observations[stream] = _latest_quota_observation(
+                connection, rule, now, deadline
+            )
+        observation = observations[stream]
+        value = None
+        if (
+            observation is not None
+            and observation.window_minutes == rule.window_minutes
+            and now - observation.observed_at <= rule.max_age
+        ):
+            value = observation.used_percent
+        state = _status(rule, value)
+        status = state if status is None else max(status, state)
+    return status
 
 
 def _measure(
@@ -349,7 +548,9 @@ def _fetch_budget_rows(
         yield from rows
 
 
-def _status(rule: BudgetRule, value: int | Decimal | None) -> Status:
+def _status(
+    rule: BudgetRule | QuotaRule, value: int | float | Decimal | None
+) -> Status:
     if value is None:
         return Status.UNAVAILABLE
     if value >= rule.limit:
@@ -397,16 +598,23 @@ def check_budgets(
 
 def collector_budget_status(
     engine: Engine, config: BudgetConfig, *, timeout_seconds: float
-) -> Status:
+) -> tuple[Status | None, Status | None]:
     """Evaluate status on the running collector's initialized schema."""
     deadline = monotonic() + timeout_seconds
     now = datetime.now(UTC)
-    prices = bundled_pricing()
     with report_snapshot(engine, timeout_seconds=timeout_seconds) as connection:
-        status, _ = _evaluate_budgets(
-            connection, config, now, prices, detailed=False, deadline=deadline
-        )
-    return status
+        calendar = None
+        if config.rules:
+            calendar, _ = _evaluate_budgets(
+                connection,
+                config,
+                now,
+                bundled_pricing(),
+                detailed=False,
+                deadline=deadline,
+            )
+        quota = _evaluate_quotas(connection, config.quota_rules, now, deadline)
+    return calendar, quota
 
 
 def _evaluate_budgets(

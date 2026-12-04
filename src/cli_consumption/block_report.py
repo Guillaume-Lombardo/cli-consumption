@@ -13,7 +13,13 @@ from sqlalchemy.engine import Connection, Engine
 from cli_consumption.adapters.registry import ADAPTER_SPECS
 from cli_consumption.models import MAX_RATE_LIMIT_WINDOW_MINUTES
 from cli_consumption.reporting import ReportFilters, report_statement
-from cli_consumption.storage import Conversation, RateLimitSample, initialize_database
+from cli_consumption.statusline_quota import RETENTION, WINDOW_MINUTES
+from cli_consumption.storage import (
+    Conversation,
+    RateLimitSample,
+    StatuslineQuotaObservation,
+    initialize_database,
+)
 from cli_consumption.terminal_report import safe_label
 from cli_consumption.timestamps import canonical_timestamp
 from cli_consumption.usage_report import ADDITIVE, _read_snapshot
@@ -129,6 +135,61 @@ def _measured_blocks(
     return blocks
 
 
+def _local_quota_rows(
+    connection: Connection, filters: ReportFilters, instant: datetime
+) -> list[dict[str, Any]]:
+    if (
+        filters.machines
+        or filters.projects
+        or filters.models
+        or (filters.providers and "claude" not in filters.providers)
+    ):
+        return []
+    # Historical reports only inspect records still inside the live retention horizon.
+    cutoff = canonical_timestamp(datetime.now(UTC) - RETENTION)
+    now = canonical_timestamp(instant)
+    sample = StatuslineQuotaObservation.__table__
+    rows = []
+    for window, minutes in WINDOW_MINUTES.items():
+        row = (
+            connection.execute(
+                select(sample)
+                .where(
+                    sample.c.window == window, sample.c.observed_at.between(cutoff, now)
+                )
+                .order_by(sample.c.observed_at.desc())
+                .limit(1)
+            )
+            .mappings()
+            .first()
+        )
+        if row is None or row["resets_at"] <= now:
+            continue
+        reset = datetime.fromisoformat(row["resets_at"])
+        rows.append(
+            {
+                "provider": "claude",
+                "machine": None,
+                "kind": "observed",
+                "window": window,
+                "window_minutes": minutes,
+                "started_at": (
+                    canonical_timestamp(reset - timedelta(minutes=minutes))
+                    if minutes is not None
+                    else None
+                ),
+                "ends_at": row["resets_at"],
+                "observed_at": row["observed_at"],
+                "used_percent": row["used_percent"],
+                "tokens_per_minute": None,
+                "projected_exhaustion_at": None,
+                "rate_limit_reached_type": None,
+                "spend_control_reached": None,
+            }
+        )
+    return rows
+
+
 def _count_activity(
     connection: Connection,
     filters: ReportFilters,
@@ -207,6 +268,7 @@ def aggregate_blocks(
     with _read_snapshot(engine) as connection:
         measured = _measured_blocks(connection, filters, instant)
         heuristic = _count_activity(connection, filters, instant, measured)
+        local_quotas = _local_quota_rows(connection, filters, instant)
     rows = []
     for (provider, machine, window), block in sorted(measured.items()):
         latest = block.latest
@@ -222,6 +284,7 @@ def aggregate_blocks(
                 "spend_control_reached": latest.spend_control,
             }
         )
+    rows.extend(local_quotas)
     for (provider, machine), activity in sorted(heuristic.items()):
         rows.append(
             {
@@ -248,15 +311,19 @@ def render_blocks(report: dict[str, Any], zone: tzinfo) -> str:
 
     lines = [f"Active blocks at {local(report['as_of'])}"]
     for row in report["blocks"]:
-        source = f"{safe_label(row['provider'])} / {safe_label(row['machine'])}"
+        source = safe_label(row["provider"])
+        if row["machine"] is not None:
+            source += f" / {safe_label(row['machine'])}"
         window = row.get("window")
         label = f"{window} quota" if window else "5-hour activity block"
         pace = row["tokens_per_minute"]
         speed = "n/a" if pace is None else f"{pace:,.2f}"
+        start = row["started_at"]
+        end = local(row["ends_at"])
         lines.extend(
             (
                 f"{source} · {row['kind']} {label}",
-                f"  {local(row['started_at'])} to {local(row['ends_at'])}",
+                f"  {local(start)} to {end}" if start else f"  Resets at {end}",
                 f"  Local tokens/min: {speed}",
             )
         )

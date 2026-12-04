@@ -502,6 +502,8 @@ def simulate_routing(
             calls_sql.outerjoin(turns_sql, turns_sql.c.id == calls_sql.c.turn_id)
         )
         .where(calls_sql.c.model == query.source_model)
+        # The order of the Decimal sums follows the former iteration by id.
+        .order_by(calls_sql.c.id)
     )
     result = connection.execution_options(stream_results=True, yield_per=1_000).execute(
         statement

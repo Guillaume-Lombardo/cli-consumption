@@ -257,7 +257,26 @@ def sql_insights(
             and conversation.semantics in INSIGHT_MEASURED_SEMANTICS
         )
 
-    # Model calls: (conversation, model) -> calls, input, cache reads, total.
+    children: set[str] = set()
+    for row in _stream(
+        connection,
+        select(
+            subagents_sql.c.provider,
+            subagents_sql.c.source_machine,
+            subagents_sql.c.child_thread_id,
+        ).distinct(),
+    ):
+        child = external_keys.get(
+            (str(row.provider), str(row.source_machine), str(row.child_thread_id))
+        )
+        if child is not None:
+            children.add(child)
+
+    # Every group below is consumed as it streams: only totals per conversation,
+    # model label, project, and ISO week are kept, never one entry per group.
+    active: set[str] = set()
+
+    # Model calls, grouped by (conversation, model): cache and delegation.
     call_turns = turns_sql.alias("insight_call_turns")
     owner = Conversation.__table__.alias("insight_call_owner")
     untimed = owner.c.provider.in_(untimed_providers)
@@ -275,13 +294,17 @@ def sql_insights(
                 ),
             ),
         )
-    call_groups: dict[tuple[str, str], list[int]] = {}
+    input_tokens = cache_read = 0
+    sessions: dict[str, list[int]] = {}
+    by_model: dict[str, list[int]] = {}
+    by_project: dict[str, list[int]] = {}
+    total_tokens = delegated_tokens = 0
+    delegated_sessions: set[str] = set()
     for row in _stream(
         connection,
         select(
             calls_sql.c.conversation_id,
             calls_sql.c.model,
-            func.count().label("calls"),
             *_split_sums(
                 calls_sql, "input_tokens", "cached_input_tokens", "total_tokens"
             ),
@@ -304,52 +327,103 @@ def sql_insights(
             and not conversation.in_range
         ):
             continue
-        model = str(row.model)
-        label = models.get(model, "model-unmapped") if share_safe else model
-        call_groups[(key, label)] = [
-            int(row.calls),
-            _joined(row, "input_tokens"),
-            _joined(row, "cached_input_tokens"),
-            _joined(row, "total_tokens"),
-        ]
+        active.add(key)
+        if not measured(key):
+            continue
+        if conversation.provider in signals["cache"]:
+            model = str(row.model)
+            label = models.get(model, "model-unmapped") if share_safe else model
+            total = _joined(row, "input_tokens")
+            cached = _joined(row, "cached_input_tokens")
+            input_tokens += total
+            cache_read += cached
+            for groups, name in (
+                (sessions, key),
+                (by_model, label or "unknown"),
+                (by_project, conversation.project or "unknown"),
+            ):
+                entry = groups.setdefault(name, [0, 0])
+                entry[0] += total
+                entry[1] += cached
+        if conversation.provider in signals["delegation"]:
+            tokens = _joined(row, "total_tokens")
+            total_tokens += tokens
+            if key in children:
+                delegated_tokens += tokens
+                delegated_sessions.add(key)
+    eligible = [
+        entry for entry in sessions.values() if entry[0] >= LOW_CACHE_MIN_INPUT_TOKENS
+    ]
 
-    # Turns: (conversation, UTC day, status) -> turns.
-    turn_groups: list[tuple[str, str | None, str, int]] = [
-        (str(row.conversation_id), row.day, str(row.status), int(row.turns))
-        for row in _stream(
-            connection,
-            select(
-                turns_sql.c.conversation_id,
-                _utc_day(turns_sql.c.started_at).label("day"),
-                turns_sql.c.status,
-                func.count().label("turns"),
-            )
-            .where(in_range(turns_sql.c.started_at))
-            .group_by(
-                turns_sql.c.conversation_id,
-                _utc_day(turns_sql.c.started_at),
-                turns_sql.c.status,
-            ),
+    # Turns by (conversation, UTC day, status): compaction rate and aborts.
+    compaction_turns = 0
+    closed = aborted = 0
+    weeks: dict[str, list[int]] = {}
+    for row in _stream(
+        connection,
+        select(
+            turns_sql.c.conversation_id,
+            _utc_day(turns_sql.c.started_at).label("day"),
+            turns_sql.c.status,
+            func.count().label("turns"),
         )
-        if str(row.conversation_id) in conversations
-    ]
-    compaction_groups: list[tuple[str, str | None, int]] = [
-        (str(row.conversation_id), row.day, int(row.events))
-        for row in _stream(
-            connection,
-            select(
-                compactions_sql.c.conversation_id,
-                _utc_day(compactions_sql.c.timestamp).label("day"),
-                func.count().label("events"),
-            )
-            .where(in_range(compactions_sql.c.timestamp))
-            .group_by(
-                compactions_sql.c.conversation_id,
-                _utc_day(compactions_sql.c.timestamp),
-            ),
+        .where(in_range(turns_sql.c.started_at))
+        .group_by(
+            turns_sql.c.conversation_id,
+            _utc_day(turns_sql.c.started_at),
+            turns_sql.c.status,
+        ),
+    ):
+        key = str(row.conversation_id)
+        if key not in conversations:
+            continue
+        active.add(key)
+        count = int(row.turns)
+        if provider(key) in signals["compaction"]:
+            compaction_turns += count
+            week = _week(row.day)
+            if week is not None:
+                weeks.setdefault(week, [0, 0])[1] += count
+        status = str(row.status)
+        if provider(key) in signals["aborts"] and status in {"completed", "aborted"}:
+            closed += count
+            aborted += count if status == "aborted" else 0
+
+    # Compactions by (conversation, UTC day) and their weekly trend.
+    events = 0
+    per_session: dict[str, int] = {}
+    for row in _stream(
+        connection,
+        select(
+            compactions_sql.c.conversation_id,
+            _utc_day(compactions_sql.c.timestamp).label("day"),
+            func.count().label("events"),
         )
-        if str(row.conversation_id) in conversations
+        .where(in_range(compactions_sql.c.timestamp))
+        .group_by(
+            compactions_sql.c.conversation_id,
+            _utc_day(compactions_sql.c.timestamp),
+        ),
+    ):
+        key = str(row.conversation_id)
+        if key not in conversations or provider(key) not in signals["compaction"]:
+            continue
+        count = int(row.events)
+        events += count
+        per_session[key] = per_session.get(key, 0) + count
+        week = _week(row.day)
+        if week is not None:
+            weeks.setdefault(week, [0, 0])[0] += count
+    trend = [
+        {
+            "week": week,
+            "events": week_events,
+            "turns": week_turns,
+            "per_100_turns": 100 * week_events / week_turns if week_turns else None,
+        }
+        for week, (week_events, week_turns) in sorted(weeks.items())[-TREND_WEEKS:]
     ]
+
     sample_input = samples_sql.c.input_tokens
     sample_window = samples_sql.c.context_window_tokens
     # HIGH_PRESSURE (4/5) rewritten so that no database integer overflows:
@@ -369,21 +443,29 @@ def sql_insights(
         )
         if str(row.conversation_id) in conversations
     }
-    work_groups: list[tuple[str, str, int]] = [
-        (str(row.conversation_id), str(row.status), int(row.items))
-        for row in _stream(
-            connection,
-            select(
-                work_sql.c.conversation_id,
-                work_sql.c.status,
-                func.count().label("items"),
-            )
-            .where(in_epoch_range(work_sql.c.started_at_ms))
-            .group_by(work_sql.c.conversation_id, work_sql.c.status),
+
+    finished = failed = 0
+    for row in _stream(
+        connection,
+        select(
+            work_sql.c.conversation_id,
+            work_sql.c.status,
+            func.count().label("items"),
         )
-        if str(row.conversation_id) in conversations
-    ]
-    tool_conversations = {
+        .where(in_epoch_range(work_sql.c.started_at_ms))
+        .group_by(work_sql.c.conversation_id, work_sql.c.status),
+    ):
+        key = str(row.conversation_id)
+        status = str(row.status)
+        if (
+            key in conversations
+            and provider(key) in signals["work_items"]
+            and status in {"completed", "failed"}
+        ):
+            finished += int(row.items)
+            failed += int(row.items) if status == "failed" else 0
+
+    active.update(
         str(row.conversation_id)
         for row in _stream(
             connection,
@@ -391,27 +473,6 @@ def sql_insights(
             .where(in_range(tools_sql.c.timestamp))
             .group_by(tools_sql.c.conversation_id),
         )
-    }
-
-    children: set[str] = set()
-    for row in _stream(
-        connection,
-        select(
-            subagents_sql.c.provider,
-            subagents_sql.c.source_machine,
-            subagents_sql.c.child_thread_id,
-        ).distinct(),
-    ):
-        child = external_keys.get(
-            (str(row.provider), str(row.source_machine), str(row.child_thread_id))
-        )
-        if child is not None:
-            children.add(child)
-
-    active = (
-        {key for key, _day, _status, _count in turn_groups}
-        | {key for key, _model in call_groups}
-        | tool_conversations
     )
     present = sorted(
         {
@@ -429,80 +490,6 @@ def sql_insights(
                 value for value in present if value not in covered
             ],
         }
-
-    # Cache efficiency.
-    input_tokens = cache_read = 0
-    sessions: dict[str, list[int]] = {}
-    by_model: dict[str, list[int]] = {}
-    by_project: dict[str, list[int]] = {}
-    for (key, model), (_calls, total, cached, _all) in call_groups.items():
-        if not measured(key) or provider(key) not in signals["cache"]:
-            continue
-        input_tokens += total
-        cache_read += cached
-        for groups, label in (
-            (sessions, key),
-            (by_model, model or "unknown"),
-            (by_project, conversations[key].project or "unknown"),
-        ):
-            entry = groups.setdefault(label, [0, 0])
-            entry[0] += total
-            entry[1] += cached
-    eligible = [
-        entry for entry in sessions.values() if entry[0] >= LOW_CACHE_MIN_INPUT_TOKENS
-    ]
-
-    # Compactions and their weekly trend.
-    events = 0
-    per_session: dict[str, int] = {}
-    weeks: dict[str, list[int]] = {}
-    for key, day, count in compaction_groups:
-        if provider(key) not in signals["compaction"]:
-            continue
-        events += count
-        per_session[key] = per_session.get(key, 0) + count
-        week = _week(day)
-        if week is not None:
-            weeks.setdefault(week, [0, 0])[0] += count
-    compaction_turns = 0
-    closed = aborted = 0
-    for key, day, status, count in turn_groups:
-        if provider(key) in signals["compaction"]:
-            compaction_turns += count
-            week = _week(day)
-            if week is not None:
-                weeks.setdefault(week, [0, 0])[1] += count
-        if provider(key) in signals["aborts"] and status in {"completed", "aborted"}:
-            closed += count
-            aborted += count if status == "aborted" else 0
-    trend = [
-        {
-            "week": week,
-            "events": week_events,
-            "turns": week_turns,
-            "per_100_turns": 100 * week_events / week_turns if week_turns else None,
-        }
-        for week, (week_events, week_turns) in sorted(weeks.items())[-TREND_WEEKS:]
-    ]
-
-    finished = failed = 0
-    for key, status, count in work_groups:
-        if provider(key) in signals["work_items"] and status in {
-            "completed",
-            "failed",
-        }:
-            finished += count
-            failed += count if status == "failed" else 0
-
-    total_tokens = delegated_tokens = 0
-    delegated_sessions: set[str] = set()
-    for (key, _model), (_calls, _input, _cached, tokens) in call_groups.items():
-        if not measured(key) or provider(key) not in signals["delegation"]:
-            continue
-        total_tokens += tokens
-        if key in children:
-            delegated_tokens += tokens
-            delegated_sessions.add(key)
 
     high_sessions = sum(peaks.values())
     return {

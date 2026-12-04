@@ -156,6 +156,84 @@ Exceeding a limit aborts collection with a generic code rather than silently pro
 a partial snapshot, except that an aggregate overrun or one oversized file switches an
 incremental-capable provider to the bounded batches described below.
 
+### Evaluated formats awaiting qualification
+
+| Candidate | Upstream revision evaluated | Decision | Qualification gap |
+| --- | --- | --- | --- |
+| [Kiro CLI](#kiro-cli) | [CLI 3.8.1 release notes](https://kiro.dev/changelog/cli/3-8-1/) | Deferred ([G1L-897](https://linear.app/g1lom/issue/G1L-897/kiro-cli-qualifier-le-stockage-local-des-metriques-v3)) | Durable token fields and provenance of copied usage are unverified. |
+| [OpenHands Agent Canvas](#openhands-agent-canvas) | [Canvas 1.48.0](https://github.com/OpenHands/OpenHands/releases/tag/v1.48.0), [SDK 1.66.0](https://github.com/OpenHands/software-agent-sdk/tree/8d806dc2013070807f9666785c4e3f463ea1708a) | Deferred ([G1L-899](https://linear.app/g1lom/issue/G1L-899/openhands-agent-canvas-qualifier-les-metriques-et-la-filiation-des)) | Forks can inherit token counters and lack a persisted reset flag. |
+| [Amp imports](#amp-imports) | [Linux CLI 0.0.1796328042-g1050db](https://www.npmjs.com/package/@ampcode/cli-linux-x64/v/0.0.1796328042-g1050db) | Deferred ([G1L-898](https://linear.app/g1lom/issue/G1L-898/amp-verifier-que-les-imports-ne-dupliquent-pas-lusage-local)) | Local materialization, provenance fields, and copied usage are unverified. |
+
+#### Kiro CLI
+
+Kiro's [session documentation](https://kiro.dev/docs/cli/chat/session-management/)
+describes per-directory SQLite autosaves with UUIDs, a separate cloud store, and
+explicit exports as ZIP archives in V3 or JSON in 2.x. Its public docs snapshot
+is pinned at [`23922db`](https://github.com/kirodotdev/KiroCrew/blob/23922dbf819aeabe41f144bde0d76e9efaa19e65/docs/reference/kiro-cli/chat/session-management.md).
+The older Linux state database `~/.local/share/kiro-cli/data.sqlite3` is reported
+for [CLI 1.24.0](https://github.com/kirodotdev/Kiro/issues/6170).
+The [AWS observability sample at `7ac8f3a`](https://github.com/aws-samples/sample-kiro-cli-multiagent-development/blob/7ac8f3ace66964fa3988699e91e0f377b9d8df18/docs/observability.md#session-transcripts)
+documents a V3 transcript at `~/.kiro/sessions/<hash>/sess_<uuid>/messages.jsonl`
+and the pre-V3 `~/.kiro/sessions/cli/<uuid>.{json,jsonl}` format. It reports
+that token accounting in the V3 transcript varies by release. The
+[V3 ACP migration guide](https://kiro.dev/docs/cli/v3/acp-migration/#treat-storage-as-server-owned)
+treats the local layout as internal.
+
+The [3.1.0 release notes](https://kiro.dev/changelog/cli/3-1/) document session
+credits in `/usage`. ACP documents the live `promptTurnSummaries` metering
+field and a `model` configuration option. The durable per-call model and
+input, output, or cache token fields remain unverified. `/chat load` restores
+an export, while [`/rewind`](https://kiro.dev/docs/cli/chat/rewind/) starts a
+fork. ACP can mark replayed local updates with `_meta.kiro.replay: true`, but
+the docs provide no corresponding disk marker for imported or replayed usage.
+The [Amazon Q upgrade guide](https://kiro.dev/docs/cli/migrating-from-q/)
+describes configuration migration and supplies no usage record lineage.
+
+#### OpenHands Agent Canvas
+
+Canvas v1.48.0 pins Agent Server v1.66.0 in
+[`53cd714`](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/config/defaults.json).
+The [local stack](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/docker/entrypoint.sh#L186-L195)
+defaults to `~/.openhands/agent-canvas/conversations/` in the backend's home
+and supports `OH_CONVERSATIONS_PATH`. Remote and cloud stores live on their
+[respective backends](https://docs.openhands.dev/openhands/usage/agent-canvas/backends).
+The SDK writes `<uuid-hex>/base_state.json` and individual files in
+[`events/`](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/conversation/persistence_const.py),
+plus the server's `meta.json` sidecar. The state carries
+`stats.usage_to_metrics` with `model_name` and `token_usages`. Per-call
+records can provide `model`, `response_id`, `prompt_tokens`,
+`completion_tokens`, `cache_read_tokens`, `cache_write_tokens`, and
+`reasoning_tokens`. The [SDK metric definition](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/llm/utils/metrics.py#L34-L59)
+permits an empty response ID.
+
+The [fork service](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-agent-server/openhands/agent_server/conversation_service.py#L2252-L2343)
+writes `forked_from_conversation_id` and `forked_from_event_id` to
+`meta.json`. Forks copy event history. The [SDK fork](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py#L1166-L1168)
+also copies the full source metrics when the caller sets `reset_metrics=false`.
+The persisted fork metadata does not record that choice. The lineage alone
+cannot attribute every counter if the source is missing or response IDs are
+empty. The Canvas local layout requires qualification before enabling discovery.
+
+#### Amp imports
+
+The published Linux CLI (npm `gitHead` `1050db473fe76362799e3d4de94abb9623234305`)
+documents via `amp threads import {codex,claude,cursor} --help` that imports
+create read-only Amp threads, skip previously imported conversations, and
+replace messages in the existing Amp thread on `--reimport`. The help
+describes a local record of past imports and a server recheck. The
+[`--dry-run` option in that build](https://www.npmjs.com/package/@ampcode/cli-linux-x64/v/0.0.1796328042-g1050db)
+converts without creating an Amp thread.
+
+The [native JSON mirror](#amp) lives in `~/.local/share/amp/threads/` and
+provides `messages[].usage` (`model`, `inputTokens`, `outputTokens`,
+`cacheReadInputTokens`, `cacheCreationInputTokens`, `totalTokens`) or
+historical `usageLedger.events` with model and token fields. The command's
+read-only designation and reimport behavior identify imports at the product
+level. The local mirror location and format for imported records, whether the
+mirror copies model or token fields, and the on-disk import marker and source
+ID mapping remain unverified. Qualification needs to establish stable IDs
+across reimport and deduplication against usage still present in the source CLI.
+
 ## Incremental collection
 
 `collect`, `snapshot create`, and `sync` switch an incremental-capable provider to

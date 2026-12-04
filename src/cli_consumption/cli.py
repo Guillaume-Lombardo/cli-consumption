@@ -1249,6 +1249,9 @@ def retention_command(
 # Terminal usage reports -----------------------------------------------------
 
 _REPORT_ERROR_MESSAGES = {
+    "budget_file_invalid": "The budget file is not a valid version 1 configuration.",
+    "budget_file_too_large": "The budget file exceeds the 64 KiB size limit.",
+    "budget_file_unreadable": "The budget file is not a readable regular file.",
     "database_not_found": (
         "No usage database found. Run `cli-consumption quick` or "
         "`cli-consumption collect` first, or pass --database."
@@ -1417,6 +1420,44 @@ def report_command(
     ) as engine:
         report = aggregate_usage(engine, query)
     _emit_usage_report(report, json_output=json_output)
+
+
+budget_app = typer.Typer(help="Check local usage budgets.", no_args_is_help=True)
+app.add_typer(budget_app, name="budget")
+
+
+@budget_app.command("check")
+def budget_check_command(
+    config: Annotated[Path, typer.Option("--config", help="Local budget file.")] = Path(
+        "budgets.json"
+    ),
+    database: Annotated[
+        str, typer.Option("--database", "-d", envvar="CLI_CONSUMPTION_DATABASE")
+    ] = "cli-consumption.sqlite",
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit the versioned JSON result.")
+    ] = False,
+    share_safe: Annotated[
+        bool, typer.Option("--share-safe", help="Show only the overall status.")
+    ] = False,
+) -> None:
+    """Check current calendar-period budgets using the existing usage database."""
+    from cli_consumption.budget import check_budgets, load_budgets, render_budgets
+
+    try:
+        budgets = load_budgets(config)
+    except UsageQueryError as error:
+        _abort_report(error.code, json_output=json_output)
+    with _usage_database(
+        database, json_output=json_output, require_existing=True
+    ) as engine:
+        status, report = check_budgets(engine, budgets, share_safe=share_safe)
+    typer.echo(
+        json.dumps(report, sort_keys=True, separators=(",", ":"))
+        if json_output
+        else render_budgets(report)
+    )
+    raise typer.Exit(status.exit_code)
 
 
 @app.command("quick")

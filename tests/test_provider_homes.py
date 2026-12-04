@@ -712,3 +712,54 @@ def test_openhands_direct_store_ignores_unrelated_inaccessible_directory(
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["ingestions"][0]["written"] == 1
+
+
+@pytest.mark.parametrize("override", ["absolute", "empty", "relative", "symlink"])
+def test_cursor_xdg_config_and_default_data_are_independent(
+    local_home: Path, monkeypatch: pytest.MonkeyPatch, override: str
+) -> None:
+    from test_cursor_adapter import SESSION_ID, _meta_db, _transcript
+
+    xdg = local_home / "xdg"
+    legacy = local_home / ".cursor"
+    config = xdg / "cursor"
+    metadata = _meta_db(config)
+    # A store leaf can also contain directories whose names look like root markers.
+    (config / "chats" / "projects").mkdir()
+    _transcript(legacy)
+    _meta_db(legacy, lastUsedModel="legacy-model")
+    if override == "empty":
+        value = ""
+    elif override == "relative":
+        value = CANARY
+    elif override == "symlink":
+        alias = local_home / "alias"
+        alias.symlink_to(xdg, target_is_directory=True)
+        value = str(alias)
+    else:
+        value = str(xdg)
+    monkeypatch.setenv("XDG_CONFIG_HOME", value)
+
+    spec = resolve_adapter_spec("cursor")
+    assert spec is not None
+    local = detect_local_sources(spec, for_collection=True)
+    assert local.home_unavailable is (override == "relative")
+    expected = [legacy / "projects"]
+    if override != "relative":
+        expected.insert(
+            0, legacy / "chats" if override == "empty" else metadata.parents[2]
+        )
+    assert local.paths == tuple(expected)
+
+    (snapshot,) = _collect_snapshots("cursor", None, None)
+    (conversation,) = snapshot.conversations
+    assert conversation["id"] == f"cursor:{SESSION_ID}"
+    assert conversation["iterations"] == 2
+    assert conversation["normalization_version"] == 2
+    expected_models = {
+        "empty": ["legacy-model"],
+        "relative": [],
+    }
+    assert conversation["models"] == expected_models.get(override, ["claude-4-sonnet"])
+    assert snapshot.duplicate_conversations == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())

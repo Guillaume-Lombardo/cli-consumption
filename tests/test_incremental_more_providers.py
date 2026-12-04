@@ -84,7 +84,7 @@ def _copilot_chain(home: Path, extra: bool) -> Path:
 
 
 def _grok(home: Path, extra: bool) -> Path:
-    return grok_session(home, extra=extra)
+    return grok_session(home, extra=extra, interjections=True)
 
 
 def _kimi_wire(home: Path, extra: bool) -> Path:

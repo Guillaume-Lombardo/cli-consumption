@@ -44,6 +44,18 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   usage, turns, and tools produced after the import. The imported history is still
   excluded, so the original session is never counted twice. Kimi normalization
   version 3 refreshes stored copies. Forks of imported sessions remain excluded.
+
+- Exclude copied Kilo Code fork history from usage and turn counts while keeping
+  the original session ID and any new activity in the fork.
+
+- Ignore Grok Build interjection chunks when reconstructing user turns.
+
+- Count visible Goose prompts consisting only of a document as user turns.
+
+- Pair Cursor CLI chat metadata discovered under `XDG_CONFIG_HOME` with transcripts
+  from the independent data directory, even when the chat store has a nested
+  directory named `projects`.
+
 - Discover Pi journals in Pi's workspace directories so Codex rollouts and
   unrelated session directories no longer generate Pi malformed-record warnings.
 

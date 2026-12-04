@@ -32,7 +32,7 @@ from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.adapters.continue_cli import ContinueAdapter
 from cli_consumption.adapters.copilot import CopilotAdapter
 from cli_consumption.adapters.crush import CrushAdapter
-from cli_consumption.adapters.cursor import CursorAdapter
+from cli_consumption.adapters.cursor import CHAT_STORE_GLOB, CursorAdapter
 from cli_consumption.adapters.gemini import GeminiAdapter
 from cli_consumption.adapters.goose import GooseAdapter
 from cli_consumption.adapters.grok import GrokAdapter
@@ -327,6 +327,7 @@ ADAPTER_SPECS = (
         CursorAdapter,
         ".cursor",
         ("chats", "projects/*/agent-transcripts"),
+        normalization_version=2,
         documented_source="~/.cursor/",
         local_homes=(
             SourceHome(
@@ -335,7 +336,7 @@ ADAPTER_SPECS = (
                     HomeOverride("CURSOR_CONFIG_DIR", "chats"),
                     HomeOverride("XDG_CONFIG_HOME", "cursor/chats"),
                 ),
-                (".",),
+                (CHAT_STORE_GLOB,),
             ),
             SourceHome(
                 ".cursor/projects",
@@ -373,6 +374,7 @@ ADAPTER_SPECS = (
         GooseAdapter,
         ".local/share/goose/sessions",
         ("sessions.db",),
+        normalization_version=2,
         documented_source="~/.local/share/goose/sessions/sessions.db",
         home_overrides=(
             HomeOverride("GOOSE_PATH_ROOT", "data/sessions"),
@@ -392,6 +394,7 @@ ADAPTER_SPECS = (
         GrokAdapter,
         ".grok",
         ("sessions/*/*/summary.json",),
+        normalization_version=2,
         documented_source="~/.grok/sessions/",
         home_overrides=(HomeOverride("GROK_HOME"),),
         token_semantics="additive",
@@ -453,6 +456,7 @@ ADAPTER_SPECS = (
         KiloAdapter,
         ".local/share/kilo",
         ("kilo.db",),
+        normalization_version=2,
         documented_source="~/.local/share/kilo/kilo.db",
         home_overrides=(HomeOverride("XDG_DATA_HOME", "kilo"),),
         token_semantics="additive",

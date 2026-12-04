@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 from storage_helpers import read_table
+from typer.testing import CliRunner
 
+from cli_consumption import cli
 from cli_consumption.adapters.kilo import KiloAdapter
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.exporting import export_csv
@@ -290,3 +293,164 @@ def test_privacy_canary_is_absent_from_storage_and_exports(tmp_path: Path) -> No
         assert CANARY not in dashboard.read_text()
     finally:
         engine.dispose()
+
+
+def _message_id(timestamp: int, sequence: int) -> str:
+    encoded = (timestamp * 4096 + sequence) & ((1 << 48) - 1)
+    return f"msg_{encoded:012x}{'A' * 14}"
+
+
+def _fork(
+    connection: sqlite3.Connection,
+    source: str,
+    target: str,
+    timestamp: int,
+    *,
+    message_count: int,
+) -> dict[str, str]:
+    connection.execute(
+        "INSERT INTO session VALUES (?, '/srv/work/acme/service', ?, NULL, ?, ?)",
+        (target, CANARY, timestamp, timestamp),
+    )
+    messages = connection.execute(
+        "SELECT id, time_created, data FROM message WHERE session_id = ? "
+        "ORDER BY time_created, id LIMIT ?",
+        (source, message_count),
+    ).fetchall()
+    ids = {
+        old: _message_id(timestamp, sequence)
+        for sequence, (old, _, _) in enumerate(messages, 1)
+    }
+    for old, created_at, raw in messages:
+        data = json.loads(raw)
+        if data["role"] == "assistant":
+            data["parentID"] = ids.get(data["parentID"], data["parentID"])
+            data["cost"] = 0
+        connection.execute(
+            "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+            (ids[old], target, created_at, timestamp, json.dumps(data)),
+        )
+        for sequence, (part,) in enumerate(
+            connection.execute(
+                "SELECT data FROM part WHERE message_id = ? ORDER BY id", (old,)
+            ),
+            1,
+        ):
+            connection.execute(
+                "INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    f"prt_{ids[old][4:16]}{sequence:014d}",
+                    ids[old],
+                    target,
+                    timestamp,
+                    timestamp,
+                    part,
+                ),
+            )
+    return ids
+
+
+def _new_call(
+    connection: sqlite3.Connection, session_id: str, parent: str, created: int
+) -> None:
+    data = {
+        "role": "assistant",
+        "parentID": parent,
+        "providerID": "anthropic",
+        "modelID": "claude-sonnet-4-6",
+        "cost": 0,
+        "time": {"created": created, "completed": created + 1},
+        "tokens": {"input": 9, "output": 1},
+    }
+    connection.execute(
+        "INSERT INTO message VALUES (?, ?, ?, ?, ?)",
+        (_message_id(created, 1), session_id, created, created, json.dumps(data)),
+    )
+
+
+def test_truncated_forks_and_forks_of_forks_only_count_new_history(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    home = tmp_path / "kilo"
+    path = database(home)
+    source = [("laptop", home)]
+    original = KiloAdapter().collect(source)
+    fork_time = 1_777_114_820_000
+    with closing(sqlite3.connect(path)) as connection, connection:
+        # Fork just after a user message. A new run can reply to the copied prompt.
+        first = _fork(connection, "ses_test", "ses_fork", fork_time, message_count=3)
+        _new_call(connection, "ses_fork", first["msg_user_2"], fork_time + 2)
+        nested_time = fork_time + 1_000
+        # The second fork copies both generations of history, including the new call.
+        child = _fork(
+            connection, "ses_fork", "ses_nested", nested_time, message_count=4
+        )
+        own_prompt = _message_id(nested_time + 1, 1)
+        connection.execute(
+            "INSERT INTO message VALUES (?, 'ses_nested', ?, ?, ?)",
+            (
+                own_prompt,
+                nested_time + 1,
+                nested_time + 1,
+                json.dumps({"role": "user", "system": CANARY}),
+            ),
+        )
+        _new_call(connection, "ses_nested", own_prompt, nested_time + 2)
+
+    snapshot = KiloAdapter().collect(source)
+    conversations = {row["id"]: row for row in snapshot.conversations}
+    assert conversations["kilo:ses_test"] == original.conversations[0]
+    assert conversations["kilo:ses_fork"]["iterations"] == 0
+    assert conversations["kilo:ses_nested"]["iterations"] == 1
+    assert conversations["kilo:ses_fork"]["total_tokens"] == 10
+    assert conversations["kilo:ses_nested"]["total_tokens"] == 10
+    assert snapshot.tool_calls == original.tool_calls
+    assert snapshot.compaction_events == original.compaction_events
+    assert [turn["external_id"] for turn in snapshot.turns[:1]] == [own_prompt]
+    assert not {turn["external_id"] for turn in snapshot.turns} & set(child.values())
+    [fork_call] = [
+        call
+        for call in snapshot.model_calls
+        if call["conversation_id"] == "kilo:ses_fork"
+    ]
+    assert fork_call["turn_id"] is None
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+    stored = []
+    for mode in ("--incremental", "--no-incremental"):
+        destination = tmp_path / f"{mode}.sqlite"
+        args = [
+            "collect",
+            "--provider",
+            "kilo",
+            "--source",
+            f"laptop={home}",
+            "--database",
+            str(destination),
+            "--json",
+            mode,
+        ]
+        for count in (3, 0):
+            result = CliRunner().invoke(cli.app, args)
+            assert result.exit_code == 0, result.output
+            assert CANARY not in result.output
+            [ingestion] = json.loads(result.stdout)["ingestions"]
+            assert ingestion["written"] == count
+
+        engine = create_database_engine(destination)
+        try:
+            rows = {
+                name: read_table(engine, name)
+                for name in TABLES
+                if name != "ingestion_runs"
+            }
+            assert all(
+                row["normalization_version"] == 2 for row in rows["conversations"]
+            )
+            assert CANARY not in json.dumps(rows)
+            stored.append(rows)
+        finally:
+            engine.dispose()
+    assert stored[0] == stored[1]
+    assert CANARY not in caplog.text

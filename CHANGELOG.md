@@ -116,7 +116,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   history"; offline, an open end stops at the export's end and shows no comparison.
   Long row labels wrap instead of widening tables. The context pressure gauge keeps
   its track and p95 tick in forced colours, and a token share is never written as
-  0% or 100% while another counter is non-zero. Activity and Cohorts span the full width by default, and
+  0% or 100% while another counter is non-zero. Token counts outside the detail
+  tables read compactly in three significant digits ("4.56M", "124k"), with the
+  exact count in their title and accessible text. Activity and Cohorts span the full width by default, and
   narrow screens get conversation cards and sideways-scrolling tables. After a
   failed reload, the persistent dashboard no longer shows, explores or exports a
   selection that the filters no longer describe. `npm run check:contrast` measures

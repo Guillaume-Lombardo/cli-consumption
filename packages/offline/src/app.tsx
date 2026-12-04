@@ -21,6 +21,7 @@ import {
   formatPeriod,
   formatTimestamp,
   plottedSpan,
+  formatTokenCount,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
@@ -36,6 +37,7 @@ import {
   Section,
   ThemeGlyph,
   tokenTrend,
+  tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -63,13 +65,6 @@ const number = (value: number | null | undefined) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? "—"
     : Intl.NumberFormat("en").format(Math.round(value));
-const short = (value: number | null | undefined) =>
-  value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : Intl.NumberFormat("en", {
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(value);
 
 function group<T>(
   rows: readonly T[],
@@ -137,7 +132,7 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{short(row.tokensP50)}</td>
+                  <td>{formatTokenCount(row.tokensP50)}</td>
                   <td>{row.toolsPerTurn.toFixed(1)}</td>
                   <td>{formatPercent(row.pressureP95)}</td>
                   <td>{formatPercent(row.abortRate)}</td>
@@ -369,7 +364,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
     ),
     models: (
       <Section title="Models" note="tokens · est. cost">
-        <Bars rows={catalog.rankings.models} value={short} />
+        <Bars
+          rows={catalog.rankings.models}
+          value={formatTokenCount}
+          exact={tokensExact}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["model"]}
@@ -498,7 +497,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                   <td>{conversation.project}</td>
                   <td>{conversation.models.join(", ") || "Unknown"}</td>
                   <td className="num">{number(conversation.turns)}</td>
-                  <td className="num">{short(conversation.total_tokens)}</td>
+                  <td className="num">{formatTokenCount(conversation.total_tokens)}</td>
                   <td className="num">
                     {formatConversationCost(conversation, currency)}
                   </td>
@@ -526,7 +525,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             provider: conversation.provider,
             selected: conversation.key === selectedConversation,
             started: started(conversation.startedAt),
-            tokens: short(conversation.total_tokens),
+            tokens: formatTokenCount(conversation.total_tokens),
             turns: number(conversation.turns),
           }))}
           onInspect={(id) => setSelectedConversation(Number(id))}

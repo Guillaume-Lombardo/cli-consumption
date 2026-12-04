@@ -27,8 +27,10 @@ import {
   formatCostSummary,
   formatDay,
   formatDuration,
+  formatExactCount,
   formatInsightRatio,
   formatPercent,
+  formatTokenCount,
   INSIGHTS_LABEL,
   isUnavailable,
   MONTH_ABBREVIATIONS,
@@ -440,11 +442,19 @@ export function ActivityCatalog({
         <div className="catalog-rankings">
           <div>
             <h3>Provider ranking</h3>
-            <Bars rows={catalog.rankings.providers} />
+            <Bars
+              rows={catalog.rankings.providers}
+              value={formatTokenCount}
+              exact={tokensExact}
+            />
           </div>
           <div>
             <h3>Project ranking</h3>
-            <Bars rows={catalog.rankings.projects} />
+            <Bars
+              rows={catalog.rankings.projects}
+              value={formatTokenCount}
+              exact={tokensExact}
+            />
           </div>
         </div>
       </div>
@@ -472,7 +482,7 @@ export function ActivityCatalog({
             </label>
             <TrendColumns
               emptyText="No timestamped token calls in this selection."
-              format={compactCount}
+              format={formatTokenCount}
               label={
                 effectiveBreakdown === "overall"
                   ? "Tokens"
@@ -654,7 +664,7 @@ function TokenComposition({
               {sectors}
             </svg>
             <p aria-hidden="true" title={`${sum.toLocaleString("en")} tokens`}>
-              <b>{compactCount(sum)}</b>
+              <b>{formatTokenCount(sum)}</b>
               <span>tokens</span>
             </p>
           </div>
@@ -663,7 +673,7 @@ function TokenComposition({
               <li key={label}>
                 <i className={`token-segment-${index}`} aria-hidden="true" />
                 <span className="token-label">{label}</span>
-                <b>{value.toLocaleString("en")}</b>
+                <TokenCount value={value} />
                 <span className="token-share">{percent(value, index)}</span>
               </li>
             ))}
@@ -677,7 +687,7 @@ function TokenComposition({
               <li key={label}>
                 <i className={`token-segment-${index}`} aria-hidden="true" />
                 <span className="token-label">{label}</span>
-                <b>{value.toLocaleString("en")}</b>
+                <TokenCount value={value} />
               </li>
             ))}
           </ul>
@@ -861,6 +871,7 @@ export function Delta({ change, label }: { change: PeriodChange; label?: string 
 export function Metric({
   delta,
   deltaLabel,
+  exact,
   help,
   label,
   reserveDelta = false,
@@ -876,6 +887,8 @@ export function Metric({
   reserveDelta?: boolean;
   title?: string;
   value: string;
+  /** The full value behind a compact one: the figure's title and accessible text. */
+  exact?: string;
   variant?: "hero" | "key" | "readout";
 }) {
   return (
@@ -885,7 +898,14 @@ export function Metric({
       title={title}
     >
       <span>{label}</span>
-      <strong>{value}</strong>
+      {exact && exact !== value ? (
+        <strong title={exact}>
+          <span aria-hidden="true">{value}</span>
+          <span className="sr-only">{exact}</span>
+        </strong>
+      ) : (
+        <strong>{value}</strong>
+      )}
       {delta ? (
         <Delta change={delta} label={deltaLabel} />
       ) : reserveDelta ? (
@@ -961,12 +981,26 @@ const exactCount = (value: number | null | undefined) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? "—"
     : Intl.NumberFormat("en").format(Math.round(value));
-const compactCount = (value: number | null | undefined) =>
-  value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(
-        value,
-      );
+/** An exact token count with its unit, for titles and accessible names. */
+export const tokensExact = (count: number) => `${formatExactCount(count)} tokens`;
+const maybeTokensExact = (count: number | null | undefined) =>
+  count === null || count === undefined || !Number.isFinite(count)
+    ? undefined
+    : tokensExact(count);
+
+/**
+ * A token count written compactly (4.56M) with its exact value as its title and
+ * accessible text, so a reader and a screen reader both get the full number.
+ */
+export function TokenCount({ value }: { value: number }) {
+  const exact = formatExactCount(value);
+  return (
+    <b title={tokensExact(value)}>
+      <span aria-hidden="true">{formatTokenCount(value)}</span>
+      <span className="sr-only">{exact}</span>
+    </b>
+  );
+}
 
 /**
  * Where the drawn token charts start. Without a selected start the catalog spans
@@ -1082,7 +1116,8 @@ export function HeadlineMetrics({
           help={tokensHelp}
           reserveDelta={reserveChanges}
           label="Total tokens"
-          value={exactCount(values.tokens)}
+          exact={maybeTokensExact(values.tokens)}
+          value={formatTokenCount(values.tokens)}
           variant="hero"
         />
       }
@@ -1133,7 +1168,8 @@ export function HeadlineMetrics({
           <Metric
             label="Median tokens / turn"
             title={tokensPerTurnTitle}
-            value={compactCount(values.tokensPerTurn)}
+            exact={maybeTokensExact(values.tokensPerTurn)}
+            value={formatTokenCount(values.tokensPerTurn)}
             variant="readout"
           />
           <Metric
@@ -1153,7 +1189,8 @@ export function HeadlineMetrics({
           />
           <Metric
             label="Daily token peak"
-            value={compactCount(values.dailyPeakTokens)}
+            exact={maybeTokensExact(values.dailyPeakTokens)}
+            value={formatTokenCount(values.dailyPeakTokens)}
             variant="readout"
           />
           <Metric
@@ -1176,7 +1213,7 @@ export function HeadlineMetrics({
       trend={
         <TrendColumns
           emptyText="No timestamped token calls in this selection; totals only."
-          format={compactCount}
+          format={formatTokenCount}
           label="Tokens"
           note={trendNote}
           points={trend}
@@ -1394,7 +1431,7 @@ function TrendPlot({
       <div
         className="trend-plot"
         role="img"
-        aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${lastDay}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
+        aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${lastDay}; peak ${formatExactCount(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
         style={{ "--trend-count": buckets.length } as CSSProperties}
       >
         {shape === "line" ? (
@@ -1562,21 +1599,26 @@ export function TrendColumns({
 export function Bars({
   rows,
   value = (count) => Intl.NumberFormat("en").format(count),
+  exact = value,
 }: {
   rows: Array<[string, number]>;
   value?: (count: number) => string;
+  /** The full value behind a compact one: each bar's title and accessible name. */
+  exact?: (count: number) => string;
 }) {
   const maximum = Math.max(...rows.map((row) => row[1]), 1);
   if (!rows.length) return <p className="empty">No matching measurements.</p>;
   return (
     <ul className="bars">
       {rows.slice(0, 10).map(([label, count]) => (
-        <li className="bar" key={label} aria-label={`${label}: ${value(count)}`}>
+        <li className="bar" key={label} aria-label={`${label}: ${exact(count)}`}>
           <span title={label}>{label}</span>
           <div className="track" aria-hidden="true">
             <div className="fill" style={{ width: `${(100 * count) / maximum}%` }} />
           </div>
-          <b>{value(count)}</b>
+          <b title={exact(count) === value(count) ? undefined : exact(count)}>
+            {value(count)}
+          </b>
         </li>
       ))}
     </ul>

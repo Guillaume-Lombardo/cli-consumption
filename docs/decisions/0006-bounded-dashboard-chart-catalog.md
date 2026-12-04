@@ -67,6 +67,12 @@ written beside its mark, and each chart has a table or text alternative:
   from the filled height, the legend, the cell label and the daily table, while the
   outline separates an active day from a zero day at 3:1 or more.
 
+Token counts in the headline, readouts, chart labels, legends, rankings and explorer
+cards read in three significant digits with a unit through the shared
+`formatTokenCount` (950, 124k, 4.56M, 3.41B; a value rounding to 1000 of a unit moves
+to the next, so 999,950 reads 1.00M). The exact count stays in the figure's title and
+accessible text, and the detail tables keep exact values.
+
 `npm run check:contrast` measures every mark colour against its surface at 3:1 and
 every text pair at 4.5:1 in both themes.
 

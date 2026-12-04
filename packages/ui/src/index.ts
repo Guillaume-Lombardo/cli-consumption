@@ -103,6 +103,38 @@ export const INSIGHTS_LABEL =
 export const SIGNAL_RULE =
   "A signal the adapter reports counts 0 when none occurred; n/a means it is not reported, or a rate has nothing to divide.";
 
+const TOKEN_UNITS = ["k", "M", "B", "T"] as const;
+
+/**
+ * A token count in three significant digits and a unit: 950, 1.23k, 124k, 4.56M,
+ * 3.41B. A value that rounds up to 1000 of a unit moves to the next one (999,950
+ * reads 1.00M, not 1000k). Missing or non-finite values read "—".
+ */
+export function formatTokenCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const sign = value < 0 ? "-" : "";
+  const whole = Math.round(Math.abs(value));
+  if (whole < 1000) return `${sign}${whole}`;
+  // Round to three significant digits on integers first, so a boundary such as
+  // 999,500 never depends on a binary fraction.
+  let exponent = Math.floor(Math.log10(whole));
+  if (10 ** exponent > whole) exponent -= 1;
+  else if (10 ** (exponent + 1) <= whole) exponent += 1;
+  const step = 10 ** (exponent - 2);
+  const rounded = Math.round(whole / step) * step;
+  if (rounded >= 10 ** (exponent + 1)) exponent += 1;
+  const unit = Math.min(Math.floor(exponent / 3), TOKEN_UNITS.length);
+  const digits = Math.max(0, 2 - (exponent - 3 * unit));
+  return `${sign}${(rounded / 1000 ** unit).toFixed(digits)}${TOKEN_UNITS[unit - 1]}`;
+}
+
+/** The exact count behind a compact one, for its title and accessible name. */
+export function formatExactCount(value: number | null | undefined): string {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? "—"
+    : Intl.NumberFormat("en").format(Math.round(value));
+}
+
 /** Format an insight fraction as a percentage; null is unavailable, never zero. */
 export function formatInsightRatio(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)

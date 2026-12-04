@@ -23,6 +23,7 @@ import {
   formatPeriod,
   formatTimestamp,
   plottedSpan,
+  formatTokenCount,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
@@ -38,6 +39,7 @@ import {
   Section,
   ThemeGlyph,
   tokenTrend,
+  tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import {
@@ -110,14 +112,6 @@ const ERROR_MESSAGES: Record<string, string> = {
 function messageFor(error: unknown): string {
   const code = error instanceof Error ? error.message : "reporting_unavailable";
   return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.reporting_unavailable;
-}
-
-function short(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
 }
 
 function number(value: number | null | undefined): string {
@@ -481,7 +475,11 @@ function MetricsView({
     ),
     models: (
       <Section title="Models" note="tokens · est. cost">
-        <Bars rows={catalog.rankings.models} value={short} />
+        <Bars
+          rows={catalog.rankings.models}
+          value={formatTokenCount}
+          exact={tokensExact}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["model"]}
@@ -640,7 +638,7 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{short(row.tokensP50)}</td>
+                  <td>{formatTokenCount(row.tokensP50)}</td>
                   <td>{formatPercent(row.abortRate)}</td>
                 </tr>
               ))}
@@ -789,7 +787,9 @@ function ConversationExplorer({
                     <td>{conversation.project}</td>
                     <td>{conversation.models.join(", ") || "Unknown"}</td>
                     <td className="num">{number(conversation.turns)}</td>
-                    <td className="num">{short(conversation.total_tokens)}</td>
+                    <td className="num">
+                      {formatTokenCount(conversation.total_tokens)}
+                    </td>
                     <td className="num">
                       {formatConversationCost(conversation, currency)}
                     </td>
@@ -819,7 +819,7 @@ function ConversationExplorer({
               provider: conversation.provider,
               selected: selected === conversation.conversationRef,
               started: started(conversation.startedAt),
-              tokens: short(conversation.total_tokens),
+              tokens: formatTokenCount(conversation.total_tokens),
               turns: number(conversation.turns),
             }))}
             onInspect={(id) => {

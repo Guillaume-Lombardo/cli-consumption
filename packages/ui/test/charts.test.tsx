@@ -60,23 +60,28 @@ describe("token mix ring", () => {
     expect(ring).toHaveAccessibleName(
       "Provider-reported token composition, 162,200 tokens: Input 47,000 (29%), Cache 93,000 (57%), Output 17,300 (11%), Reasoning 4,900 (3%)",
     );
-    expect(ring.querySelector("p")).toHaveTextContent("162.2Ktokens");
+    expect(ring.querySelector("p")).toHaveTextContent("162ktokens");
     expect(ring.querySelector("p")).toHaveAttribute("title", "162,200 tokens");
     expect(ring.querySelectorAll("path.mix-sector")).toHaveLength(4);
     const shares = [...container.querySelectorAll(".token-legend .token-share")].map(
       (node) => Number.parseInt(node.textContent ?? "", 10),
     );
     expect(shares.reduce((sum, value) => sum + value, 0)).toBe(100);
+    // Counts read compactly; the exact count is the title and the accessible text.
+    const legend = [...container.querySelectorAll(".token-legend li")];
     expect(
-      [...container.querySelectorAll(".token-legend li")].map(
-        (node) => node.textContent,
+      legend.map(
+        (node) =>
+          `${node.querySelector(".token-label")?.textContent} ${node.querySelector("b > [aria-hidden]")?.textContent} ${node.querySelector(".token-share")?.textContent}`,
       ),
     ).toEqual([
-      "Input47,00029%",
-      "Cache93,00057%",
-      "Output17,30011%",
-      "Reasoning4,9003%",
+      "Input 47.0k 29%",
+      "Cache 93.0k 57%",
+      "Output 17.3k 11%",
+      "Reasoning 4.90k 3%",
     ]);
+    expect(legend[1]?.querySelector("b")).toHaveAttribute("title", "93,000 tokens");
+    expect(legend[1]?.querySelector("b .sr-only")).toHaveTextContent("93,000");
   });
 
   it("draws no sector for an empty part and keeps every count in the legend", () => {
@@ -125,6 +130,32 @@ describe("token mix ring", () => {
     expect(wholePercentages([1, 999_999]).reduce((sum, value) => sum + value)).toBe(
       100,
     );
+  });
+});
+
+describe("token rankings", () => {
+  it("writes token rankings compactly and keeps the exact count accessible", () => {
+    const { container } = render(
+      createElement(ActivityCatalog, {
+        catalog: {
+          ...catalog,
+          rankings: {
+            ...catalog.rankings,
+            providers: [
+              ["codex", 4_560_000],
+              ["claude", 950],
+            ],
+          },
+        },
+      }),
+    );
+    const bars = [...container.querySelectorAll(".catalog-rankings .bar")];
+    expect(bars.map((bar) => bar.querySelector("b")?.textContent)).toEqual([
+      "4.56M",
+      "950",
+    ]);
+    expect(bars[0]).toHaveAttribute("aria-label", "codex: 4,560,000 tokens");
+    expect(bars[0]?.querySelector("b")).toHaveAttribute("title", "4,560,000 tokens");
   });
 });
 

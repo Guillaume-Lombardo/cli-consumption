@@ -811,12 +811,12 @@ uv run cli-consumption report insights --route-from claude-sonnet-4-5 \
 ```
 
 `report insights` derives optimization indicators from the stored, content-free usage
-metadata, and the dashboard shows the same indicators in its **Usage insights**
+metadata, and the dashboard shows the shared indicators in its **Usage insights**
 widget. They are correlations, not a measure of quality, productivity, or billing: a
 high abort rate or a low cache rate can have many causes, and nothing here reads
-prompts, responses, tool arguments, or results. Nothing is stored; every value is
-computed at read time over the same selection the dashboard uses, so the terminal,
-JSON, and dashboard agree for the same selection. The terminal computes the values
+prompts, responses, tool arguments, or results. The reports compute every indicator
+at read time from stored metadata. The shared dashboard, terminal, and JSON
+indicators use the same selection. The terminal computes the values
 with SQL aggregates; tests check them against the dataset calculation on SQLite and
 PostgreSQL, and a cross-test checks the Python and TypeScript dataset calculations
 against one fixture.
@@ -841,6 +841,27 @@ the aggregate count fields with an empty `providers` list.
 Coverage for context pressure and repeated tool runs still depends on whether the
 provider has stored context samples or turn-attached tool calls in any period,
 project, or machine. Share-safe output disables repeated tool runs.
+
+Detailed `report insights` shows reported terminal tool failures for the
+qualified OpenCode 2.x SQLite projection. It uses failed calls divided by
+calls with a known terminal outcome, with separate completed, failed, and
+unknown counts by projection format. `sqlite-v2-both` counts a call found
+in both inline and separate parts within the same copy once. When equivalent
+copies contribute evidence, coverage retains one of their observed sources.
+`sqlite-v1`, older stored calls
+(`unknown`), and unsupported providers contribute only to the unknown count.
+The terminal shows `n/a` and JSON returns `null` for an empty denominator.
+When both known and unknown outcomes are present, the label marks the rate as a
+**measured subset**.
+The measurement describes observed tool execution and is unrelated to quality
+or productivity. A terminal tool error can include an interruption or denial.
+
+`POST /api/v1/reporting/tool-outcomes` requires a configured bearer token with
+database-wide `read` access, including on localhost. An export token also has
+`read` access. Requests without a recognized bearer token return HTTP 401.
+The route accepts the same version, window, filters, and profile as the dashboard
+query. Detailed responses carry the CLI JSON aggregate under `tool_outcomes`.
+Share-safe responses, dashboard datasets, standalone HTML and CSV omit it.
 
 `meta.usageSignalCapabilities` lists the selected canonical providers that declare
 each of the five adapter signals. Version 1 datasets also carry combined coverage

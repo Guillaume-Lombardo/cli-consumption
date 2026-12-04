@@ -17,6 +17,16 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Model identifiers and token counters emitted by the provider, including the
   provider-reported one-hour subset of a model call's cache-write input tokens
 - Tool names and aggregate call counts
+- Reported terminal tool outcomes and fixed projection-format coverage from
+  qualified OpenCode SQLite input. Normalized databases and snapshot transfers
+  carry only `completed`, `failed` or an unknown value, with bounded format
+  labels. Raw tool call IDs correlate parts within a message and contribute to
+  the existing conversation deduplication hash. No raw ID or per-call digest
+  is stored. Tool arguments, results and error text are discarded. Detailed
+  CLI and authorized API output exposes aggregate counts and rates, which
+  can reveal operational activity. Share-safe reports, dashboard datasets,
+  standalone HTML and CSV omit these fields. Retention deletes the outcome
+  with its call.
 - Whitelisted work-item categories, normalized technical status, and timing
 - Model input-to-context-window samples and bounded provider configuration labels
 - Timestamped compaction counts without replacement content or window identifiers
@@ -190,7 +200,7 @@ from the database, but a holder of the repository can match it to the commit. Ho
 truncation keeps daily activity visible while hiding exact commit times.
 
 The counters travel in signed snapshot files, sync requests, and `upload-db`
-extraction as schema-7 `git_commits` records. CSV exports, dashboards, and the reporting
+extraction as `git_commits` records. CSV exports, dashboards, and the reporting
 API omit them. `report git` shows them per project and local day next to the usage
 of the same projects. Collection output adds only the number of repositories read and
 commits found, per-code skip counts (such as `git_repository_untrusted` or
@@ -488,12 +498,16 @@ productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
 version 1 and contains only project labels, local days, commit, line, file, and
 conversation counts, token totals, estimated costs, and their ratios.
 
-`report insights` and the dashboard's Usage insights widget add only derived counts,
-token sums, and ratios computed at read time from fields the dashboard dataset already
-carries: provider names, model and project labels (or their share-safe aliases) in the
-bounded cache breakdowns, UTC week start dates, and, for the routing what-if, the two
-model names given on the command line, call counts, and estimated amounts. Nothing is
-stored and no migration is involved. Dashboard datasets gain one metadata field,
+`report insights` and the dashboard's Usage insights widget compute shared counts,
+token sums, and ratios at read time from the dashboard dataset fields. The fields
+include provider names, model and project labels (or share-safe aliases) in bounded
+cache breakdowns, and UTC week start dates. The terminal's routing what-if also uses
+the two model names supplied on the command line, call counts, and estimated amounts.
+Detailed terminal insights and the read-scoped tool outcomes API derive aggregate
+counts, projection coverage, and a failure rate from `tool_calls.outcome` and
+`tool_calls.outcome_source`, added by migration 0017 as described in
+[Allowed data](#allowed-data). Share-safe reports, dashboard datasets, standalone
+HTML, and CSV omit these outcomes and coverage. Dashboard datasets carry
 `meta.insightSignals`, that lists, per signal, which providers already present in the
 selection record it anywhere in the database; it carries provider names only, never
 counts, periods, projects, machines, or providers outside the selection, and, in

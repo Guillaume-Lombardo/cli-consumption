@@ -296,6 +296,27 @@ the collector first for remote ingestion. Schemas 1 through 3 are still accepted
 with an omitted version field, and their conversations compete as unknown versions.
 Reporting, CSV, and dashboards exclude this operational field.
 
+### Reported tool outcomes
+
+SQLite and PostgreSQL revision `0017` adds nullable `outcome` and
+`outcome_source` columns to each existing tool call. A known outcome is
+`completed` or `failed`. Provenance is a fixed SQLite projection format
+label. A conflicting observation is stored as `unknown`, so replaying a
+single copy at the same rank cannot turn a conflict into a known outcome.
+Existing rows get null values. Conversation replacement and
+retention include these columns through the existing tool-call children.
+OpenCode normalization version 3 lets recollection replace older copies
+with the same event count while preserving conversation IDs.
+
+Snapshot schema 8 carries these fields across signed files, database transfers
+and sync. Schemas 1 through 7 still require both fields to be absent. Upgrade
+the collector before clients and stop local database writers during upgrade.
+Downgrading to `0016` discards both columns and preserves existing invocations.
+After upgrading again, recollection can restore observations from an equivalent
+copy with matching normalized calls.
+Detailed CLI and read-scoped API reporting share one SQL aggregate. CSV and
+dashboard contracts retain their existing fields.
+
 Remote idempotency receipts are internal, provider-neutral rows mapping a canonical
 client UUIDv4 to one completed ingestion run. Receipt insertion shares the ingestion
 transaction and its primary key serializes concurrent replays on SQLite and
@@ -676,7 +697,7 @@ The statusline attempts the write only against an existing local SQLite database
 after flushing output and with SQLite lock waits disabled. An elapsed-time check
 skips or rolls back an expired write before commit. The deadline cannot interrupt
 filesystem calls already in progress. The block report reads these observations
-independently of conversation activity. Export and sync use snapshot schema 7 and
+independently of conversation activity. Snapshot transfer and sync
 exclude the local table.
 
 Upgrade the package and migrate an existing database before enabling recording.

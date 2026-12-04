@@ -138,13 +138,14 @@ class InsightsReport:
 def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
     """Compute every indicator from one coherent database snapshot.
 
-    The indicators equal ``compute_insights`` of the dashboard dataset for the same
-    window and filters, but come from SQL aggregates, so memory follows the number
+    Shared indicators equal ``compute_insights`` of the dashboard dataset for the
+    same window and filters, but come from SQL aggregates, so memory follows the number
     of selected conversations rather than records and the dashboard's record and
     selected-value limits do not apply. The identifier and label index keeps the
     dashboard's 128 MiB budget.
     """
     from cli_consumption.insights_sql import sql_insights
+    from cli_consumption.tool_outcomes import tool_outcome_report
 
     prices = query.pricing or bundled_pricing()
     initialize_database(engine)
@@ -178,6 +179,10 @@ def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
             models=models,
             projects=projects,
         )
+        if not query.share_safe:
+            indicators["tool_outcomes"] = tool_outcome_report(
+                connection, query.window, query.filters
+            )
 
     def label(mapping: dict[str, str], value: str, prefix: str) -> str:
         return mapping.get(value, f"{prefix}-unmapped") if query.share_safe else value
@@ -900,6 +905,24 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
         )
     )
     lines.extend(_wrapped(INSIGHTS_NOTICE, width))
+
+    if "tool_outcomes" in data:
+        outcomes = data["tool_outcomes"]
+        heading("Tool outcomes")
+        lines.extend(_wrapped(outcomes["label"], width))
+        item(
+            "Terminal failure rate",
+            f"{_percent(outcomes['rate'])} ({_count(outcomes['failed'])} of "
+            f"{_count(outcomes['known'])} known outcomes)",
+        )
+        item("Unknown outcomes", _count(outcomes["unknown"]))
+        for row in outcomes["coverage"]:
+            item(
+                row["source"],
+                f"{_count(row['completed'])} completed, "
+                f"{_count(row['failed'])} failed, "
+                f"{_count(row['unknown'])} unknown",
+            )
 
     cache = data["cache"]
     heading("Cache efficiency")

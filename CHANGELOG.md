@@ -8,6 +8,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Report terminal OpenCode 2.x tool outcomes in detailed CLI insights and through
+  the authorized reporting API. The failure rate uses calls with a known
+  terminal outcome and includes coverage by SQLite projection format.
+
 - Collect OpenHands Agent Canvas conversations from the local agent server
   store (`~/.openhands/agent-canvas/conversations/` or `OH_CONVERSATIONS_PATH`).
   Usage copied into a fork counts once in reports, even after the source is

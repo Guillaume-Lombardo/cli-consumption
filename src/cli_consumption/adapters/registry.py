@@ -68,7 +68,9 @@ TokenSemantics = Literal[
     "additive", "conversation-aggregate", "context-snapshot", "unavailable"
 ]
 # Signals the normalized adapter output can distinguish from an unreported value.
-UsageSignal = Literal["cache", "compaction", "aborts", "workItems", "delegation"]
+UsageSignal = Literal[
+    "cache", "compaction", "aborts", "workItems", "delegation", "toolOutcomes"
+]
 USAGE_SIGNALS: tuple[UsageSignal, ...] = get_args(UsageSignal)
 
 # Who owns a stored subagent relationship (ADR 0011): its provider/source-machine
@@ -563,8 +565,8 @@ ADAPTER_SPECS = (
         documented_source="~/.local/share/opencode/",
         home_overrides=(_OPENCODE_HOME,),
         token_semantics="additive",
-        normalization_version=2,
-        usage_signals=("cache", "compaction", "aborts"),
+        normalization_version=3,
+        usage_signals=("cache", "compaction", "aborts", "toolOutcomes"),
         qualification=_qualification(
             "opencode",
             "CLI 2.4.4 session_v2 and CLI 1.18.23 tables",

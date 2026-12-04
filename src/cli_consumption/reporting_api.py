@@ -59,7 +59,9 @@ from cli_consumption.reporting import (
     estimate_report,
     iter_report_rows,
     parse_export_window,
+    report_snapshot,
 )
+from cli_consumption.tool_outcomes import tool_outcome_report
 
 REPORTING_REQUEST_BYTES = 64 * 1024
 EXPORT_REQUEST_BYTES = 128 * 1024
@@ -443,6 +445,21 @@ class ReportingRuntime:
     def layout(self) -> DashboardLayoutState:
         return load_dashboard_layout_state(self.engine)
 
+    def tool_outcomes(self, query: DashboardQuery) -> dict[str, Any]:
+        if query.profile == "share-safe":
+            return {}
+        with (
+            self.report_slot(),
+            report_snapshot(
+                self.engine, timeout_seconds=REPORTING_TIMEOUT_SECONDS
+            ) as connection,
+        ):
+            return {
+                "tool_outcomes": tool_outcome_report(
+                    connection, query.window.window(), query.filters.filters()
+                )
+            }
+
     def save_layout(
         self, layout: DashboardLayoutV1, *, expected_revision: int
     ) -> DashboardLayoutState:
@@ -629,7 +646,7 @@ def install_reporting_routes(
     authorize_read: Callable[..., None],
     authorize_export: Callable[..., None],
     authorize_layout: Callable[..., None],
-    authorize_budgets: Callable[..., None],
+    authorize_private_read: Callable[..., None],
     budgets: BudgetConfig | None,
 ) -> ReportingRuntime:
     runtime = ReportingRuntime(engine)
@@ -660,7 +677,9 @@ def install_reporting_routes(
     def dashboard(query: DashboardQuery) -> Response:
         return _bounded_json(runtime.dashboard(query))
 
-    @app.get("/api/v1/reporting/budgets", dependencies=[Depends(authorize_budgets)])
+    @app.get(
+        "/api/v1/reporting/budgets", dependencies=[Depends(authorize_private_read)]
+    )
     def budget_summary(request: Request) -> Response:
         params = request.query_params.multi_items()
         if params == [("profile", "share-safe")]:
@@ -689,6 +708,13 @@ def install_reporting_routes(
                 "notice": BUDGET_NOTICE,
             }
         )
+
+    @app.post(
+        "/api/v1/reporting/tool-outcomes",
+        dependencies=[Depends(authorize_private_read)],
+    )
+    def tool_outcomes(query: DashboardQuery) -> Response:
+        return _bounded_json(runtime.tool_outcomes(query))
 
     @app.get(
         "/api/v1/reporting/layout",

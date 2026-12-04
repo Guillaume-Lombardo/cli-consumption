@@ -42,6 +42,11 @@ from cli_consumption.storage import (
     initialize_database,
 )
 
+# Terminal outcomes are available through the authorized aggregate only.
+_DASHBOARD_USAGE_SIGNALS = tuple(
+    signal for signal in USAGE_SIGNALS if signal != "toolOutcomes"
+)
+
 TOKEN_FIELDS = (
     "input_tokens",
     "cached_input_tokens",
@@ -543,7 +548,7 @@ def _insight_signals(
     )
     signals: dict[str, list[str]] = {
         signal: [spec.name for spec in specs if signal in spec.usage_signals]
-        for signal in USAGE_SIGNALS
+        for signal in _DASHBOARD_USAGE_SIGNALS
     }
 
     def observed(model: Any, *conditions: Any) -> list[str]:
@@ -869,7 +874,8 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
         # Version 1 consumers also read the combined coverage under insightSignals.
         metadata["insightSignals"] = context.insight_signals
         metadata["usageSignalCapabilities"] = {
-            signal: context.insight_signals[signal] for signal in USAGE_SIGNALS
+            signal: context.insight_signals[signal]
+            for signal in _DASHBOARD_USAGE_SIGNALS
         }
     if context.filters.models:
         # The SQL filter keeps whole conversations; the offline dashboard opens on

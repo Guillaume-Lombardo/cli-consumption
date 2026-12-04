@@ -21,7 +21,7 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 7
+CURRENT_SNAPSHOT_SCHEMA = 8
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
@@ -37,6 +37,11 @@ RATE_LIMIT_SAMPLE_SCHEMA = 6
 MAX_RATE_LIMIT_WINDOW_MINUTES = 366 * 24 * 60
 # Snapshot schema 7 adds optional per-commit git activity counters (ADR 0014).
 GIT_ACTIVITY_SCHEMA = 7
+TOOL_OUTCOME_SCHEMA = 8
+ToolOutcome = Literal["completed", "failed", "unknown"]
+ToolOutcomeSource = Literal[
+    "sqlite-v1", "sqlite-v2-inline", "sqlite-v2-part", "sqlite-v2-both"
+]
 MAX_GIT_LINES = 1_000_000_000
 MAX_GIT_FILES = 10_000_000
 GIT_FINGERPRINT_PATTERN = r"^[0-9a-f]{32}$"
@@ -208,6 +213,29 @@ class ToolCallRecord(StrictRecord):
     timestamp: Timestamp | None
     tool_name: Normalized512
     outer_tool_name: Normalized512
+    outcome: ToolOutcome | None = None
+    outcome_source: ToolOutcomeSource | None = None
+
+    @model_validator(mode="after")
+    def validate_outcome_source(self) -> ToolCallRecord:
+        if self.outcome is not None and self.outcome_source in (None, "sqlite-v1"):
+            raise ValueError("tool outcome requires a qualified source")
+        return self
+
+
+def merge_tool_outcome(
+    left: tuple[str | None, str | None], right: tuple[str | None, str | None]
+) -> tuple[str | None, str | None]:
+    """Combine equivalent copies of a call. Conflicting evidence stays unknown."""
+    if left[0] is None and right[0] is not None:
+        return right
+    if right[0] is None and left[0] is not None:
+        return left
+    source = max(
+        (left[1], right[1]),
+        key=lambda value: (value == "sqlite-v2-both", value or ""),
+    )
+    return (left[0] if left[0] == right[0] else "unknown", source)
 
 
 class WorkItemRecord(StrictRecord):
@@ -328,7 +356,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2, 3, 4, 5, 6, 7] = 1
+    schema_version: Literal[1, 2, 3, 4, 5, 6, 7, 8] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -402,6 +430,14 @@ class SnapshotPayload(StrictRecord):
         return self
 
     @model_validator(mode="after")
+    def validate_tool_outcome_provider(self) -> SnapshotPayload:
+        if self.provider != "opencode" and any(
+            call.outcome_source is not None for call in self.tool_calls
+        ):
+            raise ValueError("tool outcome source is unsupported for this provider")
+        return self
+
+    @model_validator(mode="after")
     def upgrade_legacy_schema(self) -> SnapshotPayload:
         """Keep older schemas strict, then represent them as the current schema.
 
@@ -434,6 +470,11 @@ class SnapshotPayload(StrictRecord):
             if (
                 self.schema_version < GIT_ACTIVITY_SCHEMA
                 and "git_commits" in self.model_fields_set
+            ):
+                raise ValueError("field requires a newer snapshot schema")
+            if self.schema_version < TOOL_OUTCOME_SCHEMA and any(
+                {"outcome", "outcome_source"} & record.model_fields_set
+                for record in self.tool_calls
             ):
                 raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA

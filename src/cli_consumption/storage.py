@@ -49,7 +49,12 @@ from cli_consumption.copy_rank import (
     copy_rank,
     latest_turn_rank,
 )
-from cli_consumption.models import Snapshot, SnapshotPayload, SnapshotValidationError
+from cli_consumption.models import (
+    Snapshot,
+    SnapshotPayload,
+    SnapshotValidationError,
+    merge_tool_outcome,
+)
 from cli_consumption.schema import upgrade_database
 from cli_consumption.statusline_quota import MAX_SPEND_PERCENT, QUOTA_TABLE
 from cli_consumption.timestamps import canonical_timestamp
@@ -161,6 +166,8 @@ class ToolCall(Base):
     timestamp: Mapped[str | None] = mapped_column(String(64), index=True)
     tool_name: Mapped[str] = mapped_column(String(512), index=True)
     outer_tool_name: Mapped[str] = mapped_column(String(512))
+    outcome: Mapped[str | None] = mapped_column(String(16))
+    outcome_source: Mapped[str | None] = mapped_column(String(32))
 
 
 class WorkItem(Base):
@@ -795,6 +802,12 @@ def ingest_snapshot(
                             existing.id,
                             calls_by_conversation.get(source_id, []),
                         )
+                        if snapshot.provider == "opencode":
+                            repaired_metadata |= _reconcile_tool_outcomes(
+                                session,
+                                existing.id,
+                                tools_by_conversation.get(source_id, []),
+                            )
                         if rate_limits and not session.scalar(
                             select(1)
                             .where(RateLimitSample.conversation_id == conversation_id)
@@ -1061,6 +1074,32 @@ def _fill_missing_dedup_keys(
                 .where(ModelCall.id == row.id, ModelCall.dedup_key.is_(None))
                 .values(dedup_key=key)
             )
+            changed = True
+    return changed
+
+
+def _reconcile_tool_outcomes(
+    session: Session, conversation_id: str, calls: list[dict[str, Any]]
+) -> bool:
+    if not any(call.get("outcome_source") is not None for call in calls):
+        return False
+    columns = ("id", "turn_id", "sequence", "timestamp", "tool_name", "outer_tool_name")
+    incoming = {tuple(call[key] for key in columns): call for call in calls}
+    stored = {
+        tuple(getattr(row, key) for key in columns): row
+        for row in session.scalars(
+            select(ToolCall).where(ToolCall.conversation_id == conversation_id)
+        )
+    }
+    if incoming.keys() != stored.keys():
+        return False
+    changed = False
+    for key, row in stored.items():
+        call = incoming[key]
+        previous = (row.outcome, row.outcome_source)
+        merged = merge_tool_outcome(previous, (call["outcome"], call["outcome_source"]))
+        if merged != previous:
+            row.outcome, row.outcome_source = merged
             changed = True
     return changed
 

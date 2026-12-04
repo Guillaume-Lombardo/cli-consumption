@@ -5,7 +5,17 @@
 Proposed for [G1L-903](https://linear.app/g1lom/issue/G1L-903/mesurer-les-reprises-et-la-reussite-au-premier-essai-sans-contenu),
 following the usage indicators from G1L-668.
 
-## Current behavior
+## Implementation note
+
+[G1L-915 / PR #138](https://github.com/Guillaume-Lombardo/cli-consumption/pull/138)
+qualified terminal tool outcomes for the OpenCode 2.x SQLite projection and
+declared `toolOutcomes` in the adapter registry. Migration 0017 and snapshot
+schema 8 carry the fixed outcome and projection provenance. Detailed CLI
+insights and the authenticated API expose the aggregate, with a measured subset
+label when coverage is partial. Share-safe and dashboard output omit the signal.
+The retry signals below remain proposals.
+
+## Baseline before G1L-915
 
 - A normalized turn has a lifecycle status (`completed`, `aborted` or
   `in-progress`) and no retry predecessor. A model call has token counters
@@ -56,15 +66,15 @@ quality, user satisfaction or productivity.
 [G1L-905 / PR #132](https://github.com/Guillaume-Lombardo/cli-consumption/pull/132)
 declares `cache`, `compaction`, `aborts`, `workItems` and `delegation` in
 `AdapterSpec`. Codex has all five; Claude Code has `cache` and `aborts`;
-OpenCode has `cache`, `compaction` and `aborts`. None declares the retry or
-tool-outcome signals above. Extend the capability contract only when an
-adapter's source and version qualify, and track actual observation coverage
+OpenCode had `cache`, `compaction` and `aborts` before G1L-915 added
+`toolOutcomes`. Retry signals remain undeclared. Extend the capability contract
+only when an adapter's source and version qualify, and track actual observation coverage
 independently. (`src/cli_consumption/adapters/registry.py:71`, `:249`, `:266`,
 `:567`, `src/cli_consumption/dashboard.py:575`, `:911`.)
 
 | Provider | Existing evidence and next step |
 | --- | --- |
-| OpenCode | Best first candidate. The qualified 2.x adapter reads tool parts in the SQLite projection, deduplicates message/call pairs, and currently drops `state.status`. The pinned upstream projection distinguishes `completed` and `error` in the same part. Qualify those fields in synthetic fixtures for the 2.x sources before declaring tool outcomes. The projection clears its assistant retry marker at later steps. Qualify the durable event stream independently using explicit scheduled-retry and linked attempt events. The durable retry event alone misses transport recovery paths. Structured 429/5xx classification still requires fixture qualification. |
+| OpenCode | The qualified 2.x adapter deduplicates message/call pairs in the SQLite projection and maps structured `state.status` values `completed` and `error`. The projection clears its assistant retry marker at later steps. Qualify the durable event stream independently using explicit scheduled-retry and linked attempt events. The durable retry event alone misses transport recovery paths. Structured 429/5xx classification still requires fixture qualification. |
 | Claude Code | Transcript tool results are a candidate only if the supported format reliably provides a structured error flag and a unique tool-use link. Qualify before enabling outcomes. A tool-use link connects invocation to result, and copied assistant response IDs establish replica ownership. Neither identifies a new retry. Terminal turn or model-request retry coverage is unavailable. |
 | Codex | Task completion, turn abort and work-item failure establish separate lifecycle facts. Consider explicit tool completion statuses in a specifically qualified rollout history mode. Invocation-only and unsupported modes stay unknown. Token counts, repeated quota samples, and aborted/next-turn sequences provide no retry edge or request attempt coverage. |
 | Remaining adapters | Use the existing registry capabilities for existing insights. Tool outcomes and all retry signals stay unavailable until their source and version have a durable, structured signal with synthetic qualification. |
@@ -72,10 +82,8 @@ independently. (`src/cli_consumption/adapters/registry.py:71`, `:249`, `:266`,
 OpenCode sources for qualification are the pinned
 [tool and retry event schema](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/schema/src/session-event.ts)
 and [projection updates](https://github.com/anomalyco/opencode/blob/v2.4.4/packages/core/src/session/message-updater.ts).
-The adapter currently reads only the allowlisted usage event from SQLite, and
-its tool projection keeps the name without outcome.
-(`src/cli_consumption/adapters/opencode.py:266`, `:326`, `:580`, `:900` and
-[provider support](../provider-support.md#opencode).)
+The adapter reads the allowlisted usage event from SQLite. Tool outcomes come
+from the projected parts. See [provider support](../provider-support.md#opencode).
 
 In v2.4.4, the transport recovery branch can return `RecoverFull` and start
 another request without emitting `session.retry.scheduled`. Keep the technical

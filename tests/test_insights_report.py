@@ -321,6 +321,7 @@ def test_report_insights_text_and_json(database: Path) -> None:
         "compaction",
         "delegation",
         "pressure",
+        "tool_outcomes",
         "tool_repeats",
         "work_items",
     }

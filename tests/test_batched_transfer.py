@@ -38,9 +38,9 @@ from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.snapshot_files import part_path, snapshot_input_files
-from cli_consumption.snapshot_split import split_partial_snapshot
+from cli_consumption.snapshot_split import encoded_size, split_partial_snapshot
 from cli_consumption.storage import create_database_engine, ingest_snapshot
-from cli_consumption.sync import SyncClient
+from cli_consumption.sync import SyncClient, request_size
 
 runner = CliRunner()
 REAL_SYNC_CLIENT = SyncClient
@@ -875,8 +875,24 @@ def test_incomplete_mixed_or_renamed_part_sets_are_refused(
     other = tmp_path / "other-out" / "usage.snapshot"
     other.parent.mkdir()
     assert _snapshot_create(private_key, other, other_home).exit_code == 0
-    shutil.copyfile(part_path(other, 2), second)
+    own, foreign = second.read_bytes(), part_path(other, 2).read_bytes()
+    second.write_bytes(foreign)
     _refused(public_key, database, output)
+
+    # Two complete sets whose members were swapped between their base names.
+    part_path(other, 2).write_bytes(own)
+    _refused(public_key, database, output, other)
+    second.write_bytes(own)
+    part_path(other, 2).write_bytes(foreign)
+    restored = _snapshot_ingest(public_key, tmp_path / "ok.sqlite", output, other)
+    assert restored.exit_code == 0, restored.output
+
+    # Members of one set swapped between part names keep their signed position.
+    second.write_bytes(last.read_bytes())
+    last.write_bytes(own)
+    _refused(public_key, database, output)
+    last.write_bytes(second.read_bytes())
+    second.write_bytes(own)
 
     # A standalone signed file renamed to a part name cannot join a set.
     monkeypatch.setattr(snapshot_files_module, "MAX_SNAPSHOTS", 64)
@@ -888,6 +904,13 @@ def test_incomplete_mixed_or_renamed_part_sets_are_refused(
     shutil.copyfile(single, tmp_path / "out" / "lonely.part-0001")
     _refused(public_key, database, tmp_path / "out" / "lonely")
 
+    # Nor can one be written there.
+    named = _snapshot_create(
+        private_key, tmp_path / "out" / "named.part-0001", other_home, "--json"
+    )
+    assert named.exit_code == 2
+    assert json.loads(named.stdout) == {"error": {"code": "snapshot_file_invalid"}}
+
 
 def test_a_part_changed_after_verification_is_never_ingested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -895,7 +918,7 @@ def test_a_part_changed_after_verification_is_never_ingested(
     output, _, public_key = _three_part_set(tmp_path, monkeypatch)
     other, _, _ = _three_part_set(tmp_path, monkeypatch, "other.snapshot")
     files = snapshot_input_files(output)
-    digests = snapshot_files_module.verify_snapshot_inputs(files, public_key)
+    digests = snapshot_files_module.verify_snapshot_inputs([files], public_key)
     # Same key, valid signature, but not the bytes that were verified.
     shutil.copyfile(part_path(other, 3), files[2])
     snapshots = snapshot_files_module.iter_verified_snapshots(
@@ -939,8 +962,8 @@ def test_an_oversized_partial_batch_is_split_across_files(
 
     assert created.exit_code == 0, created.output
     payload = json.loads(created.stdout)
-    assert payload["snapshots"] == 1
-    assert payload["files"] > 1
+    # Each file-sized piece is its own signed snapshot, as ingestion counts it.
+    assert payload["snapshots"] == payload["files"] > 1
     database = tmp_path / "copy.sqlite"
     ingested = _snapshot_ingest(public_key, database, output)
     assert ingested.exit_code == 0, ingested.output
@@ -950,7 +973,13 @@ def test_an_oversized_partial_batch_is_split_across_files(
     finally:
         engine.dispose()
 
+    # A conversation above the packing bound is written alone within the
+    # file's own bounds, and refused only when those bounds cannot hold it.
     monkeypatch.setattr(snapshot_files_module, "MAX_PACKED_PAYLOAD_BYTES", 256)
+    alone = _snapshot_create(private_key, output, home, "--incremental", "--json")
+    assert alone.exit_code == 0, alone.output
+    assert json.loads(alone.stdout)["files"] == 4
+    monkeypatch.setattr(snapshot_files_module, "MAX_DECOMPRESSED_BYTES", 1_024)
     refused = _snapshot_create(private_key, output, home, "--incremental", "--json")
     assert refused.exit_code == 2
     assert json.loads(refused.stdout) == {
@@ -978,6 +1007,25 @@ def test_split_bounds_the_normalized_request_body(tmp_path: Path) -> None:
         split_partial_snapshot(raw, 600)
 
 
+def test_split_measures_parts_with_the_request_encoder(tmp_path: Path) -> None:
+    home = _claude_sessions(tmp_path / "claude", 2)
+    snapshot = ClaudeAdapter().collect([("poste-" + "é" * 200, home)])
+    snapshot.partial = True
+    alone = split_partial_snapshot(snapshot, 1, keep_oversized=True)
+    bound = max(request_size(part.to_dict()) for part in alone)
+    # ASCII escaping would count every accented character six times.
+    assert max(encoded_size(part.to_dict()) for part in alone) > bound
+
+    parts = split_partial_snapshot(snapshot, bound, measure=request_size)
+
+    assert len(parts) == 2
+    assert all(request_size(part.to_dict()) <= bound for part in parts)
+    with pytest.raises(SnapshotValidationError, match="snapshot_too_large"):
+        split_partial_snapshot(snapshot, bound)
+    with pytest.raises(SnapshotValidationError, match="snapshot_too_large"):
+        split_partial_snapshot(snapshot, bound - 1, measure=request_size)
+
+
 def test_sync_refuses_locally_a_conversation_above_the_request_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -989,7 +1037,11 @@ def test_sync_refuses_locally_a_conversation_above_the_request_bound(
             result = _sync("--source", f"desktop={home}", "--incremental", "--json")
         assert result.exit_code == 2
         payload = json.loads(result.stdout)
-        assert payload["error"] == {"code": "provider_limit_exceeded"}
+        # Only this provider fails; the command itself is not aborted.
+        assert payload["complete"] is False
+        assert "error" not in payload
+        [row] = payload["synchronizations"]
+        assert row["error"] == {"code": "provider_limit_exceeded"}
         assert recorder.sizes == []
     finally:
         engine.dispose()

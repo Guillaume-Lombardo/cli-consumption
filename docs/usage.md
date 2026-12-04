@@ -155,17 +155,20 @@ signed-file bounds above cannot hold everything, the command writes numbered fil
 `usage.snapshot.part-0001`, `usage.snapshot.part-0002`, and so on, each one signed and
 within every bound, instead of `usage.snapshot`. Each part also signs a random set
 identifier, its number, and whether it is the last part, so a set cannot be mixed
-with another run, truncated, or renamed. Each run first stages its files in a
+with another run, truncated, or reordered. `--output` cannot itself be a part name.
+Each run first stages its files in a
 private directory beside the output, then replaces the previous single file or set of
 parts, so stale parts from an earlier, larger run never remain. The JSON result
-reports `files`, `snapshots`, `providers`, `malformed`, and `oversized`, with the same
+reports `files`, `snapshots` (the signed snapshots written, as ingestion counts them),
+`providers`, `malformed`, and `oversized`, with the same
 `incremental` fields as `collect`. `--strict` validates every batch before writing
 any file.
 
 `snapshot ingest --input` accepts the base name of a numbered set, which expands to
 its contiguous parts, and can be repeated. Every file, and every set's numbering and
-final part, is verified before the database is opened; one invalid, missing, foreign,
-or renamed file refuses the whole command. Each file is then read again and ingested
+final part, is verified before the database is opened: a file at a part name must be
+the signed part of that number, the parts of one input must belong to one set, and
+one invalid, missing, foreign, or renamed file refuses the whole command. Each file is then read again and ingested
 only if its bytes match the verified digest; a file replaced in between stops the
 command, and a rerun is safe. The JSON result lists only counters per snapshot.
 Partial snapshots are idempotent: ingesting the same parts again writes nothing and
@@ -443,8 +446,8 @@ as one or more partial snapshots bounded by the `max_request_bytes` the collecto
 advertises (32 MiB by default). A partial snapshot is ingested exactly like a batch of
 `collect`: it never replaces or deletes a Codex subagent graph already stored by the
 collector, which only a complete, non-batched snapshot refreshes. A single
-conversation larger than that bound cannot be split and fails locally with
-`provider_limit_exceeded` before any request for it. Each request is
+conversation larger than that bound cannot be split: that provider stops locally with
+`provider_limit_exceeded` before any request for it, and other providers continue. Each request is
 acknowledged before the next, so a rerun after any failure is safe and an unchanged
 rerun writes nothing. A remote failure stops only that provider's remaining batches.
 The JSON result adds `"incremental": true` and `incremental_trigger`; each batched

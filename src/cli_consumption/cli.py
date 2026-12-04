@@ -469,12 +469,9 @@ def snapshot_ingest(
     )
 
     try:
-        files = [
-            path
-            for input_path in input_paths
-            for path in snapshot_input_files(input_path)
-        ]
-        digests = verify_snapshot_inputs(files, verification_key)
+        inputs = [snapshot_input_files(input_path) for input_path in input_paths]
+        files = [path for paths in inputs for path in paths]
+        digests = verify_snapshot_inputs(inputs, verification_key)
     except (OSError, SnapshotFileError, SnapshotValidationError) as error:
         _abort_snapshot(
             getattr(error, "code", "snapshot_file_invalid"),
@@ -1997,7 +1994,11 @@ def _collection_mode(
 
 
 class _RemoteBatchFailed(Exception):
-    """A collector rejected or did not acknowledge one batch request."""
+    """One provider's batch could not be sent; its remaining batches are skipped."""
+
+    def __init__(self, code: str = "remote_sync_failed") -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def _sync_incrementally(
@@ -2013,9 +2014,11 @@ def _sync_incrementally(
 
     Each batch is sent as soon as it is collected, split to the collector's request
     bound, and acknowledged before the next one, so a rerun after any failure is
-    safe. A collector failure stops only that provider's remaining batches.
+    safe. A collector failure, or a conversation too large for one request, stops
+    only that provider's remaining batches.
     """
     from cli_consumption.snapshot_split import split_partial_snapshot
+    from cli_consumption.sync import request_size
 
     batched = {plan.spec.name for plan in plans if plan.batched}
     outcomes: dict[str, dict[str, Any]] = {}
@@ -2065,13 +2068,14 @@ def _sync_incrementally(
                         except Exception:  # Remote errors stay generic.
                             raise _RemoteBatchFailed from None
                         try:
-                            parts = split_partial_snapshot(snapshot, max_bytes)
-                        except SnapshotValidationError:
-                            raise CollectionFailure(
-                                plan.spec.name,
-                                "provider_limit_exceeded",
-                                f"Provider {plan.spec.name!r} produced a conversation "
-                                "larger than the collector accepts in one request.",
+                            parts = split_partial_snapshot(
+                                snapshot, max_bytes, measure=request_size
+                            )
+                        except SnapshotValidationError as error:
+                            raise _RemoteBatchFailed(
+                                "provider_limit_exceeded"
+                                if error.code == "snapshot_too_large"
+                                else "remote_sync_failed"
                             ) from None
                         try:
                             for part in parts:
@@ -2083,16 +2087,22 @@ def _sync_incrementally(
                         except Exception:  # Remote errors stay generic.
                             raise _RemoteBatchFailed from None
                         item["batches"] += 1
-                except _RemoteBatchFailed:
+                except _RemoteBatchFailed as error:
                     failures += 1
                     item["status"] = "failed"
-                    item["error"] = {"code": "remote_sync_failed"}
+                    item["error"] = {"code": error.code}
                     close = getattr(batches, "close", None)
                     if close is not None:
                         close()
                     if not json_output:
+                        reason = (
+                            "a conversation is larger than the collector accepts "
+                            "in one request"
+                            if error.code == "provider_limit_exceeded"
+                            else "failed"
+                        )
                         typer.echo(
-                            f"Remote ingestion {plan.spec.name} failed after "
+                            f"Remote ingestion {plan.spec.name} {reason} after "
                             f"{item['batches']} batch(es); rerun is safe.",
                             err=True,
                         )

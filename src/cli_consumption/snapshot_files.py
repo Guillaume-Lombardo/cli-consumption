@@ -20,7 +20,6 @@ from typing import Any
 from cli_consumption.models import (
     MAX_SNAPSHOT_RECORDS,
     Snapshot,
-    SnapshotValidationError,
 )
 from cli_consumption.snapshot_split import split_partial_snapshot
 
@@ -38,7 +37,7 @@ MAX_SNAPSHOT_PARTS = 9_999
 # Envelope version 2 binds each numbered part to its set, position, and end.
 SET_FORMAT_VERSION = 2
 _SET_ID = re.compile(r"[0-9a-f]{32}")
-_PART_NAME = re.compile(re.escape(PART_SUFFIX) + r"[0-9]{4}$")
+_PART_NAME = re.compile(re.escape(PART_SUFFIX) + r"([0-9]{4})$")
 
 _SNAPSHOT_COLLECTIONS = (
     "conversations",
@@ -79,6 +78,9 @@ def write_snapshot_file(
 ) -> None:
     """Validate, compress, sign, and atomically install an offline snapshot file."""
     if not snapshots or len(snapshots) > MAX_SNAPSHOTS:
+        raise SnapshotFileError("snapshot_file_invalid")
+    if set_part is None and _PART_NAME.search(output.name):
+        # Ingestion reads a file at a part name only as a set member.
         raise SnapshotFileError("snapshot_file_invalid")
     validated = [Snapshot.from_dict(snapshot.to_dict()) for snapshot in snapshots]
     _bound_total_records(validated)
@@ -137,16 +139,17 @@ class SnapshotFileSetWriter:
 
     def add(self, snapshot: Snapshot) -> None:
         validated = Snapshot.from_dict(snapshot.to_dict())
-        if _snapshot_size(validated) > MAX_PACKED_PAYLOAD_BYTES:
-            try:
-                pieces = split_partial_snapshot(validated, MAX_PACKED_PAYLOAD_BYTES)
-            except SnapshotValidationError:
-                raise SnapshotFileError("snapshot_payload_too_large") from None
-        else:
-            pieces = [validated]
+        # A single conversation above the packing bound is written alone, and the
+        # file's own compressed and decompressed bounds decide whether it fits.
+        pieces = split_partial_snapshot(
+            validated,
+            MAX_PACKED_PAYLOAD_BYTES,
+            measure=lambda payload: len(_encoded(payload)),
+            keep_oversized=True,
+        )
         for piece in pieces:
             self._add_piece(piece)
-        self.snapshots += 1
+        self.snapshots += len(pieces)
 
     def _add_piece(self, snapshot: Snapshot) -> None:
         records = _record_count(snapshot)
@@ -259,23 +262,35 @@ def read_snapshot_file(input_path: Path, verification_key: Path) -> list[Snapsho
     return _read_snapshot_contents(input_path, verification_key)[0]
 
 
-def verify_snapshot_inputs(paths: list[Path], verification_key: Path) -> list[str]:
+def verify_snapshot_inputs(
+    inputs: list[list[Path]], verification_key: Path
+) -> list[str]:
     """Verify every file and every numbered set they form, keeping no snapshot.
 
-    Each numbered set must be given whole: parts 1 to N of one set identifier, each
-    once, with only part N marked final. Returns one content digest per path, which
-    ``iter_verified_snapshots`` requires when the files are read again.
+    ``inputs`` holds the files of each input, as ``snapshot_input_files`` expands
+    them. A file at a part name must be the signed part of that number, all files
+    of one input must belong to one set, and each set must be given whole: parts 1
+    to N of one set identifier, each once, with only part N marked final. Returns
+    one content digest per file, in order, which ``iter_verified_snapshots``
+    requires when the files are read again.
     """
     digests: list[str] = []
     sets: dict[str, list[SetPart]] = {}
-    for path in paths:
-        _, set_part, digest = _read_snapshot_contents(path, verification_key)
-        digests.append(digest)
-        if set_part is not None:
-            sets.setdefault(set_part.set_id, []).append(set_part)
-        elif _PART_NAME.search(path.name):
-            # Only a set member may stand at a part name, so a renamed standalone
-            # file cannot join an expanded set.
+    for paths in inputs:
+        input_sets: set[str | None] = set()
+        for path in paths:
+            _, set_part, digest = _read_snapshot_contents(path, verification_key)
+            digests.append(digest)
+            name = _PART_NAME.search(path.name)
+            number = None if name is None else int(name.group(1))
+            # Only the signed part of that number may stand at a part name, so a
+            # renamed, reordered, or standalone file cannot join an expanded set.
+            if number != (None if set_part is None else set_part.part):
+                raise SnapshotFileError("snapshot_file_invalid")
+            if set_part is not None:
+                sets.setdefault(set_part.set_id, []).append(set_part)
+            input_sets.add(None if set_part is None else set_part.set_id)
+        if len(input_sets) > 1:
             raise SnapshotFileError("snapshot_file_invalid")
     for members in sets.values():
         numbers = sorted(member.part for member in members)

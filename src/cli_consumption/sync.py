@@ -155,6 +155,11 @@ def send_snapshot(
         return client.send_snapshot(snapshot)
 
 
+def request_size(payload: object) -> int:
+    """Return the size of ``payload`` encoded exactly as a request body."""
+    return len(_encode(payload))
+
+
 def _encode(payload: object) -> bytes:
     return json.dumps(
         payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False

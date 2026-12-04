@@ -7,6 +7,7 @@ no optional dependency.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from cli_consumption.models import Snapshot, SnapshotValidationError
@@ -31,21 +32,30 @@ def encoded_size(payload: object) -> int:
     return len(json.dumps(payload, separators=(",", ":"), allow_nan=False))
 
 
-def split_partial_snapshot(snapshot: Snapshot, max_bytes: int) -> list[Snapshot]:
+def split_partial_snapshot(
+    snapshot: Snapshot,
+    max_bytes: int,
+    *,
+    measure: Callable[[object], int] = encoded_size,
+    keep_oversized: bool = False,
+) -> list[Snapshot]:
     """Split one partial batch into conversation-complete parts of bounded size.
 
     A partial snapshot never replaces a scope-owned subagent graph (ADR 0012), so
     each conversation is ingested independently. Copies sharing an external ID stay
     together with every child record and the child-owned relationships that point
     at them, so each part is ingested exactly as the whole batch would be. Sizes are
-    measured on the normalized payload that is actually encoded. A complete
-    snapshot, or one that already fits, is returned unchanged; a single
-    conversation group above the bound raises ``snapshot_too_large``.
+    measured on the normalized payload with ``measure``, which should be the
+    transport's own encoder. A complete snapshot, or one that already fits, is
+    returned unchanged. Groups are packed with a conservative estimate, and every
+    part is then measured exactly. A part still above the bound holds a single
+    conversation group: it raises ``snapshot_too_large``, or with
+    ``keep_oversized`` is returned alone for the caller to bound.
     """
     if not snapshot.partial:
         return [snapshot]
     snapshot = Snapshot.from_dict(snapshot.to_dict())
-    if encoded_size(snapshot.to_dict()) <= max_bytes:
+    if measure(snapshot.to_dict()) <= max_bytes:
         return [snapshot]
     groups: dict[str, dict[str, list[dict[str, Any]]]] = {}
     group_of_conversation: dict[str, str] = {}
@@ -64,23 +74,27 @@ def split_partial_snapshot(snapshot: Snapshot, max_bytes: int) -> list[Snapshot]
         target.setdefault("subagents", []).append(edge)
 
     # The largest envelope any part can have: the counters go on the first part.
-    envelope = encoded_size(_part(snapshot, {}, first=True).to_dict())
+    envelope = measure(_part(snapshot, {}, first=True).to_dict())
     budget = max_bytes - envelope
     parts: list[dict[str, list[dict[str, Any]]]] = [unassigned]
-    used = _group_size(unassigned)
-    if used > budget:
-        raise SnapshotValidationError("snapshot_too_large")
+    used = _group_size(unassigned, measure)
     for group in groups.values():
-        size = _group_size(group)
-        if size > budget:
-            raise SnapshotValidationError("snapshot_too_large")
+        size = _group_size(group, measure)
+        # A group above the budget is never packed with another one.
         if used and used + size > budget:
             parts.append({})
             used = 0
         for name, records in group.items():
             parts[-1].setdefault(name, []).extend(records)
         used += size
-    return [_part(snapshot, part, first=index == 0) for index, part in enumerate(parts)]
+    pieces = [
+        _part(snapshot, part, first=index == 0) for index, part in enumerate(parts)
+    ]
+    if not keep_oversized and any(
+        measure(piece.to_dict()) > max_bytes for piece in pieces
+    ):
+        raise SnapshotValidationError("snapshot_too_large")
+    return pieces
 
 
 def _part(
@@ -97,8 +111,8 @@ def _part(
     return piece
 
 
-def _group_size(group: dict[str, list[dict[str, Any]]]) -> int:
-    # Each record also costs one separating comma in its collection array.
-    return sum(
-        encoded_size(record) + 1 for records in group.values() for record in records
-    )
+def _group_size(
+    group: dict[str, list[dict[str, Any]]], measure: Callable[[object], int]
+) -> int:
+    # Each record also costs at most one separating comma in its collection array.
+    return sum(measure(record) + 1 for records in group.values() for record in records)

@@ -40,8 +40,15 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   and breakdown usage. It selects conversations through `reporting` and mirrors the
   dashboard's token-selection contract; a generated cross-check fixture keeps it
   equal to the TypeScript analytics. `terminal_report` renders its results for the
-  `report` and `quick` commands, and later consumers such as a status line, an MCP
-  server, or budgets can reuse the same versioned JSON contract.
+  `report` and `quick` commands, and later consumers such as an MCP server or
+  budgets can reuse the same versioned JSON contract.
+- `statusline` serves the Claude Code status line within a 100 ms budget. The
+  `launcher` console entry point dispatches it before importing Typer, SQLAlchemy, or
+  Pydantic. It reads SQLite through the standard library with the replica rule of
+  `reporting.replicated_calls`, prices grouped calls with the linear part of
+  `pricing.price_call`, and reads the session transcript tail with the Claude
+  adapter's own normalization in `adapters._claude_usage`. Tests check its totals
+  against the `usage_report` module.
 - `insights_report` derives usage insight indicators from the dashboard dataset at
   read time (no stored column) and mirrors `usageInsights` in `packages/analytics`;
   its own generated cross-check fixture keeps both calculations equal.

@@ -211,7 +211,7 @@ def _import_marker(custom: dict[str, Any]) -> str | None:
     legacy, source = custom.get("imported_from_kimi_cli"), custom.get("imported_from")
     if legacy is True or (type(source) is str and source in _IMPORT_SOURCES):
         return "imported"
-    if not (legacy is None or legacy is False) or source is not None:
+    if any(value is not None and value is not False for value in (legacy, source)):
         return "ambiguous"
     return None
 

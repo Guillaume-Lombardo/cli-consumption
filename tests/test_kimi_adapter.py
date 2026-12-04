@@ -593,6 +593,26 @@ def test_kimi_code_ambiguous_import_marker_still_skips_the_import_copy(
     assert CANARY not in json.dumps(snapshot.to_dict())
 
 
+@pytest.mark.parametrize(
+    "custom",
+    [
+        {"imported_from_kimi_cli": False},
+        {"imported_from": False},
+        {"imported_from_kimi_cli": None, "imported_from": None},
+    ],
+)
+def test_kimi_code_false_or_null_import_marker_means_native(
+    tmp_path: Path, custom: dict
+) -> None:
+    _code_fixture(tmp_path, custom)
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    main, worker = snapshot.conversations
+    assert (main["total_tokens"], worker["total_tokens"]) == (76, 19)
+    assert len(snapshot.turns) == 3
+    assert snapshot.malformed_records == 0
+
+
 def test_kimi_code_resumed_records_end_the_import_copy(tmp_path: Path) -> None:
     session = _imported_fixture(tmp_path, resumed=False)
     imported = _imported_records("main")

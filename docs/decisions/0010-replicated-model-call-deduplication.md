@@ -57,7 +57,10 @@ longer serve as the authoritative total for replicating providers.
 - Reporting subtracts replica copies from stored conversation, turn, and subagent
   counters instead of recomputing them, so conversations without replicas keep their
   stored totals unchanged. A conversation that holds only replicas reports zero calls
-  and tokens but stays listed.
+  and tokens but stays listed. SQLite sums replica token counters exactly and caps the
+  removal at the maximum signed BIGINT. A larger removal already zeroes any stored
+  counter. PostgreSQL compares its exact numeric sum before converting the remaining
+  tokens to BIGINT.
 - Rows ingested before revision `0009` keep a null key and are counted as before. An
   identical recollection of an unchanged session fills missing keys in place without
   replacing the conversation, and never changes an existing key.

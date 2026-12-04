@@ -108,6 +108,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Dashboard exports handle replicated token totals above BIGINT on SQLite and
+  PostgreSQL while preserving exact subtraction below the limit (G1L-912).
 - `report insights` names the selection limit it exceeds (250,000 records, an
   estimated 128 MiB of selected values, or the 128 MiB identifier and label index) and
   suggests `--since` / `--until`, instead of blaming share-safe labels when share-safe

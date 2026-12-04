@@ -19,7 +19,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from sqlalchemy import create_engine, text, update
+from sqlalchemy import create_engine, insert, text, update
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
 from storage_helpers import read_table
@@ -28,12 +28,19 @@ from typer.testing import CliRunner
 from cli_consumption.adapters import claude as claude_module
 from cli_consumption.adapters.claude import ClaudeAdapter
 from cli_consumption.cli import app
-from cli_consumption.dashboard import _dashboard_payload, generate_dashboard
+from cli_consumption.dashboard import (
+    _dashboard_payload,
+    build_dashboard_dataset,
+    generate_dashboard,
+)
 from cli_consumption.exporting import export_csv
-from cli_consumption.models import Snapshot, SnapshotValidationError
+from cli_consumption.models import MAX_BIGINT, Snapshot, SnapshotValidationError
 from cli_consumption.reporting import iter_report_rows
 from cli_consumption.storage import (
+    Conversation,
     ModelCall,
+    Subagent,
+    Turn,
     create_database_engine,
     ingest_snapshot,
 )
@@ -413,6 +420,81 @@ def test_a_single_copy_reports_its_stored_counters(tmp_path: Path, database) -> 
             for row in stored
         ]
         _assert_counted_once(engine, ("msg-1", "msg-2"))
+
+
+def test_dashboard_subtracts_replica_counters_at_bigint_boundary(
+    tmp_path: Path, database
+) -> None:
+    snapshot = ClaudeAdapter().collect(
+        [("laptop", _home(tmp_path, ("original", "resumed")))]
+    )
+    copied_conversation = "claude:resumed"
+    first_copy, second_copy = [
+        row
+        for row in snapshot.model_calls
+        if row["conversation_id"] == copied_conversation
+    ][:2]
+    copy_turn = first_copy["turn_id"]
+    with database() as engine:
+        ingest_snapshot(engine, snapshot)
+        with engine.begin() as connection:
+            # Put both copies in one turn. Their total exceeds BIGINT while
+            # their summed input is exactly three tokens below it.
+            for call, total, input_tokens in (
+                (first_copy, MAX_BIGINT - 2, MAX_BIGINT - 7),
+                (second_copy, 3, 4),
+            ):
+                connection.execute(
+                    update(ModelCall)
+                    .where(ModelCall.id == call["id"])
+                    .values(
+                        turn_id=copy_turn, total_tokens=total, input_tokens=input_tokens
+                    )
+                )
+            for table, identifier in (
+                (Conversation, copied_conversation),
+                (Turn, copy_turn),
+            ):
+                connection.execute(
+                    update(table)
+                    .where(table.id == identifier)
+                    .values(
+                        model_calls=2, total_tokens=MAX_BIGINT, input_tokens=MAX_BIGINT
+                    )
+                )
+            connection.execute(
+                insert(Subagent).values(
+                    id="overflow-edge",
+                    provider="claude",
+                    source_machine="laptop",
+                    parent_thread_id="original",
+                    child_thread_id="resumed",
+                    status="completed",
+                    agent_role="worker",
+                    tokens_used=MAX_BIGINT,
+                )
+            )
+
+        dataset = build_dashboard_dataset(engine)
+        (edge,) = dataset["subagents"]
+        assert edge["tokens"] == 0
+        (copied,) = (
+            row
+            for row in dataset["conversations"]
+            if row["key"] == edge["childConversationKey"]
+        )
+        assert (
+            copied["total_tokens"],
+            copied["input_tokens"],
+            copied["modelCalls"],
+        ) == (0, 3, 0)
+        assert (0, 3, 0) in {
+            (row["total_tokens"], row["input_tokens"], row["modelCalls"])
+            for row in dataset["turns"]
+            if row["conversationKey"] == copied["key"]
+        }
+        assert [row["total_tokens"] for row in dataset["modelCalls"]] == [101, 201, 401]
+        assert CANARY not in json.dumps(dataset)
 
 
 def test_advisor_iterations_of_a_copied_response_are_deduplicated_separately(

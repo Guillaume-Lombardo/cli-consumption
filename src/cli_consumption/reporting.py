@@ -4,7 +4,9 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from sqlite3 import Connection as SQLiteConnection
 from typing import Any
+from typing import cast as type_cast
 
 from sqlalchemy import (
     BigInteger,
@@ -25,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 from sqlalchemy.sql import Select, Subquery
 
+from cli_consumption.models import MAX_BIGINT
 from cli_consumption.storage import (
     TABLES,
     Conversation,
@@ -381,7 +384,7 @@ def _deduplicated_statement(
                 replicas.c[owner].label("owner_id"),
                 func.count().label("model_calls"),
                 *(
-                    func.sum(replicas.c[column]).label(column)
+                    _replica_token_sum(connection, replicas.c[column]).label(column)
                     for column in COUNTER_TOKEN_COLUMNS
                 ),
             )
@@ -406,7 +409,7 @@ def _deduplicated_statement(
         child = Conversation.__table__.alias("replicated_child")
         subagent = Subagent.__table__
         removed_tokens = (
-            select(func.sum(replicas.c.total_tokens))
+            select(_replica_token_sum(connection, replicas.c.total_tokens))
             .select_from(replicas.join(child, child.c.id == replicas.c.conversation_id))
             .where(
                 child.c.provider == subagent.c.provider,
@@ -428,9 +431,36 @@ def _deduplicated_statement(
     return select(*(table.c[name] for name in names))
 
 
+class _SQLiteReplicaTokenSum:
+    """Sum exact integers and cap the result at the largest stored counter."""
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def step(self, value: int) -> None:
+        self.total += value
+
+    def finalize(self) -> int:
+        return min(self.total, MAX_BIGINT)
+
+
+def _replica_token_sum(connection: Connection, column: Any) -> Any:
+    if connection.dialect.name != "sqlite":
+        return func.sum(column)
+    if not connection.info.get("replica_token_sum_registered"):
+        sqlite = type_cast(SQLiteConnection, connection.connection.driver_connection)
+        sqlite.create_aggregate(
+            "cli_consumption_replica_token_sum", 1, _SQLiteReplicaTokenSum
+        )
+        connection.info["replica_token_sum_registered"] = True
+    return func.cli_consumption_replica_token_sum(column, type_=BigInteger())
+
+
 def _subtract(stored: Any, removed: Any, kind: type[Integer]) -> Any:
     """Remove replicated counters from a stored counter, never below zero."""
-    amount = cast(func.coalesce(removed, 0), kind)
+    # PostgreSQL SUM(BIGINT) returns NUMERIC. Compare before narrowing so a
+    # removal larger than the stored counter still produces zero.
+    amount = func.coalesce(removed, 0)
     return case(
         (stored.is_(None), None),
         (stored > amount, cast(stored - amount, kind)),

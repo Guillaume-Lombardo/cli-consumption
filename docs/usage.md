@@ -719,7 +719,8 @@ uv run cli-consumption retention --keep-days 90 --database usage.sqlite --apply
 The dry run reports what would be removed, including git commit counters older than
 the cutoff. `--apply` deletes old normalized metadata,
 not provider sources or existing exports. Internal replay guards remain to prevent an
-older graph-only copy from recreating retained relationships.
+older graph-only copy from recreating retained relationships. The preview also counts
+local statusline quota observations older than their fixed 90-day lifetime.
 
 ## Inspect active quota and activity blocks
 
@@ -741,12 +742,19 @@ A heuristic row starts with a timed additive call and groups the following five 
 of activity. It gives a local token rate with no quota percentage or exhaustion claim.
 An empty report means no active window could be established from the stored data.
 
+With [statusline quota recording](#claude-code-status-line) enabled, observed Claude
+Code rows show the last percentage and reset per active window in the local database.
+They have no machine, conversation, or account and supply no token rate or projected
+exhaustion. A machine filter excludes these unscoped rows. For gateway spend limits,
+the start and duration are unknown.
+
 JSON uses `cli-consumption/block-report` schema version 1. Its `blocks` have `kind`
 `observed` or `heuristic`, provider, machine, duration, UTC start/end, and local
 tokens per minute (null at the start of the block). Observed rows also carry the slot,
 observation timestamp, percentage, nullable limit reason and spend-control state, and
 nullable projected exhaustion time. Quota timing and machine labels are private
-operational metadata.
+operational metadata. Statusline observations use null for machine and token rate,
+and gateway spend limits also use null for the start and duration.
 
 ## Correlate git activity with usage
 
@@ -889,9 +897,9 @@ session 1.2M · today 8.4M · cache 92% · est. session $3.41 today $21.08 · 5h
   calls with tokens have no price, or part of the session could not be read.
 - `5h` and `7d` repeat the quota windows that Claude Code passes in `rate_limits` on
   stdin for Claude.ai subscriptions, with the local reset time in parentheses.
-  They are displayed only and never stored.
+  Quota recording is off by default.
 
-The command never collects. It opens the SQLite database read-only and adds the
+The command never collects. It reads totals from SQLite in read-only mode and adds the
 responses of the current session that are not collected yet by reading at most the
 last 2 MiB of the session transcript. Schedule `cli-consumption collect` (for example
 hourly) to keep the daily total current for other sessions. Without a database, the
@@ -924,7 +932,21 @@ Options:
 - `--format`: comma-separated segments in display order, from `session`, `today`,
   `cache`, `cost`, and `quota`. The default shows all of them; for example
   `--format today,quota`.
+- `--record-quotas` records validated quota percentages and resets in the existing local
+  SQLite database, after flushing the line. Run `collect` with the updated package
+  first to migrate an existing database. Each UTC minute keeps the first valid observation per window. If SQLite is
+  busy or unavailable, the sample is skipped. The statusline purges expired samples
+  in small batches on subsequent opted-in runs. `retention --apply` purges all samples
+  older than 90 days even when quota recording is off. Snapshot and sync omit them.
 - `--no-color`: plain text. A non-empty `NO_COLOR` also disables colors.
+
+With `--record-quotas`, the quota segment also displays the percentage and reset of
+a gateway `spend_limit`. Spend resets after today include their local calendar date.
+The [official statusline documentation](https://code.claude.com/docs/en/statusline#spend-limit-fields),
+checked on 2026-12-04, defines the value as percent of the gateway limit used
+(including overages above 100%) and the reset as Unix epoch seconds. This command
+accepts spend percentages up to 10,000% and a reset within 31 days plus one hour. It
+discards raw amounts and the optional period label.
 
 Invalid options exit with status 2 and a fixed message. Any other problem (empty,
 malformed, oversized, or deeply nested stdin, a missing or unreadable database or

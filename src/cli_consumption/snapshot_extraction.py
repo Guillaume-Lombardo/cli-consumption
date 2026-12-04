@@ -41,6 +41,8 @@ _CHILD_TABLE_COLLECTIONS = {
     "compaction_events": "compaction_events",
     "rate_limit_samples": "rate_limit_samples",
 }
+# Transfer allowlist. Local statusline_quota_observations are excluded from
+# extraction and upload-db. The separate Git extraction also excludes this local table.
 _EXTRACTED_TABLES = (
     "conversations",
     *_CHILD_TABLE_COLLECTIONS,

@@ -3,7 +3,7 @@
 The status line combines the local database with a bounded read of the current
 session transcript. Its totals must equal what ``report`` shows once the same
 transcript is collected, its stdin is untrusted, and nothing it reads may be
-echoed or persisted.
+echoed or persisted unless quota recording is explicitly enabled.
 """
 
 from __future__ import annotations
@@ -182,6 +182,7 @@ def _run(
     home: Path,
     *arguments: str,
     environ: dict[str, str] | None = None,
+    now: datetime = NOW,
 ) -> tuple[int, str]:
     output = io.StringIO()
     argv = ["--timezone", "UTC", *arguments]
@@ -192,7 +193,7 @@ def _run(
         stdin=io.BytesIO(data),
         stdout=output,
         environ={"CLAUDE_CONFIG_DIR": str(home), **(environ or {})},
-        now=NOW,
+        now=now,
     )
     return code, output.getvalue()
 
@@ -1021,7 +1022,7 @@ def _environment(home: Path) -> dict[str, str]:
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"CLI_CONSUMPTION_DATABASE", "COVERAGE_PROCESS_START"}
+        if key not in {"CLI_CONSUMPTION_DATABASE", "COVERAGE_PROCESS_START", "NO_COLOR"}
     }
     environment["CLAUDE_CONFIG_DIR"] = str(home)
     return environment
@@ -1087,7 +1088,12 @@ def _large_fixture(home: Path, tmp_path: Path) -> tuple[Path, bytes]:
         events.append(padding)
     _write(home, SESSION, events)
     assert transcript.stat().st_size > statusline.MAX_TRANSCRIPT_TAIL_BYTES
-    rate_limits = {"five_hour": {"used_percentage": 42.0}}
+    rate_limits = {
+        "five_hour": {
+            "used_percentage": 42.0,
+            "resets_at": (datetime.now(UTC) + timedelta(hours=1)).timestamp(),
+        }
+    }
     return database, _stdin(transcript=transcript, rate_limits=rate_limits)
 
 
@@ -1095,23 +1101,25 @@ def _median_ms(samples: list[float]) -> float:
     return statistics.median(samples) * 1000
 
 
-def test_latency_budget(home: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("options", [(), ("--record-quotas",)])
+def test_latency_budget(home: Path, tmp_path: Path, options: tuple[str, ...]) -> None:
     database, data = _large_fixture(home, tmp_path)
     usage = _usage(data, database, home)
     assert usage.session is not None and usage.today is not None
     assert usage.today.total_tokens > 0
 
     in_process = []
+    current = datetime.now(UTC)
     for _ in range(7):
         started = time.perf_counter()
-        _run(data, database, home)
+        _run(data, database, home, *options, now=current)
         in_process.append(time.perf_counter() - started)
 
     subprocesses = []
     for _ in range(7):
         started = time.perf_counter()
         result = subprocess.run(  # noqa: S603 - fixed interpreter and arguments
-            _command("statusline", "-d", str(database), "--timezone", "UTC"),
+            _command("statusline", "-d", str(database), "--timezone", "UTC", *options),
             input=data,
             capture_output=True,
             check=False,
@@ -1125,5 +1133,15 @@ def test_latency_budget(home: Path, tmp_path: Path) -> None:
         f"statusline latency: in-process median {_median_ms(in_process):.1f} ms, "
         f"subprocess median {_median_ms(subprocesses):.1f} ms"
     )
+    if options:
+        from cli_consumption.statusline_quota import QUOTA_TABLE
+
+        with closing(statusline._connect(str(database))) as connection:
+            assert (
+                connection.execute(
+                    f"SELECT count(*) FROM {QUOTA_TABLE}"  # noqa: S608
+                ).fetchone()[0]
+                >= 1
+            )
     assert _median_ms(in_process) < IN_PROCESS_BUDGET_MS
     assert _median_ms(subprocesses) < SUBPROCESS_BUDGET_MS

@@ -314,4 +314,37 @@ describe("usage insights panel", () => {
     // Every value stays in the accessible name and the table.
     expect(line).toHaveAccessibleName(/week of 2026-06-08 10\.0/);
   });
+
+  it("drops the peak's value when it would collide with the latest one", () => {
+    // 107 weeks: the peak and the latest week sit two columns apart, around an
+    // empty week, so only the latest value is written; the dots stay apart.
+    const reported = [
+      { week: "2024-08-05", events: 1, turns: 10, per100Turns: 10 },
+      { week: "2026-08-03", events: 10, turns: 10, per100Turns: 100 },
+      { week: "2026-08-17", events: 10, turns: 10, per100Turns: 100 },
+    ];
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 21,
+            turns: 30,
+            trend: reported,
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    expect(line).toHaveStyle({ "--trend-count": "107" });
+    expect(
+      [...line.querySelectorAll(".point-value b")].map((node) => node.textContent),
+    ).toEqual(["100.0"]);
+    expect(
+      [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
+    ).toEqual(["0.5,90", "104.5,0", "106.5,0"]);
+    expect(line).toHaveAccessibleName(/week of 2026-08-03 100\.0/);
+  });
 });

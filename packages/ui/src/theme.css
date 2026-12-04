@@ -424,9 +424,10 @@ label {
   white-space: nowrap;
 }
 
-/* Room kept for a comparison line still on its way (phones only, see below). */
+/* Room kept for a comparison line still on its way: the same text, unseen, so the
+   line wraps where the real one will and nothing below it moves on arrival. */
 .period-reserve {
-  display: none;
+  visibility: hidden;
 }
 
 .headline-main {
@@ -1517,6 +1518,7 @@ label {
 }
 
 .point-plot .trend-area {
+  container-type: inline-size;
   inset: 1.6rem 0.25rem 0;
 }
 
@@ -1527,9 +1529,13 @@ label {
   width: 0;
 }
 
+/* A point never grows past its week's width, so two points around an empty week
+   keep the gap between them visible. */
 .point-value .trend-dot {
   bottom: 0;
+  height: clamp(2px, calc(100cqi / var(--trend-count, 1) - 2px), 8px);
   left: 0;
+  width: clamp(2px, calc(100cqi / var(--trend-count, 1) - 2px), 8px);
 }
 
 .point-value b {
@@ -2092,8 +2098,7 @@ footer p {
     display: inline-block;
   }
 
-  .metric-reserve,
-  .period-reserve {
+  .metric-reserve {
     display: block;
     visibility: hidden;
   }
@@ -2196,6 +2201,19 @@ footer p {
   .gauge-segment,
   .activity-cell,
   .activity-legend i {
+    forced-color-adjust: none;
+  }
+
+  /* Forced colours drop box shadows and repaint backgrounds: the pressure track
+     keeps a system-coloured edge and its p95 tick a system-coloured mark, so both
+     stay visible with a 0% median. */
+  .pressure-track {
+    outline: 1px solid CanvasText;
+  }
+
+  .pressure-tick {
+    background: CanvasText;
+    box-shadow: 0 0 0 2px Canvas;
     forced-color-adjust: none;
   }
 }

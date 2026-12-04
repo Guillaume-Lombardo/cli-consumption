@@ -595,7 +595,8 @@ function ringSector(from: number, to: number, outer = 48, inner = 31): string {
  * One whole split into its four mutually exclusive token counters (ADR 0006):
  * input, cache reads, visible output and reasoning output never overlap, so the
  * ring adds up to the total printed at its centre. A legend carries every exact
- * count and its share; the shares add up to 100%.
+ * count and its share. The shares add up to 100%; a share under 1% reads "<1%"
+ * and its neighbour ">99%" rather than 0% and 100%.
  */
 function TokenComposition({
   rows,
@@ -605,9 +606,13 @@ function TokenComposition({
   sum: number;
 }) {
   const shares = wholePercentages(rows.map(([, value]) => value));
+  // A count is never shown as 0% or as the whole: a non-zero share that rounds
+  // to 0 reads "<1%", and the share beside it that rounds to 100 reads ">99%".
   const percent = (value: number, index: number) => {
     const rounded = shares[index] ?? 0;
-    return value > 0 && rounded === 0 ? "<1%" : `${rounded}%`;
+    if (value > 0 && rounded === 0) return "<1%";
+    if (rounded === 100 && value < sum) return ">99%";
+    return `${rounded}%`;
   };
   const drawn = rows.filter(([, value]) => value > 0).length;
   // A gap between sectors, never wider than a small sector itself.
@@ -1801,10 +1806,14 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
       (week.per100Turns ?? -1) > (trend[best]?.per100Turns ?? -1) ? index : best,
     0,
   );
+  // The peak's value is dropped when it would sit within one label's room of the
+  // latest one, which is always written.
+  const lastIndex = trend.length - 1;
   const written = (index: number) =>
     columns.length <= WEEK_LABEL_LIMIT ||
-    index === peakIndex ||
-    index === trend.length - 1;
+    index === lastIndex ||
+    (index === peakIndex &&
+      Math.abs(column(lastIndex) - column(peakIndex)) >= count / WEEK_LABEL_LIMIT);
   return (
     <figure className="point-trend">
       <figcaption>Weekly compaction trend · per 100 turns</figcaption>

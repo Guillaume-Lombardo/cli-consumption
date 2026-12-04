@@ -114,7 +114,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the activity calendar fills each level to its own height. A period with a
   single bound reads "from 3 Aug 2026" or "until 16 Aug 2026" rather than "All
   history"; offline, an open end stops at the export's end and shows no comparison.
-  Long row labels wrap instead of widening tables. Activity and Cohorts span the full width by default, and
+  Long row labels wrap instead of widening tables. The context pressure gauge keeps
+  its track and p95 tick in forced colours, and a token share is never written as
+  0% or 100% while another counter is non-zero. Activity and Cohorts span the full width by default, and
   narrow screens get conversation cards and sideways-scrolling tables. After a
   failed reload, the persistent dashboard no longer shows, explores or exports a
   selection that the filters no longer describe. `npm run check:contrast` measures

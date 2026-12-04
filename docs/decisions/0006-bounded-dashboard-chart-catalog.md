@@ -44,15 +44,20 @@ written beside its mark, and each chart has a table or text alternative:
   the last point are marked.
 - Token mix: a single ring of the four mutually exclusive counters, with the total at
   its centre and a legend giving each count and its share. Shares are whole
-  percentages rounded by largest remainder, so they add up to 100.
+  percentages rounded by largest remainder, so they add up to 100; a non-zero
+  count is never written as 0% nor a partial one as 100%, so a share that rounds to
+  0 reads "<1%" and the one that rounds to 100 beside it reads ">99%".
 - Turn outcomes: a completion gauge led by "completed / total"; every other status
   keeps its written count. It is a technical status, not a quality measure.
 - Context pressure: one 0–100% track carrying the median as a fill and the p95 as a
-  tick, both labelled; the panel's other measures stay as readouts.
+  tick, both labelled; the panel's other measures stay as readouts. In forced
+  colours the track keeps a system-coloured edge and the tick a system-coloured
+  mark, so both stay visible with a 0% median.
 - Weekly compaction: a dotted line placed by elapsed UTC weeks, so a week with no
   row leaves a gap rather than a join; `n/a` also breaks the line and is never drawn
-  as zero. Up to eight columns every value is written; past that only the peak and
-  the last point are. Weeks that are not valid dates seven days apart, or that span
+  as zero. Up to eight columns every value is written; past that the last value is,
+  and the peak's only when it sits at least an eighth of the plot away. A point
+  never grows wider than its week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.
 - Activity calendar: active levels fill the cell to 25%, 45%, 65% and 100% of its

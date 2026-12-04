@@ -97,6 +97,27 @@ describe("token mix ring", () => {
     expect(container.querySelectorAll(".token-legend li")).toHaveLength(4);
   });
 
+  it("never writes a non-zero count as 0% or a partial one as 100%", () => {
+    const { container } = render(
+      createElement(ActivityCatalog, {
+        catalog: {
+          ...catalog,
+          tokenComposition: [
+            ["Input", 999],
+            ["Cache", 1],
+            ["Output", 0],
+            ["Reasoning", 0],
+          ],
+        },
+      }),
+    );
+    expect(
+      [...container.querySelectorAll(".token-legend .token-share")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual([">99%", "<1%", "0%", "0%"]);
+  });
+
   it("splits whole percentages by largest remainder", () => {
     expect(wholePercentages([1, 1, 1])).toEqual([34, 33, 33]);
     expect(wholePercentages([47_000, 93_000, 17_300, 4_900])).toEqual([29, 57, 11, 3]);

@@ -20,7 +20,6 @@ import hashlib
 import hmac
 import os
 import re
-import shutil
 import signal
 import subprocess
 import threading
@@ -78,8 +77,9 @@ _HARDENING = (
     "log.mailmap=false",
     "gpg.program=" + os.devnull,
     "i18n.logOutputEncoding=UTF-8",
-    # No transport may run: a partial clone would otherwise fetch missing blobs
-    # from a repository-configured remote (GIT_ALLOW_PROTOCOL also enforces it).
+    # Defense in depth only: a repository's `protocol.<name>.allow` outranks this.
+    # GIT_ALLOW_PROTOCOL and GIT_NO_LAZY_FETCH (see `_environment`) are what stop
+    # a partial clone from fetching missing blobs from a configured remote.
     "protocol.allow=never",
     "core.sshCommand=false",
 )
@@ -189,7 +189,7 @@ def collect_git_activity(
     result = GitActivityResult()
     if not settings.enabled:
         return result
-    executable = shutil.which("git", path=_absolute_path())
+    executable = _find_git()
     if executable is None:
         result.skip("git_unavailable")
         return result
@@ -200,7 +200,6 @@ def collect_git_activity(
         candidates = candidates[:MAX_REPOSITORIES]
     seen_roots: set[Path] = set()
     merged: dict[tuple[str, str], dict[str, Any]] = {}
-    own_email: bytes | None = None
     for candidate in candidates:
         try:
             root = _repository_root(executable, candidate.path)
@@ -208,8 +207,9 @@ def collect_git_activity(
                 continue
             seen_roots.add(root)
             label = candidate.label or _origin_label(executable, root)
-            if settings.authors == "mine" and own_email is None:
-                own_email = _own_email(executable, root)
+            own_email = (
+                _own_email(executable, root) if settings.authors == "mine" else None
+            )
             commits, truncated = _read_commits(
                 executable,
                 root,
@@ -365,7 +365,7 @@ def _repository_root(executable: str, path: Path) -> Path:
     if output is None:
         raise _GitFailure("git_repository_refused")
     try:
-        top = Path(os.fsdecode(output.rstrip(b"\n"))).resolve(strict=True)
+        top = Path(os.fsdecode(_line(output))).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
         raise _GitFailure("git_repository_refused") from None
     if top != path:
@@ -382,8 +382,13 @@ def _repository_root(executable: str, path: Path) -> Path:
         )
         if not output:
             raise _GitFailure("git_repository_refused")
-        _require_owned(Path(os.fsdecode(output.rstrip(b"\n"))))
+        _require_owned(Path(os.fsdecode(_line(output))))
     return path
+
+
+def _line(output: bytes) -> bytes:
+    """Remove only the newline git appends; a path may itself end with one."""
+    return output[:-1] if output.endswith(b"\n") else output
 
 
 def _require_owned(path: Path) -> None:
@@ -458,6 +463,7 @@ def _read_commits(
         "--no-ext-diff",
         "--no-color",
         "--no-show-signature",
+        "--ignore-submodules=dirty",
         "--numstat",
         "-z",
         "--format=tformat:%x1e%H%x1f%ct%x1f%ae",
@@ -600,9 +606,11 @@ def _record(
 
 
 def _identity(email: bytes, settings: GitActivitySettings) -> str | None:
-    if settings.identity == "off" or not _RAW_IDENTITY.fullmatch(email):
+    if settings.identity == "off" or not _EMAIL.fullmatch(email):
         return None
     if settings.identity == "raw":
+        if not _RAW_IDENTITY.fullmatch(email):
+            return None
         return "raw:" + email.decode("ascii")
     key = settings.identity_key or b""
     digest = hmac.new(key, IDENTITY_DOMAIN + email, hashlib.sha256)
@@ -640,6 +648,16 @@ def _environment(root: Path, *, user_config: bool) -> dict[str, str]:
         environment["GIT_CONFIG_GLOBAL"] = os.devnull
         environment["HOME"] = str(root)
     return environment
+
+
+def _find_git() -> str | None:
+    """Return git from an absolute PATH entry; the current directory never counts."""
+    name = "git.exe" if os.name == "nt" else "git"
+    for entry in _absolute_path().split(os.pathsep):
+        candidate = os.path.join(entry, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
 
 
 def _absolute_path() -> str:

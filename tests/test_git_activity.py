@@ -531,6 +531,15 @@ def test_repository_config_cannot_claim_the_user_email(
         f'[includeIf "gitdir:{repo}/"]\n\tpath = {home / "work.gitconfig"}\n'
     )
     assert len(_collect(repo).commits) == 1
+    # Each repository resolves its own email, whatever the collection order.
+    plain, plain_own = _repository(tmp_path / "plain")
+    for order in ((repo, plain), (plain, repo)):
+        collected = _collect(*order, mappings=[("plain", str(plain))])
+        by_project = {}
+        for row in collected.commits:
+            by_project.setdefault(row["project"], set()).add(row["fingerprint"])
+        assert by_project["plain"] == {commit_fingerprint(oid) for oid in plain_own}
+        assert len(by_project["service"]) == 1
 
 
 def test_git_file_targets_must_be_owned(
@@ -564,6 +573,11 @@ def test_git_file_targets_must_be_owned(
 
 def test_submodule_pointers_and_future_dates(tmp_path: Path, home: Path) -> None:
     repo, _ = _repository(tmp_path / "service")
+    _commit(
+        repo,
+        {".gitmodules": b'[submodule "lib"]\n\tpath = vendor/lib\n\tignore = all\n'},
+        date="2026-08-25T14:30:00Z",
+    )
     _git(
         repo,
         "update-index",
@@ -574,7 +588,7 @@ def test_submodule_pointers_and_future_dates(tmp_path: Path, home: Path) -> None
     _git(repo, "commit", "-q", "-m", "bump", date="2026-08-25T15:00:00Z")
     _commit(repo, {"future.txt": b"x\n"}, date="2026-09-30T00:00:00Z")
     result = _collect(repo)
-    assert len(result.commits) == 4  # the forged future commit is dropped
+    assert len(result.commits) == 5  # the forged future commit is dropped
     bump = [
         row for row in result.commits if row["committed_at"].startswith("2026-08-25T15")
     ]
@@ -610,6 +624,10 @@ def test_identity_modes(tmp_path: Path, home: Path) -> None:
     everyone = _collect(repo, identity="hmac", identity_key=KEY, authors="all")
     assert len({row["author_identity"] for row in everyone.commits}) == 2
 
+    # A printable author id without "@" keeps a pseudonym but never a raw identity.
+    hmac_settings = _settings(identity="hmac", identity_key=KEY)
+    assert git_activity._identity(b"builder", hmac_settings)
+    assert git_activity._identity(b"builder", _settings(identity="raw")) is None
     with pytest.raises(GitActivityError, match="git_identity_key_missing"):
         GitActivitySettings(identity="hmac", identity_key=b"short")
     with pytest.raises(GitActivityError, match="git_window_invalid"):

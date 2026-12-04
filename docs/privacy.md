@@ -144,6 +144,17 @@ payload is validated again, and every failure exposes only a fixed code. Project
 machine labels plus activity timestamps remain private operational disclosure; this
 transfer is minimized, not anonymous.
 
+A budget check reads its bounded local configuration and normalized usage
+metadata. Selectors and the configuration path stay local to the check. Detailed
+output reports only numbered rules, fixed metrics and statuses, calendar dates,
+thresholds, aggregate token counts or estimated cost, and bundled pricing metadata.
+Unavailable and partial values are omitted from comparisons and appear as
+`null` in JSON. Share-safe output removes the per-rule data and exposes only the
+overall status and fixed report metadata. That status can still disclose a
+threshold event. Errors use fixed messages and codes. Budget rules and results
+are neither stored in the usage database nor sent to a collector. The documented
+hook ignores its input and returns only fixed messages to the caller.
+
 ## Threat model
 
 Provider files and incoming API payloads are untrusted. Parsers must tolerate malformed
@@ -454,6 +465,25 @@ link or device. At most its last 2 MiB are read. From each response line the com
 keeps only token counters, the model name used for pricing, the timestamp, and the
 deduplication digest computed by the Claude adapter; content is parsed transiently
 and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
+
+## MCP usage tools
+
+`cli-consumption mcp` reads an existing local SQLite usage database in read-only
+mode. It does not collect, migrate, inspect provider stores, or make network
+requests. **The calling client sends MCP results to the model provider as part of
+its context.** Use `--share-safe` to replace project, model, and tool labels with
+selection-local pseudonyms. Provider names, support and token-semantics categories,
+whether a provider has stored usage, UTC days, activity counts, aggregate tokens,
+cache rates, and bundled list-price cost estimates remain visible.
+
+Detailed mode returns bounded identifier-like project, model, and tool labels,
+including recognized public model names with a vendor prefix. It assigns distinct
+pseudonyms to unsupported labels, including paths, free-form text, and labels matching
+stored usage identifiers or digests. Both modes omit
+machine labels, original paths, raw identifiers, per-conversation and per-account
+details, quota samples, and the inputs to rejected tool calls. The SDK's request
+diagnostics are suppressed, and tool failures use fixed error codes. Results are
+bounded by the date window, row limit, and serialized tool result size.
 
 ## Public synthetic demo
 

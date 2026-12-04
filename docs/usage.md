@@ -486,6 +486,210 @@ Each ingestion carries the same counters as `collect --json` in batch mode:
 `batch_duplicates`. `incremental` is `true` when any provider was batched, and each
 failure has only `provider` and a fixed `code`.
 
+## Query local usage through MCP
+
+Install the optional extra with `uv tool install 'cli-consumption[mcp]'`. From a
+checkout, use `uv sync --extra mcp` and the executable in `.venv/bin/`. Run
+`collect` or `quick` separately to populate the SQLite database. The MCP command
+requires an existing database with the current schema. Run `collect` or `report`
+with the current release to upgrade an older database before starting MCP.
+
+Choose an absolute path for the installed executable and the database in the
+examples. The database defaults to `cli-consumption.sqlite` in the client's working
+directory and can also be set with `CLI_CONSUMPTION_DATABASE`. SQLite is opened
+read-only and there is no provider discovery or collection. Once installed, the
+server works offline. The client sends tool results to the model provider. These
+examples enable `--share-safe` to pseudonymize project, model, and tool labels.
+Omit it to see detailed labels. See the [MCP privacy boundary](privacy.md#mcp-usage-tools).
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user cli-consumption -- \
+  /absolute/path/to/cli-consumption mcp --database /absolute/path/to/usage.sqlite --share-safe
+```
+
+[Claude Code MCP configuration](https://code.claude.com/docs/en/mcp).
+
+### Codex
+
+Add this entry to your Codex `config.toml`.
+
+```toml
+[mcp_servers.cli-consumption]
+command = "/absolute/path/to/cli-consumption"
+args = ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+```
+
+[Codex MCP configuration](https://developers.openai.com/codex/mcp).
+
+### Gemini CLI
+
+Add this entry under `mcpServers` in your Gemini CLI `settings.json`.
+
+```json
+{
+  "mcpServers": {
+    "cli-consumption": {
+      "command": "/absolute/path/to/cli-consumption",
+      "args": ["mcp", "--database", "/absolute/path/to/usage.sqlite", "--share-safe"]
+    }
+  }
+}
+```
+
+[Gemini CLI MCP configuration](https://geminicli.com/docs/tools/mcp-server/).
+
+### Tools and limits
+
+| Tool | Purpose |
+| --- | --- |
+| `usage_summary` | Token, conversation, turn, and call totals with estimated cost. |
+| `usage_by` | The same metrics grouped by `model`, `provider`, `project`, or UTC `day`. |
+| `top_tools` | Rank tool names by count of timestamped calls inside the window. |
+| `provider_status` | Adapter support, token semantics, and whether the database contains usage for each provider. |
+
+Every tool accepts an optional `provider` name or documented alias. The first
+three accept `days` from 1 to 90 (default 7) and an exclusive `end_date` in
+`YYYY-MM-DD` format (default tomorrow in UTC). `usage_by` requires `by`. It
+orders days chronologically and other groups by total tokens. Both `usage_by`
+and `top_tools` accept a row `limit` from 1 to 50 (default 20) and return a
+`truncated` flag. Usage totals cover the full selected window. Successful tool
+results contain structured JSON and equivalent text for older clients. A response
+exceeding 16 KiB as a serialized tool result
+returns `result_limit_exceeded`; use a smaller limit or a shorter window.
+
+Costs are estimates at public API list prices from the bundled table. Unpriced
+calls remain unpriced and are counted separately.
+
+## Check local budgets
+
+Create a private `budgets.json` in the working directory or pass an explicit
+`--config` path. The file is strict UTF-8 JSON with version `1`, up to 32 rules,
+and a 64 KiB size limit. Direct symlinks are refused.
+
+```json
+{
+  "version": 1,
+  "timezone": "Europe/Paris",
+  "budgets": [
+    {
+      "period": "day",
+      "metric": "tokens",
+      "provider": "claude",
+      "warning": 100000,
+      "limit": 150000
+    },
+    {
+      "period": "month",
+      "metric": "estimated_cost_usd",
+      "project": "api",
+      "model": "gpt-5",
+      "warning": "5.00",
+      "limit": "15.00"
+    }
+  ]
+}
+```
+
+Omit a selector to include all values for that dimension. Selectors in the same
+rule must all match. Provider aliases work as they do in `report`. Project and
+model labels match the stored labels exactly. Token thresholds are integers.
+Estimated USD thresholds are decimal strings with up to six fractional digits.
+A warning threshold must be positive and below the limit, which is at most
+1,000,000,000,000. Both thresholds take effect when reached.
+
+The periods are the current calendar day, ISO week starting Monday, or calendar
+month in the configured IANA timezone (UTC by default). Calls count from local
+midnight at the start of the period through the instant the check began, including
+both bounds. Daylight saving changes follow the local calendar. The call's own
+timestamp determines its period even if its turn began earlier. Replica ownership
+is resolved before applying windows and selectors, as in the other reports.
+
+```bash
+cli-consumption budget check --config budgets.json --database cli-consumption.sqlite
+cli-consumption budget check --json --share-safe
+```
+
+A check reads the existing usage database at the current schema revision.
+Run collection separately to keep the counters and database schema up to date.
+The check measures recorded additive calls. A rule shows
+`n/d` when there are no matching calls, a matching call has missing counters,
+or an untimed or non-additive observation may belong to the period. Estimated
+cost uses the bundled, versioned public API list prices from
+[ADR 0008](decisions/0008-estimated-cost.md). One unpriceable call makes the
+cost rule unavailable. Partial sums never trigger warnings or limits.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | All measured rules are below warning. One or more rules may be `n/d`. |
+| `10` | At least one measured rule reached warning and none reached its limit. |
+| `11` | At least one measured rule reached its limit. |
+| `2` | Configuration, invocation, or database error. |
+
+JSON uses schema `cli-consumption/budget-check` version `1`. The top-level
+`status` has the first applicable value in the sequence `exceeded`, `warning`,
+`unavailable`, `ok`. Detailed output identifies rules by their one-based order
+in the file. JSON includes each rule's period, local calendar dates with an
+exclusive end date, metric, value, thresholds, and status. Values are integers
+for tokens, decimal strings for estimated USD, or `null` for `n/d`. Estimated
+cost rules also include the bundled pricing currency and version at the report
+level. Budget file and database failures use the fixed `{"error":{"code":"..."}}`
+shape in JSON mode. Share-safe mode
+reports only the overall status and fixed report metadata. It still discloses
+whether the configured budget checks raised an alert.
+
+### Use a Claude Code hook
+
+Use a user-level [`UserPromptSubmit` command hook](https://code.claude.com/docs/en/hooks#userpromptsubmit)
+to act before a new prompt is processed. Save this script as
+`~/.local/bin/check-cli-budget` and make it executable. Put the budget file and
+the separately collected database in the indicated user directories, or
+adjust the paths. The executable must be on the hook's `PATH`.
+
+```sh
+#!/bin/sh
+status=0
+cli-consumption budget check \
+  --config "$HOME/.config/cli-consumption/budgets.json" \
+  --database "$HOME/.local/share/cli-consumption/usage.sqlite" \
+  </dev/null >/dev/null 2>&1 || status=$?
+
+case "$status" in
+  10) printf '%s\n' '{"systemMessage":"Usage budget warning."}' ;;
+  11) printf '%s\n' '{"decision":"block","reason":"Usage budget limit reached.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}' ;;
+  0) ;;
+  *) printf '%s\n' '{"systemMessage":"Usage budget check failed."}' ;;
+esac
+```
+
+In `~/.claude/settings.json`, add the hook to the existing settings.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/check-cli-budget\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Exit `10` displays a warning and lets the prompt proceed. Exit `11` returns a
+blocking decision with a fixed message. An unavailable rule permits the prompt,
+and a configuration or database failure displays a fixed diagnostic and also
+permits it. The script discards the hook input and all budget command output.
+It sends only the static messages shown above to Claude Code. The check applies
+to usage already collected when the prompt is submitted.
+
 ## SQLite, PostgreSQL, migrations, and retention
 
 A file path selects SQLite; a SQLAlchemy URL selects PostgreSQL:

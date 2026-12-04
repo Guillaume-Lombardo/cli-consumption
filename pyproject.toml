@@ -40,6 +40,9 @@ sync = ["httpx>=0.27"]
 snapshots = [
     "cryptography>=45",
 ]
+mcp = [
+    "mcp==1.30.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/Guillaume-Lombardo/cli-consumption"

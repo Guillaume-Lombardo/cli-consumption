@@ -1,0 +1,209 @@
+"""SQL insights equal the dataset reference on fixtures and random stores."""
+
+from __future__ import annotations
+
+import json
+import tracemalloc
+from collections.abc import Iterator
+from datetime import datetime
+from decimal import ROUND_HALF_EVEN
+from pathlib import Path
+from typing import Any
+
+import pytest
+from insights_fixtures import (
+    INSIGHTS_CROSSCHECK_CASES,
+    INSIGHTS_CROSSCHECK_FIXTURE,
+    seed_insights_database,
+)
+from insights_random import random_queries, reference_routing, seed_random_database
+from sqlalchemy.engine import Engine
+from storage_helpers import postgresql_engine
+
+from cli_consumption import insights_report
+from cli_consumption.dashboard import build_dashboard_dataset
+from cli_consumption.insights_report import (
+    COST_QUANTUM,
+    HIGH_PRESSURE,
+    InsightsQuery,
+    RoutingQuery,
+    aggregate_insights,
+    compute_insights,
+    simulate_routing,
+)
+from cli_consumption.pricing import bundled_pricing
+from cli_consumption.reporting import ExportWindow, ReportFilters
+from cli_consumption.storage import create_database_engine
+
+RANDOM_SEEDS = range(24)
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def make_engine(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
+    """Yield a factory of empty engines on the requested dialect."""
+    if request.param == "sqlite":
+        engines: list[Engine] = []
+
+        def sqlite(name: str) -> Engine:
+            engine = create_database_engine(tmp_path / f"{name}.sqlite")
+            engines.append(engine)
+            return engine
+
+        yield sqlite
+        for engine in engines:
+            engine.dispose()
+        return
+    with postgresql_engine() as shared:
+        used: list[bool] = []
+
+        def postgresql(_name: str) -> Engine:
+            # One schema per test; each test seeds a single store.
+            assert not used, "one PostgreSQL store per test"
+            used.append(True)
+            return shared
+
+        yield postgresql
+
+
+def _reference(
+    engine: Engine,
+    window: ExportWindow,
+    filters: ReportFilters,
+    share_safe: bool,
+) -> dict[str, Any]:
+    dataset = build_dashboard_dataset(
+        engine, share_safe=share_safe, window=window, filters=filters
+    )
+    return compute_insights(dataset)
+
+
+def _aggregated(
+    engine: Engine,
+    window: ExportWindow,
+    filters: ReportFilters,
+    share_safe: bool,
+) -> dict[str, Any]:
+    query = InsightsQuery(window=window, filters=filters, share_safe=share_safe)
+    return aggregate_insights(engine, query).indicators
+
+
+def test_sql_insights_match_the_crosscheck_fixture(make_engine: Any) -> None:
+    """Every cross-checked case (also checked against TypeScript) is reproduced."""
+    engine = make_engine("crosscheck")
+    seed_insights_database(engine)
+    expected = {
+        case["name"]: case["expected"]
+        for case in json.loads(INSIGHTS_CROSSCHECK_FIXTURE.read_text("utf-8"))["cases"]
+    }
+    for name, since, until, filters, share_safe in INSIGHTS_CROSSCHECK_CASES:
+        window = ExportWindow(
+            since=None if since is None else datetime.fromisoformat(since),
+            until=None if until is None else datetime.fromisoformat(until),
+        )
+        actual = _aggregated(engine, window, filters, share_safe)
+        # The fixture went through JSON; floats round-trip exactly.
+        assert json.loads(json.dumps(actual)) == expected[name], name
+        assert actual == _reference(engine, window, filters, share_safe), name
+
+
+@pytest.mark.parametrize("seed", RANDOM_SEEDS)
+def test_sql_insights_equal_the_dataset_reference(make_engine: Any, seed: int) -> None:
+    engine = make_engine(f"random-{seed}")
+    seed_random_database(engine, seed)
+    for since, until, providers, projects, machines, share_safe in random_queries(seed):
+        window = ExportWindow(since=since, until=until)
+        filters = ReportFilters(
+            providers=providers, projects=projects, machines=machines
+        )
+        expected = _reference(engine, window, filters, share_safe)
+        actual = _aggregated(engine, window, filters, share_safe)
+        assert actual == expected, (seed, since, until, filters, share_safe)
+        if share_safe:
+            continue
+        route = RoutingQuery("claude-sonnet-4-5", "claude-haiku-4-5")
+        prices = bundled_pricing()
+        with engine.connect() as connection:
+            calls, priced, current, simulated = reference_routing(
+                connection, window, filters, prices, route
+            )
+            routing = simulate_routing(connection, window, filters, prices, route)
+        assert (routing["calls"], routing["priced_calls"]) == (calls, priced)
+        assert routing["current_cost"] == (
+            float(current.quantize(COST_QUANTUM, ROUND_HALF_EVEN)) if priced else None
+        )
+        assert routing["simulated_cost"] == (
+            float(simulated.quantize(COST_QUANTUM, ROUND_HALF_EVEN)) if priced else None
+        )
+
+
+def test_sql_insights_keep_unavailable_values_out_of_ratios(make_engine: Any) -> None:
+    """A provider without a signal is excluded from numerators and denominators."""
+    engine = make_engine("unavailable")
+    seed_insights_database(engine)
+    indicators = _aggregated(engine, ExportWindow(), ReportFilters(), False)
+    # Cursor records aborted turns but its provider has no aborted-turn evidence
+    # elsewhere only when filtered alone; here Claude carries the evidence.
+    assert indicators["cache"]["unavailable_providers"] == ["cursor"]
+    assert indicators["compaction"]["unavailable_providers"] == ["codex", "cursor"]
+    # Codex has no compaction signal: its turns stay out of the per-100 denominator.
+    assert (indicators["compaction"]["events"], indicators["compaction"]["turns"]) == (
+        3,
+        7,
+    )
+    alone = _aggregated(
+        engine, ExportWindow(), ReportFilters(providers=("codex",)), False
+    )
+    assert alone["aborts"] == {
+        "providers": [],
+        "unavailable_providers": ["codex"],
+        "closed_turns": 0,
+        "aborted_turns": 0,
+        "rate": None,
+    }
+
+
+def test_high_pressure_threshold_matches_the_sql_rewrite() -> None:
+    # insights_sql rewrites 5 * input >= 4 * window without overflow for 4/5 only.
+    assert HIGH_PRESSURE == (4, 5)
+
+
+def _peak_bytes(engine: Engine) -> int:
+    tracemalloc.start()
+    try:
+        aggregate_insights(engine, InsightsQuery())
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_sql_insights_memory_does_not_follow_record_count(tmp_path: Path) -> None:
+    """Ten times more records in the same conversations keep the peak flat."""
+    from insights_random import seed_dense_database
+
+    small = create_database_engine(tmp_path / "small.sqlite")
+    large = create_database_engine(tmp_path / "large.sqlite")
+    try:
+        seed_dense_database(small, conversations=40, records_per_conversation=50)
+        seed_dense_database(large, conversations=40, records_per_conversation=500)
+        small_peak = _peak_bytes(small)
+        large_peak = _peak_bytes(large)
+    finally:
+        small.dispose()
+        large.dispose()
+    assert large_peak < small_peak * 1.5 + 256 * 1024, (small_peak, large_peak)
+
+
+def test_insights_no_longer_read_the_dashboard_dataset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("dataset materialized")
+
+    monkeypatch.setattr(insights_report, "compute_insights", refuse)
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        seed_insights_database(engine)
+        report = aggregate_insights(engine, InsightsQuery())
+    finally:
+        engine.dispose()
+    assert report.indicators["cache"]["providers"] == ["claude", "codex"]

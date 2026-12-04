@@ -52,6 +52,9 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
 - `insights_report` derives usage insight indicators from the dashboard dataset at
   read time (no stored column) and mirrors `usageInsights` in `packages/analytics`;
   its own generated cross-check fixture keeps both calculations equal.
+  `insights_sql` computes the same indicators for `report insights` with SQL
+  aggregates over the dashboard selection, without loading the dataset; equivalence
+  tests compare both on random and adversarial stores, on SQLite and PostgreSQL.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

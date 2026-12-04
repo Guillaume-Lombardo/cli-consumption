@@ -815,9 +815,11 @@ metadata, and the dashboard shows the same indicators in its **Usage insights**
 widget. They are correlations, not a measure of quality, productivity, or billing: a
 high abort rate or a low cache rate can have many causes, and nothing here reads
 prompts, responses, tool arguments, or results. Nothing is stored; every value is
-computed at read time from the same dataset the dashboard uses, so the terminal, JSON,
-and dashboard agree for the same selection (a cross-test checks the Python and
-TypeScript calculations against one fixture).
+computed at read time over the same selection the dashboard uses, so the terminal,
+JSON, and dashboard agree for the same selection. The terminal computes the values
+with SQL aggregates; tests check them against the dataset calculation on SQLite and
+PostgreSQL, and a cross-test checks the Python and TypeScript dataset calculations
+against one fixture.
 
 The view accepts `--database`, `--since`, `--until`, `--timezone` (for plain dates),
 repeatable `--provider`, `--project`, and `--machine`, `--share-safe`, `--pricing`, and
@@ -880,15 +882,21 @@ With `--share-safe`, labels become the dashboard's `project-N`, `machine-N`, and
 the window is rounded to UTC days, and repeated tool runs are unavailable. Errors use
 the fixed codes of `report`.
 
-`report insights` reads its selection into memory like a dashboard export, under the
-same limits, checked before reading: 250,000 selected records, an estimated 128 MiB
-of selected values, and 128 MiB for the identifier and label index. A larger selection fails with `report_limit_exceeded`
-rather than reporting partial indicators, since a truncated selection would bias every
-ratio. Records are conversations, turns, model calls, tool calls, and the other
-normalized events, so a busy year of history can reach the limit with a few thousand
-conversations; narrow the report with `--since` and `--until` (for example one quarter
-at a time), or with `--provider`, `--project`, or `--machine`. The error names the
-limit reached and never includes labels, paths, or counts from the database.
+`report insights` computes its indicators with SQL aggregates and never loads the
+selected records into memory, so the dashboard export's limits of 250,000 selected
+records and an estimated 128 MiB of selected values do not apply: a year of history
+needs no `--since`. Memory follows the number of selected conversations and of their
+active UTC days, not the number of turns, calls, or events; on a synthetic year of
+2,200 conversations and 310,200 records, the report takes about 3 seconds and 120 MiB
+of resident memory on SQLite or PostgreSQL (`tests/benchmark_insights.py`). One limit
+remains: the identifiers and labels of the selected conversations (and, with
+`--share-safe`, the aliases) share the dashboard's 128 MiB index budget. A selection
+beyond it fails with `report_limit_exceeded` and `limit` `index_bytes` rather than
+reporting partial indicators, since a truncated selection would bias every ratio;
+narrow the report with `--since` and `--until`, or with `--provider`, `--project`, or
+`--machine`. The error never includes labels, paths, or counts from the database. The
+dashboard widget computes the same indicators from the exported dataset, so an export
+still needs a selection within the dashboard limits.
 
 ## Claude Code status line
 

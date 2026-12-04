@@ -14,6 +14,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the current session transcript, never collects or persists, never echoes text from
   stdin, and supports `--format` and `--no-color`.
 
+- Serve bounded usage and public list-price cost estimates over MCP stdio with
+  `cli-consumption[mcp]`. The server opens an existing SQLite database read-only
+  and supports `--share-safe` label pseudonyms.
+
 - Check daily, weekly, or monthly token and estimated USD budgets with
   `budget check`. Local JSON rules can target providers, projects, and models.
   Stable exit codes support automation, and share-safe output shows the overall

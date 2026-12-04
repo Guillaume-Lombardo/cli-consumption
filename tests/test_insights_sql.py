@@ -20,6 +20,7 @@ from insights_random import random_queries, reference_routing, seed_random_datab
 from sqlalchemy.engine import Engine
 from storage_helpers import postgresql_engine
 
+from cli_consumption import dashboard as dashboard_module
 from cli_consumption import insights_report
 from cli_consumption.dashboard import build_dashboard_dataset
 from cli_consumption.insights_report import (
@@ -207,3 +208,30 @@ def test_insights_no_longer_read_the_dashboard_dataset(
     finally:
         engine.dispose()
     assert report.indicators["cache"]["providers"] == ["claude", "codex"]
+
+
+def test_sql_insights_charge_model_and_project_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Distinct model and project names count against the index budget."""
+    charged: list[str] = []
+    original = dashboard_module._IndexBudget.charge_model_candidate
+
+    def record(budget: Any, value: str) -> None:
+        charged.append(value)
+        original(budget, value)
+
+    monkeypatch.setattr(dashboard_module._IndexBudget, "charge_model_candidate", record)
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        seed_insights_database(engine)
+        cache = aggregate_insights(engine, InsightsQuery()).indicators["cache"]
+    finally:
+        engine.dispose()
+    names = {
+        row["label"]
+        for row in (*cache["by_model"], *cache["by_project"])
+        if row["kind"] == "label"
+    }
+    assert names
+    assert names <= set(charged)

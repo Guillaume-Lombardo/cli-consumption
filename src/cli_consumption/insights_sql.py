@@ -8,8 +8,9 @@ that dataset, so ``report insights`` covers long histories in bounded memory:
 - one small index of the selected conversations (identifier, provider, project,
   external key, and bounds), charged to the dashboard's 128 MiB index budget;
 - per-table ``GROUP BY`` aggregates keyed by conversation and, where an indicator
-  needs it, by model, UTC day, or status, so their size follows conversations and
-  active days rather than records;
+  needs it, by model, UTC day, or status, consumed while they stream into totals
+  per conversation, model name, project, and ISO week; model and project names
+  are charged to the same budget;
 - one window-function query for repeated tool runs, which returns a single row.
 
 The dashboard's "all" range selection is translated into SQL predicates. Stored
@@ -342,6 +343,10 @@ def sql_insights(
                 (by_model, label or "unknown"),
                 (by_project, conversation.project or "unknown"),
             ):
+                if name not in groups and groups is not sessions:
+                    # Model and project names are charged like conversations, so
+                    # their count cannot grow memory past the index budget.
+                    budget.charge_model_candidate(name)
                 entry = groups.setdefault(name, [0, 0])
                 entry[0] += total
                 entry[1] += cached

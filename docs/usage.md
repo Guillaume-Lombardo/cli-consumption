@@ -889,9 +889,10 @@ needs no `--since`. Memory follows the number of selected conversations, model n
 projects, and ISO weeks, not the number of turns, calls, or events; on a synthetic
 year of 2,200 conversations and 310,200 records, the report takes about 3 seconds and
 120 MiB of resident memory on SQLite or PostgreSQL (`tests/benchmark_insights.py`).
-One limit remains: the identifiers and labels of the selected conversations, and with
-`--share-safe` the aliases, are each bounded by the dashboard's 128 MiB index budget.
-A selection beyond it fails with `report_limit_exceeded` and `limit` `index_bytes`
+One limit remains: the identifiers and provider keys of the selected conversations,
+with the model and project names of their calls, are bounded by the dashboard's 128
+MiB index budget, and the `--share-safe` aliases by a budget of the same size. A
+selection beyond it fails with `report_limit_exceeded` and `limit` `index_bytes`
 rather than reporting partial indicators, since a truncated selection would bias every
 ratio; narrow the report with `--since` and `--until`, or with `--provider`,
 `--project`, or `--machine`. The error never includes labels, paths, or counts from

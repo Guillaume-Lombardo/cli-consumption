@@ -6,7 +6,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
-import { UsageInsightsPanel } from "../src/react";
+import { plottedWeeks, UsageInsightsPanel } from "../src/react";
 
 afterEach(cleanup);
 
@@ -193,5 +193,83 @@ describe("usage insights panel", () => {
     expect(
       screen.getByRole("table", { name: "Weekly compaction trend (UTC weeks)" }),
     ).toHaveTextContent("2026-08-0320n/a");
+  });
+
+  it("keeps an empty week between two measured weeks as a gap in the line", () => {
+    const reported = [
+      { week: "2026-08-03", events: 1, turns: 10, per100Turns: 10 },
+      { week: "2026-08-17", events: 2, turns: 10, per100Turns: 20 },
+    ];
+    expect(plottedWeeks(reported).map((week) => [week.week, week.per100Turns])).toEqual(
+      [
+        ["2026-08-03", 10],
+        ["2026-08-10", null],
+        ["2026-08-17", 20],
+      ],
+    );
+    // Unordered or non-weekly input is drawn as reported, never invented.
+    expect(plottedWeeks([...reported].reverse())).toHaveLength(2);
+    expect(
+      plottedWeeks([
+        { ...reported[0], week: "not-a-week" },
+        reported[1],
+      ] as typeof reported),
+    ).toHaveLength(2);
+    expect(plottedWeeks([])).toEqual([]);
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 3,
+            turns: 20,
+            trend: reported,
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    expect(
+      [...line.querySelectorAll(".point-value")].map((node) => node.textContent),
+    ).toEqual(["10.0", "n/a", "20.0"]);
+    // No segment joins 3 Aug to 17 Aug across the empty week.
+    expect(
+      [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
+    ).toEqual(["0.5,50", "2.5,0"]);
+    // The table lists the weeks the insights report.
+    expect(
+      screen
+        .getByRole("table", { name: "Weekly compaction trend (UTC weeks)" })
+        .querySelectorAll("tbody tr"),
+    ).toHaveLength(2);
+  });
+
+  it("writes only the highest and latest values over a long span", () => {
+    const reported = [
+      { week: "2026-01-05", events: 9, turns: 10, per100Turns: 90 },
+      { week: "2026-08-17", events: 2, turns: 10, per100Turns: 20 },
+    ];
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 11,
+            turns: 20,
+            trend: reported,
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    const values = line.querySelectorAll(".point-value");
+    expect(values).toHaveLength(33);
+    expect(
+      [...line.querySelectorAll(".point-value b")].map((node) => node.textContent),
+    ).toEqual(["90.0", "20.0"]);
   });
 });

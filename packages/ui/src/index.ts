@@ -251,6 +251,24 @@ export function formatBounds(since: Date | null, until: Date | null): string {
   return "All history";
 }
 
+/**
+ * The bounds an offline selection applies, for `formatBounds`. A selection with no
+ * chosen end ("all", or a custom range without "To") ends at the export's own end
+ * when the export has one, never at the latest activity, and is open otherwise.
+ * `exportUntil` is the export's exclusive end.
+ */
+export function selectionBounds(
+  range: { start: Date | null; end: Date } | null | undefined,
+  { openEnd, exportUntil }: { openEnd: boolean; exportUntil: Date | null },
+): { since: Date | null; until: Date | null } {
+  const until = openEnd
+    ? exportUntil && Number.isFinite(exportUntil.getTime())
+      ? new Date(exportUntil.getTime() - 1)
+      : null
+    : (range?.end ?? null);
+  return { since: range?.start ?? null, until };
+}
+
 /** Format a short UTC day label ("8 Aug") for chart axes. */
 export function formatDay(date: string): string {
   const parsed = new Date(`${date}T00:00:00Z`);

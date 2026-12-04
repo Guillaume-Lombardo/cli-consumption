@@ -104,6 +104,7 @@ const PAIRS = [
   ["Peak point", "--ink", "--bg", MARK],
   ["Context pressure median fill", "--accent", "--bg", MARK],
   ["Context pressure p95 tick", "--ink", "--bg", MARK],
+  ["Context pressure p95 tick halo on the median fill", "--bg", "--mix-0", MARK],
   ["Context pressure track edge (scale; values written)", "--rule", "--bg", INFO],
   ["Token series colour 0", "--series-0", "--bg", MARK],
   ["Token series colour 1", "--series-1", "--bg", MARK],

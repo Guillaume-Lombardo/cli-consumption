@@ -260,6 +260,28 @@ test("single bound desktop", async ({ browser }) => {
   }
 });
 
+test("long labels desktop", async ({ browser }) => {
+  // A valid 120-character project name must not push the insight measures out of
+  // view: the cache tables wrap their labels instead of scrolling at 1440 px.
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const name = `demo-api-${"long-synthetic-project-name-".repeat(5)}`.slice(0, 120);
+  const path = resolve(output, "long-label-demo.html");
+  writeFileSync(path, html.replaceAll('"project":"demo-api"', `"project":"${name}"`));
+  for (const theme of themes) {
+    const context = await open(browser, "desktop", theme);
+    const page = await context.newPage();
+    await page.goto(pathToFileURL(path).href);
+    await page.locator("[data-widget-type]").first().waitFor();
+    await settle(page);
+    await recordOverflow(page, `offline-desktop-${theme}-long`);
+    await recordTables(page, `offline-desktop-${theme}-long`);
+    await page.locator(".usage-insights").screenshot({
+      path: resolve(output, `offline-desktop-${theme}-long.png`),
+    });
+    await context.close();
+  }
+});
+
 test("token series overall", async ({ browser }) => {
   // The overall series is a line on the headline's buckets; breakdowns stay columns.
   for (const device of ["desktop", "mobile"] as const) {

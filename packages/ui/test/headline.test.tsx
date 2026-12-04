@@ -10,6 +10,7 @@ import {
   comparableWindow,
   formatDay,
   formatBounds,
+  selectionBounds,
   formatPeriod,
   formatTimestamp,
   isUnavailable,
@@ -148,6 +149,32 @@ describe("period and day labels", () => {
       formatBounds(new Date("2026-08-03T00:00:00Z"), new Date("2026-08-23T12:00:00Z")),
     ).toBe("3 Aug – 23 Aug 2026 · 21 d");
     expect(formatPeriod(null, new Date())).toBe("All history");
+    // Without a chosen end, an export's own end bounds the selection, not the
+    // latest activity (7 Aug) inside it.
+    const lastActivity = { start: null, end: new Date("2026-08-07T23:59:59.999Z") };
+    const exportUntil = new Date("2026-08-17T00:00:00Z");
+    const label = (
+      range: { start: Date | null; end: Date },
+      openEnd: boolean,
+      until: Date | null,
+    ) => {
+      const bounds = selectionBounds(range, { openEnd, exportUntil: until });
+      return formatBounds(bounds.since, bounds.until);
+    };
+    expect(label(lastActivity, true, exportUntil)).toBe("until 16 Aug 2026");
+    expect(label(lastActivity, true, null)).toBe("All history");
+    // A chosen end stays the end; a start is kept with either.
+    expect(label(lastActivity, false, exportUntil)).toBe("until 7 Aug 2026");
+    expect(
+      label(
+        { ...lastActivity, start: new Date("2026-08-03T00:00:00Z") },
+        true,
+        exportUntil,
+      ),
+    ).toBe("3 Aug – 16 Aug 2026 · 14 d");
+    expect(
+      label({ ...lastActivity, start: new Date("2026-08-03T00:00:00Z") }, true, null),
+    ).toBe("from 3 Aug 2026");
     expect(formatPeriod(new Date("invalid"), new Date())).toBe("All history");
     expect(formatDay("2026-08-08")).toBe("8 Aug");
     // Fixed abbreviations: never the "Sept" some ICU versions print for en-GB.

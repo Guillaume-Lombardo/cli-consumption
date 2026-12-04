@@ -914,12 +914,15 @@ export function HeadlineBand({
   hero,
   id,
   keys,
+  pendingComparison,
   period,
   readouts,
   trend,
 }: {
   comparison?: string | null;
   comparisonTitle?: string;
+  /** Room kept on phones for a comparison line still on its way. */
+  pendingComparison?: string | null;
   hero: ReactNode;
   id?: string;
   keys: ReactNode;
@@ -933,6 +936,10 @@ export function HeadlineBand({
         <b>{keepLength(period)}</b>
         {comparison ? (
           <span title={comparisonTitle}>{keepLength(comparison)}</span>
+        ) : pendingComparison ? (
+          <span aria-hidden="true" className="period-reserve">
+            {keepLength(pendingComparison)}
+          </span>
         ) : null}
       </p>
       <div className="headline-main">
@@ -1015,7 +1022,7 @@ export function HeadlineMetrics({
   id,
   period,
   previous,
-  reserveChanges = false,
+  pendingComparison = null,
   tokensHelp,
   tokensPerTurnTitle,
   trend,
@@ -1032,10 +1039,10 @@ export function HeadlineMetrics({
     "activeDays" | "closedTurns" | "conversations" | "cost" | "tokens"
   > | null;
   /**
-   * A bounded period whose comparison may still arrive: its change lines keep
-   * their room on phones, so the figures below do not move when it lands.
+   * The previous period of a comparison still on its way: its line and the
+   * change lines keep their room on phones, so nothing moves when it lands.
    */
-  reserveChanges?: boolean;
+  pendingComparison?: string | null;
   tokensHelp: string;
   tokensPerTurnTitle?: string;
   trend: ReadonlyArray<{ date: string; value: number }>;
@@ -1045,6 +1052,7 @@ export function HeadlineMetrics({
   const change = (current: number | null, before: number | null | undefined) =>
     previous ? periodChange(current, before) : null;
   const deltaLabel = comparison?.label;
+  const reserveChanges = !comparison && Boolean(pendingComparison);
   // Costs compare only when every call of both periods has a list price: two
   // partial sums cover different calls and their ratio would mislead.
   const costComparable =
@@ -1056,6 +1064,7 @@ export function HeadlineMetrics({
     <HeadlineBand
       comparison={comparison ? `compared with ${comparison.span}` : null}
       comparisonTitle={comparison?.title}
+      pendingComparison={reserveChanges ? `compared with ${pendingComparison}` : null}
       hero={
         <Metric
           delta={change(values.tokens, previous?.tokens)}
@@ -1701,7 +1710,44 @@ export function PressureGauge({
  * written above it; a week without turns has no rate and breaks the line. The
  * counts stay in a table under a disclosure.
  */
-function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"] }) {
+type CompactionWeek = UsageInsights["compaction"]["trend"][number];
+
+/** Weekly values written beside their points up to this many plotted weeks. */
+const WEEK_LABEL_LIMIT = 16;
+
+/**
+ * The plotted weeks: the reported ones, plus every UTC week between them that has
+ * no turn, as an unmeasured gap. Points then sit at their real distance and the
+ * line never joins two weeks across an empty one.
+ */
+export function plottedWeeks(trend: readonly CompactionWeek[]): CompactionWeek[] {
+  const WEEK_MS = 7 * 86_400_000;
+  const byWeek = new Map(trend.map((week) => [week.week, week]));
+  const first = Date.parse(`${trend[0]?.week}T00:00:00Z`);
+  const last = Date.parse(`${trend.at(-1)?.week}T00:00:00Z`);
+  // Weeks are Mondays in ascending order; anything else is drawn as reported.
+  if (
+    !Number.isFinite(first) ||
+    !Number.isFinite(last) ||
+    last < first ||
+    (last - first) % WEEK_MS !== 0 ||
+    (last - first) / WEEK_MS > 520
+  )
+    return [...trend];
+  const weeks: CompactionWeek[] = [];
+  for (let time = first; time <= last; time += WEEK_MS) {
+    const week = new Date(time).toISOString().slice(0, 10);
+    weeks.push(byWeek.get(week) ?? { week, events: 0, turns: 0, per100Turns: null });
+  }
+  return weeks.length >= trend.length ? weeks : [...trend];
+}
+
+function CompactionTrend({
+  trend: reported,
+}: {
+  trend: UsageInsights["compaction"]["trend"];
+}) {
+  const trend = plottedWeeks(reported);
   const count = trend.length;
   const peak = Math.max(0, ...trend.map((week) => week.per100Turns ?? 0));
   const height = (value: number) => (peak > 0 ? value / peak : 0);
@@ -1717,6 +1763,14 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
   });
   if (run.length) runs.push(run.join(" "));
   const rate = (value: number | null) => (value === null ? "n/a" : value.toFixed(1));
+  // A long span writes the latest and the highest values; the table has them all.
+  const peakIndex = trend.reduce(
+    (best, week, index) =>
+      (week.per100Turns ?? -1) > (trend[best]?.per100Turns ?? -1) ? index : best,
+    0,
+  );
+  const written = (index: number) =>
+    count <= WEEK_LABEL_LIMIT || index === peakIndex || index === count - 1;
   return (
     <figure className="point-trend">
       <figcaption>Weekly compaction trend · per 100 turns</figcaption>
@@ -1756,7 +1810,7 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
               title={`Week of ${week.week}: ${week.events.toLocaleString("en")} compactions over ${week.turns.toLocaleString("en")} turns`}
             >
               {week.per100Turns === null ? null : <i className="trend-dot" />}
-              <b>{rate(week.per100Turns)}</b>
+              {written(index) ? <b>{rate(week.per100Turns)}</b> : null}
             </span>
           ))}
         </span>

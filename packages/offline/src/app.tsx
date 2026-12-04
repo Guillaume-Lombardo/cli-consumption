@@ -17,6 +17,7 @@ import {
   formatDuration,
   formatPercent,
   formatBounds,
+  selectionBounds,
   formatPeriod,
   formatTimestamp,
   plottedSpan,
@@ -239,14 +240,12 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       ) + 1
     : 0;
   // The bounds that apply: a rolling period, a chosen date or the export window.
-  // Only an "all" or open-ended custom period without an export end runs to the
-  // latest data, so its end is not a bound.
-  const openEnd =
-    (period === "all" || (period === "custom" && !custom.to)) && !coverage.until;
-  const periodLabel = formatBounds(
-    range?.start ?? null,
-    openEnd ? null : (range?.end ?? null),
-  );
+  // Without a chosen end, the end is the export's own, else none.
+  const bounds = selectionBounds(range, {
+    openEnd: period === "all" || (period === "custom" && !custom.to),
+    exportUntil: coverage.until,
+  });
+  const periodLabel = formatBounds(bounds.since, bounds.until);
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,

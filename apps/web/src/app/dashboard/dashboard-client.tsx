@@ -399,6 +399,13 @@ function MetricsView({
           title: COMPARISON_TITLE,
         }
       : null;
+  // While the previous period loads, its span is already known from the query.
+  const pendingWindow = comparing ? previousWindow(query) : null;
+  const pendingBounds = pendingWindow ? windowBounds(pendingWindow.window) : null;
+  const pendingComparison =
+    pendingBounds?.since && pendingBounds.until
+      ? formatPeriod(pendingBounds.since, pendingBounds.until)
+      : null;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
   const workKinds = groupSum(
     slice.work,
@@ -430,7 +437,7 @@ function MetricsView({
         currency={currency}
         period={periodLabel}
         previous={previousValues}
-        reserveChanges={comparing}
+        pendingComparison={pendingComparison}
         tokensHelp="Provider counters · not billing data"
         tokensPerTurnTitle="Median of additive token counters per closed turn"
         trend={trend}

@@ -424,6 +424,11 @@ label {
   white-space: nowrap;
 }
 
+/* Room kept for a comparison line still on its way (phones only, see below). */
+.period-reserve {
+  display: none;
+}
+
 .headline-main {
   align-items: stretch;
   display: grid;
@@ -1403,14 +1408,18 @@ label {
   position: relative;
 }
 
+/* The fill is exactly the median: a 0% median paints nothing. */
 .pressure-track .gauge-segment {
   display: block;
   height: 100%;
+  min-width: 0;
 }
 
+/* A page-coloured halo keeps the tick apart from the fill it may sit on. */
 .pressure-tick {
   background: var(--ink);
   bottom: -0.3rem;
+  box-shadow: 0 0 0 2px var(--bg);
   position: absolute;
   top: -0.3rem;
   transform: translateX(-50%);
@@ -1616,6 +1625,17 @@ tbody th {
 .table-scroll tr > :first-child,
 .conversation-table td {
   white-space: nowrap;
+}
+
+/* Row labels can be long (a project or model name of any length). Beyond phone
+   width they wrap, so the measures beside them stay in view and no table outside
+   the explorer scrolls; phones keep one line and scroll sideways. */
+@media (min-width: 36rem) {
+  .table-scroll:not(.conversation-table) tbody tr > :first-child {
+    min-width: 8rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 .table-scroll:not(.conversation-table) tr > :not(:first-child),
@@ -2073,7 +2093,8 @@ footer p {
     display: inline-block;
   }
 
-  .metric-reserve {
+  .metric-reserve,
+  .period-reserve {
     display: block;
     visibility: hidden;
   }

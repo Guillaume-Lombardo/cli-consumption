@@ -437,6 +437,10 @@ describe("persistent dashboard", () => {
     await screen.findByRole("heading", { name: "Activity" });
     expect(container.querySelector(".metric-delta")).toBeNull();
     expect(container.querySelectorAll(".metric-reserve")).toHaveLength(5);
+    // The comparison line's room too, with the span the query already names.
+    const pendingLine = container.querySelector(".headline-period .period-reserve");
+    expect(pendingLine).toHaveAttribute("aria-hidden", "true");
+    expect(pendingLine?.textContent).toMatch(/^compared with /);
     await waitFor(() => expect(releasePrevious).toBeDefined());
     releasePrevious?.();
     await waitFor(() =>
@@ -444,6 +448,11 @@ describe("persistent dashboard", () => {
     );
     await waitFor(() =>
       expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0),
+    );
+    expect(container.querySelector(".period-reserve")).toBeNull();
+    // The reserved line named the span the comparison now shows.
+    expect(screen.getByText(/^compared with/).textContent).toBe(
+      pendingLine?.textContent,
     );
     // The same sentence as the offline file, from the shared rule.
     expect(screen.getByText(/^compared with/)).toHaveAttribute(

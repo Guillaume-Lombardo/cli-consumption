@@ -7,6 +7,8 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from cli_consumption import models
+from cli_consumption.adapters import _shared
 from cli_consumption.adapters.copilot import CopilotAdapter
 from cli_consumption.cli import app
 from cli_consumption.dashboard import generate_dashboard
@@ -123,7 +125,7 @@ def test_local_cli_retry_links_are_aggregate_only_and_deduplicate_copies(
     assert result.exit_code == 0
     assert json.loads(result.stdout) == {
         "linked_user_turn_retries": None,
-        "linked_tool_call_retries": 1,
+        "linked_permission_recovery_retries": 1,
         "journals_with_supported_prefix": 1,
         "unavailable_journals": 0,
         "observed_recovery_episodes": 1,
@@ -144,8 +146,9 @@ def test_local_cli_retry_links_are_aggregate_only_and_deduplicate_copies(
     )
     human = runner.invoke(app, ["retry-links", "--source", str(home)])
     assert human.exit_code == 0
+    assert "operational, independent of quality and productivity" in human.stdout
     assert "Linked user-turn retries  n/d" in human.stdout
-    assert "Linked tool-call retries  1" in human.stdout
+    assert "Linked permission-recovery retries  1" in human.stdout
 
 
 @pytest.mark.parametrize(
@@ -272,8 +275,88 @@ def test_retry_link_requires_a_unique_failed_predecessor(
         )
 
     report = CopilotAdapter().inspect_retry_links([tmp_path])
-    assert report["linked_tool_call_retries"] is None
+    assert report["linked_permission_recovery_retries"] is None
     assert report["linked_user_turn_retries"] is None
+    if case in {
+        "malformed-resume",
+        "another-version",
+        "source-version-type",
+        "duplicate-json-keys",
+        "split-journal",
+        "split-journal-checkpoint",
+    }:
+        assert report["unavailable_journals"] == 1
+    elif case in {"ordinary-repetition", "retry-model-and-rewind", "resume"}:
+        assert report["journals_with_supported_prefix"] == 1
+        assert report["unresolved_recovery_episodes"] == 0
+    else:
+        assert report["unavailable_journals"] == 0
+        assert report["unresolved_recovery_episodes"] == (
+            2 if case == "cyclic-episodes" else 1
+        )
+
+
+@pytest.mark.parametrize(
+    ("envelope", "payload", "unresolved"),
+    [
+        ({}, {"ownerAgentId": "sub-agent"}, 2),
+        ({}, {"episodeId": "bad episode id"}, 1),
+        ({}, {"ownerSessionId": "foreign-session"}, 2),
+        (
+            {"occurredAt": "2026-12-03T08:00:08Z"},
+            {
+                "episodeId": "ep-one",
+                "attempts": [
+                    _attempt("call-retry", 1, "initial"),
+                    _attempt("call-original", 2, "retry"),
+                    _attempt("third", 3, "retry"),
+                ],
+            },
+            1,
+        ),
+        ({"agentId": "sub-agent"}, {}, 2),
+        ({"checkpoint": True}, {}, 2),
+        ({}, {"status": "recovering"}, 2),
+        ({}, {"reason": "permission_required"}, 2),
+        ({"data": None}, {}, 1),
+    ],
+)
+def test_invalid_recovery_blocks_all_journal_links(
+    tmp_path: Path, envelope: dict[str, Any], payload: dict[str, Any], unresolved: int
+) -> None:
+    record = _recovery(
+        [
+            _attempt("call-retry", 1, "initial"),
+            _attempt("call-original", 2, "retry"),
+        ]
+    )
+    record["data"].update({"episodeId": "ep-conflict", **payload})
+    record.update(envelope)
+    _write(tmp_path, [*_journal_events(), record])
+
+    report = CopilotAdapter().inspect_retry_links([tmp_path])
+    assert report["linked_permission_recovery_retries"] is None
+    assert report["journals_with_supported_prefix"] == 1
+    assert report["unavailable_journals"] == 0
+    assert report["unresolved_recovery_episodes"] == unresolved
+
+
+@pytest.mark.parametrize("parent", [{}, "event-8", "missing-event"])
+def test_unrooted_recovery_blocks_other_episode_links(
+    tmp_path: Path, parent: object
+) -> None:
+    isolated = _recovery(
+        [{**_attempt("unrelated-call", 1, "initial"), "attemptId": "other-attempt"}]
+    )
+    isolated["data"]["episodeId"] = "ep-isolated"
+    isolated["parentId"] = parent
+    _write(tmp_path, [*_journal_events(), isolated])
+
+    report = CopilotAdapter().inspect_retry_links([tmp_path])
+    assert report["linked_permission_recovery_retries"] is None
+    assert report["journals_with_supported_prefix"] == 1
+    assert report["unavailable_journals"] == 0
+    assert report["unresolved_recovery_episodes"] == 2
 
 
 def test_conflicting_same_session_copies_are_unavailable(tmp_path: Path) -> None:
@@ -284,7 +367,7 @@ def test_conflicting_same_session_copies_are_unavailable(tmp_path: Path) -> None
     adapter = CopilotAdapter()
     for roots in ([qualified, other], [other, qualified]):
         report = adapter.inspect_retry_links(roots)
-        assert report["linked_tool_call_retries"] is None
+        assert report["linked_permission_recovery_retries"] is None
         assert report["unavailable_journals"] == 1
 
 
@@ -298,7 +381,9 @@ def test_missing_source_error_omits_local_path(tmp_path: Path) -> None:
     assert CANARY not in result.stderr
 
 
-@pytest.mark.parametrize("variant", ["complete", "missing-terminal", "oversized"])
+@pytest.mark.parametrize(
+    "variant", ["complete", "missing-terminal", "oversized", "foreign-owner"]
+)
 def test_same_episode_in_distinct_journals_is_unresolved(
     tmp_path: Path, variant: str
 ) -> None:
@@ -307,15 +392,41 @@ def test_same_episode_in_distinct_journals_is_unresolved(
     _write(native, _journal_events())
     events = _journal_events()
     events[0]["data"]["sessionId"] = "fork-session"
-    for event in events:
-        if event["type"] == "session.permission_recovery":
-            event["data"]["ownerSessionId"] = "fork-session"
+    if variant != "foreign-owner":
+        for event in events:
+            if event["type"] == "session.permission_recovery":
+                event["data"]["ownerSessionId"] = "fork-session"
     if variant == "oversized":
         events[6]["data"]["attempts"] *= 17
     _write(fork, events[:-1] if variant == "missing-terminal" else events)
     report = CopilotAdapter().inspect_retry_links([native, fork])
-    assert report["linked_tool_call_retries"] is None
+    assert report["linked_permission_recovery_retries"] is None
     assert report["unresolved_recovery_episodes"] == 2
+
+
+def test_read_limit_preserves_observed_conflicting_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = _write(tmp_path / "main", _journal_events())
+    events = _journal_events()
+    events[0]["data"]["sessionId"] = "other-session"
+    for event in events:
+        if event["type"] == "session.permission_recovery":
+            event["data"]["ownerSessionId"] = "other-session"
+    other = _write(tmp_path / "other", events)
+    monkeypatch.setattr(
+        _shared, "MAX_PROVIDER_READ_BYTES", main.stat().st_size + other.stat().st_size
+    )
+    with other.open("a") as journal:
+        journal.write('{"type": "over-budget"}\n')
+
+    report = CopilotAdapter().inspect_retry_links(
+        [tmp_path / "main", tmp_path / "other"]
+    )
+    assert report["linked_permission_recovery_retries"] is None
+    assert report["journals_with_supported_prefix"] == 1
+    assert report["unavailable_journals"] == 1
+    assert report["unresolved_recovery_episodes"] == 1
 
 
 @pytest.mark.parametrize("terminal", ["no-turn-id", "no-data", "non-object"])
@@ -332,7 +443,9 @@ def test_unrelated_call_without_turn_id_does_not_hide_link(
     events.append(event)
     _write(tmp_path, events)
     assert (
-        CopilotAdapter().inspect_retry_links([tmp_path])["linked_tool_call_retries"]
+        CopilotAdapter().inspect_retry_links([tmp_path])[
+            "linked_permission_recovery_retries"
+        ]
         == 1
     )
 
@@ -341,10 +454,49 @@ def test_partial_line_after_resume_does_not_hide_original_link(tmp_path: Path) -
     file = _write(tmp_path, [*_journal_events(), _event("session.resume")])
     with file.open("a") as journal:
         journal.write('{"type": "unfinished"')
-    assert (
-        CopilotAdapter().inspect_retry_links([tmp_path])["linked_tool_call_retries"]
-        == 1
+    report = CopilotAdapter().inspect_retry_links([tmp_path])
+    assert report["linked_permission_recovery_retries"] == 1
+    assert report["unavailable_journals"] == 0
+
+
+@pytest.mark.parametrize("limit", ["records", "bytes", "partial-line"])
+def test_unavailable_journal_preserves_other_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    healthy = _write(tmp_path / "healthy", _journal_events())
+    events = _journal_events()
+    events[0]["data"]["sessionId"] = "other-session"
+    for event in events:
+        if event["type"] == "session.permission_recovery":
+            event["data"].update(ownerSessionId="other-session", episodeId="ep-other")
+    if limit == "records":
+        monkeypatch.setattr(models, "MAX_SNAPSHOT_RECORDS", len(events))
+        events.append({**_event("other.event"), "checkpoint": True})
+    other = _write(tmp_path / "other", events)
+    if limit == "bytes":
+        monkeypatch.setattr(
+            _shared, "MAX_PROVIDER_READ_BYTES", healthy.stat().st_size + 1
+        )
+    if limit == "partial-line":
+        with other.open("a") as journal:
+            journal.write('{"type": "unfinished"')
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "retry-links",
+            "--source",
+            str(tmp_path / "healthy"),
+            "--source",
+            str(tmp_path / "other"),
+            "--json",
+        ],
     )
+    assert result.exit_code == 0
+    report = json.loads(result.stdout)
+    assert report["linked_permission_recovery_retries"] == 1
+    assert report["journals_with_supported_prefix"] == 1
+    assert report["unavailable_journals"] == 1
 
 
 def test_normalized_storage_transfer_and_exports_omit_retry_data(
@@ -379,6 +531,6 @@ def test_normalized_storage_transfer_and_exports_omit_retry_data(
                 "requestFingerprint",
                 "ep-one",
                 "attempt-1",
-                "linked_tool_call_retries",
+                "linked_permission_recovery_retries",
             )
         )

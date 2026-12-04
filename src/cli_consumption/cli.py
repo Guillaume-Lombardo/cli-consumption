@@ -404,16 +404,19 @@ def retry_links(
         if json_output:
             typer.echo(json.dumps(report, sort_keys=True, separators=(",", ":")))
         else:
-            typer.echo("Technical retry observations")
+            typer.echo(
+                "Retry observations "
+                "(operational, independent of quality and productivity)"
+            )
             for label, key in (
                 ("Linked user-turn retries", "linked_user_turn_retries"),
-                ("Linked tool-call retries", "linked_tool_call_retries"),
-                ("Journals with a supported prefix", "journals_with_supported_prefix"),
-                ("Journals unavailable", "unavailable_journals"),
                 (
-                    "Owner-scoped recovery episodes observed",
-                    "observed_recovery_episodes",
+                    "Linked permission-recovery retries",
+                    "linked_permission_recovery_retries",
                 ),
+                ("Journals with a supported prefix", "journals_with_supported_prefix"),
+                ("Unavailable sessions or journal paths", "unavailable_journals"),
+                ("Recovery episodes observed", "observed_recovery_episodes"),
                 ("Recovery episodes unresolved", "unresolved_recovery_episodes"),
             ):
                 value = report[key]

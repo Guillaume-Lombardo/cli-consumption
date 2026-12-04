@@ -12,14 +12,6 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 
 ## Allowed data
 
-`retry-links` inspects explicitly selected local Copilot journals. Source
-version, event and owner scope, episode, attempt, turn and call identifiers,
-ordinals, relation and terminal state are transient correlation data.
-The command publishes counts and coverage only and
-discards the correlation data after the scan. Normalized snapshots, databases,
-reporting responses, share-safe datasets and exports contain no retry data from
-this command. See the [retry qualification](retry-link-qualification.md#data-boundary).
-
 - Provider, source-machine label, project category, and stable provider IDs
 - Conversation and turn timestamps, status, and durations
 - Model identifiers and token counters emitted by the provider, including the
@@ -64,6 +56,17 @@ this command. See the [retry qualification](retry-link-qualification.md#data-bou
 - One bounded, content-free dashboard composition and non-sensitive CAS revision for
   the mono-operator deployment; its internal owner key, canonical JSON, and revision
   are not reporting data or exports
+
+`retry-links` inspects explicitly selected local Copilot journals. Its
+transient correlation data includes the source version and `producer`,
+event `id` and `parentId`, event and owner scope (including
+`detachedFromSpawningParentSessionId`), episode, attempt, turn and call
+identifiers, ordinals, relation, terminal state, `status`, `reason`,
+`disposition`, and `reviewIncomplete`. The command publishes counts and
+coverage and discards the correlation data after the scan. Normalized
+snapshots, databases, reporting responses, share-safe datasets and exports
+contain no retry data from this command.
+[Retry qualification](retry-link-qualification.md#data-boundary).
 
 ## Prohibited data
 

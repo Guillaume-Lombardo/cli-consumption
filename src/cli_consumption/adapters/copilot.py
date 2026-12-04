@@ -121,16 +121,14 @@ class CopilotAdapter:
                         journal = _read_journal(
                             path, budget, directory_fd, audit_only=True
                         )
-                except (OSError, ProviderFileDisappearedError, ProviderFileTypeError):
+                except (OSError, ProviderDataLimitError):
                     unknown += 1
                     continue
                 session_id = journal.session_id
                 if session_id is None:
                     unknown += 1
                     continue
-                observed[session_id].update(
-                    observed_retry_episodes(journal.events, session_id)
-                )
+                observed[session_id].update(observed_retry_episodes(journal.events))
                 result = (
                     summarize_retry_links(journal.events, session_id)
                     if path.name == _ACTIVE_JOURNAL and journal.malformed == 0
@@ -155,7 +153,7 @@ class CopilotAdapter:
         )
         return {
             "linked_user_turn_retries": None,
-            "linked_tool_call_retries": linked or None,
+            "linked_permission_recovery_retries": linked or None,
             "journals_with_supported_prefix": len(measured),
             "unavailable_journals": len(selected) + unknown - len(measured),
             "observed_recovery_episodes": episodes,
@@ -595,11 +593,31 @@ def _read_journal(
     session_id = linked_id = checkpoint_id = previous_file = None
     ambiguous_link = False
     malformed = 0
-    for line in iter_bounded_jsonl_bytes(path, budget, directory_fd=directory_fd):
+    records = 0
+    lines = iter_bounded_jsonl_bytes(path, budget, directory_fd=directory_fd)
+    while True:
+        try:
+            line = next(lines, None)
+        except ProviderDataLimitError:
+            if not audit_only:
+                raise
+            # Retain episode claims already seen in the unavailable prefix.
+            malformed += 1
+            break
+        if line is None:
+            break
         if digest is not None:
             digest.update(line)
+        if audit_only and not line.endswith(b"\n"):
+            malformed += 1
+            break
         if not line.strip():
             continue
+        if audit_only:
+            records += 1
+            if records > models.MAX_SNAPSHOT_RECORDS:
+                malformed += 1
+                break
         try:
             event = json.loads(
                 line, object_pairs_hook=_unique_keys if audit_only else None
@@ -657,9 +675,9 @@ def _read_journal(
                 checkpoint_id = checkpoint_id or _label(data.get("sessionId"), 512)
             else:
                 session_id = session_id or _label(data.get("sessionId"), 512)
-        if not checkpoint:
-            if audit_only and len(events) >= models.MAX_SNAPSHOT_RECORDS:
-                raise ProviderDataLimitError("provider_retry_journal_limit_exceeded")
+        if not checkpoint or (
+            audit_only and event_type == "session.permission_recovery"
+        ):
             events.append(event)
 
     if ambiguous_link or (

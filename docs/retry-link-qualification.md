@@ -77,18 +77,31 @@ qualify, even when the episode contains a `retry` label.
 Use `cli-consumption retry-links --source COPILOT_HOME` on a trusted local
 source or copy. Repeat `--source` to scan copies and add `--json` for structured
 output. The initial scope is the original pre-resume prefix of unrotated
-1.0.119 journals. Split, checkpoint-only and foreign-owner history, other
-versions, conflicting copies and incomplete or ambiguous evidence cannot
-establish an edge. A second owner-scoped occurrence makes an episode ambiguous
-even if that occurrence lacks a terminal record or has too many attempts for
-the bounded projection. Opaque attempt data leaves links in that journal
-unresolved. Inspection stops at the resume marker. A valid original marker
-preserves the prefix, so a partially written later record cannot change its
-evidence. A malformed marker leaves the journal unavailable. A journal can
-contribute coverage with no observed episodes.
-Output gives journal coverage, observed owner-scoped episodes, unresolved
-episodes and the linked subset. With zero qualified episodes, the linked count
-is `n/d` (`null` in JSON). The subset supplies no whole-scope rate.
+1.0.119 journals. Each recovery record in that prefix must have an original
+envelope rooted at the journal header, belong to the main session, have a
+valid episode ID and carry one or two valid attempts with the matching status
+and reason. A single invalid record leaves every recovery episode in that
+journal unresolved.
+Conflicting claims within a journal or the same episode ID in distinct
+sessions also prevent a link. An identifiable claim in another session can
+make an episode ambiguous even when that claim lacks a complete proof.
+
+Inspection stops at the resume marker. A valid original marker preserves the
+prefix, so a partially written later record cannot change its evidence.
+Unsupported versions, split history, conflicting copies, malformed resume
+markers, and incomplete final lines encountered before resume leave the
+journal unavailable. The scan limits each prefix to 250,000 records, each
+line to 8 MiB, each file to 256 MiB, and total reads to 512 MiB. A journal
+that exceeds a read limit counts as unavailable. Episode claims observed
+before the limit still inform conflict detection as scanning continues.
+
+Output includes journal coverage, identifiable recovery episodes observed
+within that coverage, and the number unresolved. The
+`unavailable_journals` count combines distinct session IDs for unavailable
+journals with each selected path whose session ID could not be established.
+A journal can contribute coverage with no identifiable episodes.
+`linked_permission_recovery_retries` counts only qualified permission
+recovery links and displays `n/d` (`null` in JSON) if none qualify.
 
 ## Case checks
 

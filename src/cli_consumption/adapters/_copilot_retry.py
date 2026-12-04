@@ -45,7 +45,6 @@ _ATTEMPT_FIELDS = (
     "reviewIncomplete",
 )
 _TOOL_EVENTS = {"tool.execution_start", "tool.execution_complete"}
-_MAX_PROJECTED_ATTEMPTS = 32
 
 
 def _scalar_fields(payload: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
@@ -78,14 +77,13 @@ def retry_event_metadata(event: dict[str, Any]) -> dict[str, Any]:
     data = _scalar_fields(payload, _DATA_FIELDS.get(kind, ()))
     if kind == "session.permission_recovery":
         attempts = payload.get("attempts")
-        if isinstance(attempts, list) and len(attempts) <= _MAX_PROJECTED_ATTEMPTS:
+        if isinstance(attempts, list) and 1 <= len(attempts) <= 2:
             data["attempts"] = [
                 _scalar_fields(attempt, _ATTEMPT_FIELDS)
                 if isinstance(attempt, dict)
                 else None
                 for attempt in attempts
             ]
-        # Ownership is useful for ambiguity even when attempts are opaque.
     header["data"] = data
     return header
 
@@ -123,24 +121,14 @@ def retry_resume_boundary(event: dict[str, Any]) -> bool:
     return event.get("type") == "session.resume"
 
 
-def observed_retry_episodes(events: list[dict[str, Any]], session_id: str) -> set[str]:
+def observed_retry_episodes(events: list[dict[str, Any]]) -> set[str]:
     return {
         episode
         for event in events
         if event.get("type") == "session.permission_recovery"
-        and is_original_retry_event(event)
         and isinstance(payload := event.get("data"), dict)
-        and (episode := _owned_episode_id(payload, session_id)) is not None
+        and (episode := _identifier(payload.get("episodeId"))) is not None
     }
-
-
-def _owned_episode_id(payload: dict[str, Any], session_id: str) -> str | None:
-    if (
-        payload.get("ownerSessionId") == session_id
-        and payload.get("ownerAgentId") is None
-    ):
-        return _identifier(payload.get("episodeId"))
-    return None
 
 
 def _identifier(value: object) -> str | None:
@@ -173,20 +161,42 @@ def _attempts(value: object) -> tuple[_Attempt, ...] | None:
     return tuple(attempts)
 
 
+def _recovery_snapshot(
+    event: dict[str, Any], session_id: str
+) -> tuple[str, tuple[_Attempt, ...]] | None:
+    payload = event.get("data")
+    if (
+        not is_original_retry_event(event)
+        or not isinstance(payload, dict)
+        or payload.get("ownerSessionId") != session_id
+        or payload.get("ownerAgentId") is not None
+    ):
+        return None
+    episode = _identifier(payload.get("episodeId"))
+    attempts = _attempts(payload.get("attempts"))
+    if episode is None or attempts is None:
+        return None
+    expected = (
+        ("recovering", "permission_required")
+        if len(attempts) == 1
+        else ("blocked", "repeated_attempt")
+    )
+    if (payload.get("status"), payload.get("reason")) != expected:
+        return None
+    return episode, attempts
+
+
 def _observations_link(
-    observations: list[_Observation | None],
+    observations: list[_Observation],
     starts: dict[str, list[tuple[int, str | None]]],
     terminals: dict[str, list[tuple[int, str | None, bool]]],
-    identifier_episodes: Counter[tuple[str, str]],
+    unique_identifiers: set[tuple[str, str]],
     ancestry: dict[int, tuple[int, int]],
 ) -> tuple[str, str] | None:
-    # Each non-checkpoint snapshot must independently agree about ownership.
     # An additional snapshot or prior candidate has no qualified predecessor.
     if len(observations) != 2:
         return None
     initial, retried = observations
-    if initial is None or retried is None:
-        return None
     if len(initial.attempts) != 1 or len(retried.attempts) != 2:
         return None
     first, second = retried.attempts
@@ -194,10 +204,10 @@ def _observations_link(
         first != initial.attempts[0]
         or first.identity == second.identity
         or first.call == second.call
-        or identifier_episodes["toolCallId", first.call] != 1
-        or identifier_episodes["toolCallId", second.call] != 1
-        or identifier_episodes["attemptId", first.identity] != 1
-        or identifier_episodes["attemptId", second.identity] != 1
+        or ("toolCallId", first.call) not in unique_identifiers
+        or ("toolCallId", second.call) not in unique_identifiers
+        or ("attemptId", first.identity) not in unique_identifiers
+        or ("attemptId", second.identity) not in unique_identifiers
     ):
         return None
     first_start = starts.get(first.call, [])
@@ -279,21 +289,29 @@ def summarize_retry_links(
 
     starts: dict[str, list[tuple[int, str | None]]] = defaultdict(list)
     terminals: dict[str, list[tuple[int, str | None, bool]]] = defaultdict(list)
-    episodes: dict[str, list[_Observation | None]] = {}
-    episode_identifiers: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    episodes: dict[str, list[_Observation]] = defaultdict(list)
     positions: dict[str, int] = {}
     children: dict[int, list[int]] = defaultdict(list)
     resumed_at: int | None = None
-    opaque_attempts = False
+    invalid_recovery = False
     for position, event in enumerate(events):
+        kind = event.get("type")
+        identity = _identifier(event.get("id"))
+        if kind == "session.permission_recovery":
+            recovery = _recovery_snapshot(event, session_id)
+            if recovery is None or identity is None or identity in positions:
+                invalid_recovery = True
+            else:
+                episode, attempts = recovery
+                episodes[episode].append(_Observation(position, attempts))
         if not is_original_retry_event(event):
             if retry_resume_boundary(event):
                 return None
             continue
-        identity = _identifier(event.get("id"))
         if identity is None or identity in positions:
+            if kind == "session.permission_recovery":
+                continue
             return None
-        kind = event.get("type")
         parent = _identifier(event.get("parentId"))
         if parent is not None and parent in positions:
             children[positions[parent]].append(position)
@@ -301,45 +319,12 @@ def summarize_retry_links(
         if kind == "session.start" and position > 0:
             return None
         payload = event.get("data")
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) and kind != "session.permission_recovery":
             return None
         if retry_resume_boundary(event):
             resumed_at = position
             break
-        if kind == "session.permission_recovery":
-            episode = _owned_episode_id(payload, session_id)
-            if episode is None:
-                continue
-            observations = episodes.setdefault(episode, [])
-            raw_attempts = payload.get("attempts")
-            if isinstance(raw_attempts, list):
-                episode_identifiers[episode].update(
-                    (field, identifier)
-                    for attempt in raw_attempts
-                    if isinstance(attempt, dict)
-                    for field in ("toolCallId", "attemptId")
-                    if (identifier := _identifier(attempt.get(field))) is not None
-                )
-            else:
-                # This owned episode's call references cannot be ruled out
-                # as competing claims on another episode in the journal.
-                opaque_attempts = True
-            attempts = _attempts(raw_attempts)
-            expected = "recovering" if attempts and len(attempts) == 1 else "blocked"
-            reason = (
-                "permission_required"
-                if expected == "recovering"
-                else "repeated_attempt"
-            )
-            if (
-                attempts is None
-                or payload.get("status") != expected
-                or payload.get("reason") != reason
-            ):
-                observations.append(None)
-            else:
-                observations.append(_Observation(position, attempts))
-        elif kind in _TOOL_EVENTS:
+        if kind in _TOOL_EVENTS and isinstance(payload, dict):
             call = _identifier(payload.get("toolCallId"))
             turn = _identifier(payload.get("turnId"))
             if call is None:
@@ -351,24 +336,34 @@ def summarize_retry_links(
                     (position, turn, payload.get("success") is False)
                 )
 
-    identifier_episodes = Counter(
-        identifier
-        for identifiers in episode_identifiers.values()
-        for identifier in identifiers
-    )
     ancestry = (
         _ancestry_intervals(children) if episodes or resumed_at is not None else {}
     )
     if resumed_at is not None and resumed_at not in ancestry:
         return None
-    if opaque_attempts:
-        return RetryCoverage(len(episodes), frozenset())
+    if invalid_recovery or any(
+        observation.position not in ancestry
+        for observations in episodes.values()
+        for observation in observations
+    ):
+        return RetryCoverage(len(observed_retry_episodes(events)), frozenset())
+    identifier_counts: Counter[tuple[str, str]] = Counter()
+    for observations in episodes.values():
+        identifiers: set[tuple[str, str]] = set()
+        for observation in observations:
+            for attempt in observation.attempts:
+                identifiers.add(("attemptId", attempt.identity))
+                identifiers.add(("toolCallId", attempt.call))
+        identifier_counts.update(identifiers)
+    unique_identifiers = {
+        identifier for identifier, count in identifier_counts.items() if count == 1
+    }
     links = frozenset(
         (episode, *link)
         for episode, observations in episodes.items()
         if (
             link := _observations_link(
-                observations, starts, terminals, identifier_episodes, ancestry
+                observations, starts, terminals, unique_identifiers, ancestry
             )
         )
         is not None

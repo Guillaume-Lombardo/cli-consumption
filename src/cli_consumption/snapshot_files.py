@@ -240,6 +240,11 @@ class SnapshotFileSetWriter:
         return True
 
 
+def is_part_name(name: str) -> bool:
+    """Return whether ``name`` is reserved for a member of a numbered set."""
+    return _PART_NAME.search(name) is not None
+
+
 def part_path(output: Path, number: int) -> Path:
     """Return the path of one numbered part of a snapshot file set."""
     return output.with_name(f"{output.name}{PART_SUFFIX}{number:04d}")
@@ -288,9 +293,10 @@ def verify_snapshot_inputs(paths: list[Path], verification_key: Path) -> list[st
             raise SnapshotFileError("snapshot_file_invalid")
         if name is None or set_part is None:
             continue
-        if int(name.group(1)) != set_part.part:
+        if int(name.group(1)) != set_part.part or name.start() == 0:
             raise SnapshotFileError("snapshot_file_invalid")
-        base = Path(os.path.abspath(path.with_name(path.name[: name.start()])))
+        # Aliases of one directory name the same base.
+        base = path.parent.resolve() / path.name[: name.start()]
         sets.setdefault(set_part.set_id, []).append(set_part)
         bases.setdefault(set_part.set_id, set()).add(base)
         sets_of_base.setdefault(base, set()).add(set_part.set_id)

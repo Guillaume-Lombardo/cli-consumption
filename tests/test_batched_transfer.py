@@ -890,6 +890,15 @@ def test_incomplete_mixed_or_renamed_part_sets_are_refused(
     assert restored.exit_code == 0, restored.output
     one_by_one = _snapshot_ingest(public_key, tmp_path / "each.sqlite", *each)
     assert one_by_one.exit_code == 0, one_by_one.output
+    alias = tmp_path / "alias"
+    alias.symlink_to(output.parent, target_is_directory=True)
+    aliased = [alias / first.name, second, last]
+    through_alias = _snapshot_ingest(public_key, tmp_path / "alias.sqlite", *aliased)
+    assert through_alias.exit_code == 0, through_alias.output
+
+    # A member renamed to a bare part name has no base and is refused cleanly.
+    shutil.copyfile(first, tmp_path / ".part-0001")
+    _refused(public_key, database, tmp_path / ".part-0001", second, last)
 
     # Members of one set swapped between part names keep their signed position.
     second.write_bytes(last.read_bytes())

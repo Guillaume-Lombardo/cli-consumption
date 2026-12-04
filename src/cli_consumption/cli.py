@@ -383,8 +383,14 @@ def snapshot_create(
     A store that needs bounded batches is written as partial snapshots, packed into
     one file or, beyond one file's bounds, into numbered ``.part-NNNN`` files.
     """
-    from cli_consumption.snapshot_files import SnapshotFileError, write_snapshot_file
+    from cli_consumption.snapshot_files import (
+        SnapshotFileError,
+        is_part_name,
+        write_snapshot_file,
+    )
 
+    if is_part_name(output.name):
+        _abort_snapshot("snapshot_file_invalid", json_output=json_output)
     try:
         plans, mappings = _plan_collection(
             provider, source, project, mode=_collection_mode(incremental)

@@ -416,6 +416,19 @@ a public price applied to visible token counters, a recipient can compare the ra
 with public price lists and may narrow down which vendor model family a pseudonymized
 model belongs to; share-safe output remains minimized, not anonymous.
 
+`report insights` and the dashboard's Usage insights widget add only derived counts,
+token sums, and ratios computed at read time from fields the dashboard dataset already
+carries: provider names, model and project labels (or their share-safe aliases) in the
+bounded cache breakdowns, UTC week start dates, and, for the routing what-if, the two
+model names given on the command line, call counts, and estimated amounts. Nothing is
+stored and no migration is involved. Tool names are read only to compare consecutive
+calls inside one turn; no tool name, identifier, path, timestamp finer than a UTC week,
+or content reaches an insight output, and the indicator is disabled in share-safe
+output, where names are already replaced by categories. Model names given to
+`--route-from` and `--route-to` are validated against a strict pattern before use and
+never echoed in errors. Every insight output states that the indicators are
+correlations from metadata, not a measure of quality, productivity, or billing.
+
 ## Public synthetic demo
 
 The repository preview is generated only by `docs/demo/generate.py`. Its provider,

@@ -8,6 +8,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `report insights` and a dashboard **Usage insights** widget derive cache read rates
+  (by model and project, low-cache sessions), compactions per 100 turns with a weekly
+  trend, high context pressure, aborted turns, failed work items, repeated tool runs,
+  and subagent token share from stored metadata, with documented definitions. A
+  provider that never records a signal shows `n/a`, never zero. `--route-from`,
+  `--route-to`, and `--route-share` add a routing what-if at public list prices. The
+  indicators are correlations, not a measure of quality, productivity, or billing.
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

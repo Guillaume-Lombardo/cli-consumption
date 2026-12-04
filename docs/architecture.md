@@ -42,6 +42,9 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   equal to the TypeScript analytics. `terminal_report` renders its results for the
   `report` and `quick` commands, and later consumers such as a status line, an MCP
   server, or budgets can reuse the same versioned JSON contract.
+- `insights_report` derives usage insight indicators from the dashboard dataset at
+  read time (no stored column) and mirrors `usageInsights` in `packages/analytics`;
+  its own generated cross-check fixture keeps both calculations equal.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

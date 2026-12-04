@@ -50,6 +50,7 @@ WIDGET_REGISTRY: dict[str, tuple[int, int, int, int]] = {
     "technical-work-items": (3, 12, 1, 4),
     "cohorts": (6, 12, 1, 6),
     "data-quality": (3, 12, 1, 4),
+    "usage-insights": (6, 12, 1, 6),
     "conversation-explorer": (12, 12, 2, 8),
 }
 WidgetType = Literal[
@@ -64,6 +65,7 @@ WidgetType = Literal[
     "technical-work-items",
     "cohorts",
     "data-quality",
+    "usage-insights",
     "conversation-explorer",
 ]
 
@@ -158,31 +160,49 @@ class DashboardLayoutState:
         return dashboard_layout_etag(self.revision)
 
 
-def _default_widget(widget_type: str, index: int) -> dict[str, Any]:
-    full = widget_type in {"headline-metrics", "conversation-explorer"}
-    return {
-        "id": widget_type,
-        "type": widget_type,
-        "position": {
-            "x": 0 if full or index % 2 else 6,
-            "y": 0 if index == 0 else (index + 1) // 2,
-        },
-        "size": {
-            "width": 12 if full else 6,
-            "height": 2 if widget_type == "conversation-explorer" else 1,
-        },
-        "config": {},
-    }
+_FULL_WIDTH_DEFAULTS = frozenset(
+    {"headline-metrics", "usage-insights", "conversation-explorer"}
+)
+_DEFAULT_HEIGHTS = {"usage-insights": 2, "conversation-explorer": 2}
+
+
+def _default_widgets() -> list[dict[str, Any]]:
+    """Pair half-width widgets left to right; full-width widgets take a new row."""
+    widgets: list[dict[str, Any]] = []
+    row = 0
+    left_taken = False
+    for widget_type in WIDGET_REGISTRY:
+        height = _DEFAULT_HEIGHTS.get(widget_type, 1)
+        if widget_type in _FULL_WIDTH_DEFAULTS:
+            if left_taken:
+                row += 1
+                left_taken = False
+            x, y, width = 0, row, 12
+            row += height
+        elif left_taken:
+            x, y, width = 6, row, 6
+            row += 1
+            left_taken = False
+        else:
+            x, y, width = 0, row, 6
+            left_taken = True
+        widgets.append(
+            {
+                "id": widget_type,
+                "type": widget_type,
+                "position": {"x": x, "y": y},
+                "size": {"width": width, "height": height},
+                "config": {},
+            }
+        )
+    return widgets
 
 
 DEFAULT_DASHBOARD_LAYOUT_V1 = DashboardLayoutV1.model_validate(
     {
         "version": 1,
         "columns": 12,
-        "widgets": [
-            _default_widget(widget_type, index)
-            for index, widget_type in enumerate(WIDGET_REGISTRY)
-        ],
+        "widgets": _default_widgets(),
     }
 )
 

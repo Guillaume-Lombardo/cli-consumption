@@ -830,6 +830,15 @@ th {
 .cost-breakdown {
   margin-top: 1.25rem;
 }
+.usage-insights caption {
+  color: var(--muted);
+  font-size: 0.85rem;
+  padding-bottom: 0.35rem;
+  text-align: left;
+}
+.usage-insights .table-scroll + .table-scroll {
+  margin-top: 1rem;
+}
 .cost-breakdown-head {
   align-items: baseline;
   display: flex;

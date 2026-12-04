@@ -179,6 +179,40 @@ def build_dashboard_dataset(
         )
 
 
+@contextmanager
+def dashboard_dataset_snapshot(
+    engine: Engine,
+    *,
+    share_safe: bool = False,
+    window: ExportWindow | None = None,
+    filters: ReportFilters | None = None,
+    pricing: PriceTable | None = None,
+) -> Iterator[tuple[dict[str, Any], Connection]]:
+    """Yield one bounded dataset and the snapshot connection that produced it.
+
+    Callers that derive more values from the same selection, such as the usage
+    insights report, read them on this connection so every value is coherent.
+    """
+    initialize_database(engine)
+    active_window = window or ExportWindow()
+    active_filters = filters or ReportFilters()
+    with _dashboard_snapshot(engine) as connection:
+        _enforce_estimate(
+            _estimate_selection(connection, active_window, active_filters)
+        )
+        yield (
+            _dashboard_payload(
+                engine,
+                share_safe=share_safe,
+                window=active_window,
+                filters=active_filters,
+                pricing=pricing,
+                _connection=connection,
+            ),
+            connection,
+        )
+
+
 def _preflight_dashboard(
     engine: Engine,
     *,

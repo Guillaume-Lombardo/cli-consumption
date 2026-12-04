@@ -93,6 +93,12 @@ export const WIDGET_CATALOG: Record<
     metrics: "duration, TTFT, model, ingestion coverage",
     title: "Data quality",
   },
+  "usage-insights": {
+    description:
+      "Correlations from content-free metadata; not a measure of quality or productivity.",
+    metrics: "cache reads, compactions, pressure, aborts, failures, delegation",
+    title: "Usage insights",
+  },
   "conversation-explorer": {
     description: "Accessible exact table for the current selection.",
     metrics: "conversation metadata and detail",

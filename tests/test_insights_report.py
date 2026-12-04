@@ -1,0 +1,414 @@
+from __future__ import annotations
+
+import copy
+import json
+from collections.abc import Iterator
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from insights_fixtures import (
+    INSIGHTS_CROSSCHECK_FIXTURE,
+    TOOL_CANARY,
+    InsightBuilder,
+    render_insights_crosscheck_fixture,
+    seed_insights_database,
+)
+from report_fixtures import CANARY, PATH_CANARY, tokens
+from sqlalchemy.engine import Engine
+from typer.testing import CliRunner
+
+from cli_consumption import cli
+from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
+from cli_consumption.insights_report import (
+    INSIGHTS_NOTICE,
+    InsightsQuery,
+    RoutingQuery,
+    aggregate_insights,
+    compute_insights,
+    render_insights,
+)
+from cli_consumption.models import Snapshot
+from cli_consumption.reporting import ReportFilters
+from cli_consumption.storage import create_database_engine, ingest_snapshot
+from cli_consumption.usage_report import UsageQueryError
+
+runner = CliRunner()
+PRIVATE_LABELS = ("alpha", "beta", "laptop", "desktop", "claude-sonnet-4-5", "gpt-5")
+
+
+@pytest.fixture
+def database(tmp_path: Path) -> Path:
+    directory = tmp_path / f"{CANARY}-private-directory"
+    directory.mkdir()
+    path = directory / "usage.sqlite"
+    engine = create_database_engine(path)
+    try:
+        seed_insights_database(engine)
+    finally:
+        engine.dispose()
+    return path
+
+
+@pytest.fixture
+def engine(database: Path) -> Iterator[Engine]:
+    engine = create_database_engine(database)
+    yield engine
+    engine.dispose()
+
+
+def _assert_private(output: str, *paths: Path) -> None:
+    assert CANARY not in output
+    assert PATH_CANARY not in output
+    assert TOOL_CANARY not in output
+    for path in paths:
+        assert str(path) not in output
+
+
+def _invoke(database: Path, *args: str) -> Any:
+    return runner.invoke(
+        cli.app,
+        ["report", "insights", "--database", str(database), *args],
+        env={"COLUMNS": "100", "NO_COLOR": "1"},
+    )
+
+
+def test_crosscheck_fixture_matches_current_insights(tmp_path: Path) -> None:
+    expected = INSIGHTS_CROSSCHECK_FIXTURE.read_text(encoding="utf-8")
+    assert render_insights_crosscheck_fixture(tmp_path) == expected, (
+        "Regenerate with: uv run python tests/insights_fixtures.py"
+    )
+    for case in json.loads(expected)["cases"]:
+        serialized = json.dumps(case["dataset"])
+        assert CANARY not in serialized
+        assert PATH_CANARY not in serialized
+        # Tool names stay in the detailed dataset but never reach an indicator.
+        assert TOOL_CANARY not in json.dumps(case["expected"])
+        if case["name"] == "share-safe":
+            assert TOOL_CANARY not in serialized
+
+
+def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
+    indicators = aggregate_insights(engine, InsightsQuery()).to_dict()["indicators"]
+
+    cache = indicators["cache"]
+    assert cache["providers"] == ["claude", "codex"]
+    assert cache["unavailable_providers"] == ["cursor"]
+    assert (cache["cache_read_tokens"], cache["input_tokens"]) == (330_000, 540_000)
+    assert cache["rate"] == pytest.approx(330_000 / 540_000, abs=1e-6)
+    assert (cache["low_cache_sessions"], cache["eligible_sessions"]) == (1, 3)
+
+    compaction = indicators["compaction"]
+    assert compaction["unavailable_providers"] == ["codex", "cursor"]
+    assert (compaction["events"], compaction["turns"]) == (3, 7)
+    assert compaction["frequent_sessions"] == 1
+    assert [week["week"] for week in compaction["trend"]] == [
+        "2026-08-03",
+        "2026-08-10",
+    ]
+
+    assert indicators["pressure"] == {
+        "sampled_sessions": 2,
+        "high_pressure_sessions": 1,
+        "share": 0.5,
+    }
+    aborts = indicators["aborts"]
+    assert aborts["providers"] == ["claude", "cursor"]
+    assert (aborts["aborted_turns"], aborts["closed_turns"]) == (2, 8)
+    work = indicators["work_items"]
+    assert (work["failed"], work["finished"], work["providers"]) == (1, 3, ["codex"])
+    assert indicators["tool_repeats"] == {
+        "available": True,
+        "tool_turns": 2,
+        "turns_with_runs": 1,
+        "runs": 2,
+        "share": 0.5,
+    }
+    delegation = indicators["delegation"]
+    assert (delegation["delegated_tokens"], delegation["total_tokens"]) == (
+        21_000,
+        425_500,
+    )
+    assert delegation["delegated_sessions"] == 1
+
+
+def test_unavailable_signals_are_null_not_zero(tmp_path: Path) -> None:
+    build = InsightBuilder()
+    conversation = build.conversation(
+        "cursor",
+        "cursor-only",
+        project="alpha",
+        machine="laptop",
+        models=["auto"],
+        started_at="2026-08-08T10:00:00+00:00",
+        ended_at="2026-08-08T10:30:00+00:00",
+    )
+    turn = build.turn(
+        "cursor", conversation, "turn", started_at="2026-08-08T10:00:00+00:00"
+    )
+    build.call(
+        "cursor",
+        conversation,
+        turn_id=turn,
+        timestamp="2026-08-08T10:01:00+00:00",
+        model="auto",
+        usage=tokens(uncached=0, visible=0),
+    )
+    engine = create_database_engine(tmp_path / "cursor.sqlite")
+    try:
+        for snapshot in build.snapshots.values():
+            ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+        report = aggregate_insights(engine, InsightsQuery())
+    finally:
+        engine.dispose()
+    indicators = report.to_dict()["indicators"]
+    for section, key in (
+        ("cache", "rate"),
+        ("compaction", "per_100_turns"),
+        ("aborts", "rate"),
+        ("work_items", "rate"),
+        ("delegation", "share"),
+    ):
+        assert indicators[section][key] is None, section
+        assert indicators[section]["unavailable_providers"] == ["cursor"], section
+    assert indicators["pressure"]["share"] is None
+    text = render_insights(report, width=80)
+    assert "n/a for cursor: no cache reads recorded" in text
+    assert "0.0%" not in text
+
+
+def test_empty_database_reports_every_indicator_as_unavailable(tmp_path: Path) -> None:
+    engine = create_database_engine(tmp_path / "empty.sqlite")
+    try:
+        report = aggregate_insights(engine, InsightsQuery())
+    finally:
+        engine.dispose()
+    indicators = report.to_dict()["indicators"]
+    assert indicators["cache"]["rate"] is None
+    assert indicators["compaction"]["trend"] == []
+    assert indicators["tool_repeats"]["share"] is None
+    assert "n/a" in render_insights(report, width=80)
+
+
+def test_report_insights_text_and_json(database: Path) -> None:
+    text = _invoke(database)
+    payload = _invoke(database, "--json")
+
+    assert text.exit_code == payload.exit_code == 0, text.output + payload.output
+    assert "Cache efficiency" in text.stdout
+    assert "not a measure of quality, productivity, or billing" in text.stdout
+    assert "technical status, not task quality" in text.stdout
+    assert "docs/usage.md#usage-insights" in text.stdout
+    document = json.loads(payload.stdout)
+    assert document["schema"] == "cli-consumption/usage-insights"
+    assert document["schema_version"] == 1
+    assert document["notice"] == INSIGHTS_NOTICE
+    assert document["routing"] is None
+    assert set(document["indicators"]) == {
+        "aborts",
+        "cache",
+        "compaction",
+        "delegation",
+        "pressure",
+        "tool_repeats",
+        "work_items",
+    }
+    _assert_private(text.output + payload.output, database)
+
+
+def test_report_insights_share_safe_pseudonymizes_labels(database: Path) -> None:
+    result = _invoke(
+        database,
+        "--json",
+        "--share-safe",
+        "--project",
+        "beta",
+        "--route-from",
+        "claude-sonnet-4-5",
+        "--route-to",
+        "claude-haiku-4-5",
+    )
+    text = _invoke(database, "--share-safe")
+
+    assert result.exit_code == text.exit_code == 0, result.output + text.output
+    document = json.loads(result.stdout)
+    assert document["share_safe"] is True
+    assert document["filters"]["projects"] == ["project-1"]
+    assert document["indicators"]["tool_repeats"]["available"] is False
+    assert document["indicators"]["tool_repeats"]["share"] is None
+    assert document["routing"]["source_model"].startswith("model-")
+    for row in document["indicators"]["cache"]["by_model"]:
+        assert row["kind"] == "remainder" or row["label"].startswith("model-")
+    output = result.output + text.output
+    for label in PRIVATE_LABELS:
+        assert label not in output
+    assert "n/a in share-safe output" in text.stdout
+    _assert_private(output, database)
+
+
+def test_routing_simulation_scales_and_reports_unpriced_calls(engine: Engine) -> None:
+    full = aggregate_insights(
+        engine,
+        InsightsQuery(routing=RoutingQuery("claude-sonnet-4-5", "claude-haiku-4-5")),
+    ).routing
+    half = aggregate_insights(
+        engine,
+        InsightsQuery(
+            routing=RoutingQuery(
+                "claude-sonnet-4-5", "claude-haiku-4-5", Decimal("0.5")
+            )
+        ),
+    ).routing
+    assert full is not None and half is not None
+    assert (full["calls"], full["priced_calls"], full["unpriced_calls"]) == (6, 6, 0)
+    assert full["estimated_difference"] < 0
+    assert half["current_cost"] == full["current_cost"]
+    assert half["estimated_difference"] == pytest.approx(
+        full["estimated_difference"] / 2, abs=1e-6
+    )
+    assert half["simulated_cost"] == pytest.approx(
+        half["current_cost"] + half["estimated_difference"], abs=1e-6
+    )
+
+    unknown = aggregate_insights(
+        engine,
+        InsightsQuery(routing=RoutingQuery("claude-sonnet-4-5", "unpriced-model-x")),
+    ).routing
+    assert unknown is not None
+    assert (unknown["priced_calls"], unknown["unpriced_calls"]) == (0, 6)
+    assert unknown["current_cost"] is None
+    assert unknown["estimated_difference"] is None
+
+    # Cursor records no token counters: its calls are never priced as zero.
+    unmeasured = aggregate_insights(
+        engine, InsightsQuery(routing=RoutingQuery("auto", "claude-haiku-4-5"))
+    ).routing
+    assert unmeasured is not None
+    assert (unmeasured["calls"], unmeasured["priced_calls"]) == (1, 0)
+    assert unmeasured["simulated_cost"] is None
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "share", "code"),
+    [
+        ("", "claude-haiku-4-5", Decimal(1), "invalid_route_model"),
+        ("claude-sonnet-4-5", f"{CANARY} \x1b[31m", Decimal(1), "invalid_route_model"),
+        ("claude-sonnet-4-5", "claude-haiku-4-5", Decimal(0), "invalid_route_share"),
+        (
+            "claude-sonnet-4-5",
+            "claude-haiku-4-5",
+            Decimal("1.01"),
+            "invalid_route_share",
+        ),
+    ],
+)
+def test_routing_query_rejects_invalid_input(
+    source: str, target: str, share: Decimal, code: str
+) -> None:
+    with pytest.raises(UsageQueryError) as error:
+        RoutingQuery(source, target, share)
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["--by", "model"], "unsupported_insights_options"),
+        (["--model", "gpt-5"], "unsupported_insights_options"),
+        (["--route-from", "gpt-5"], "unsupported_insights_options"),
+        (["--route-to", "gpt-5"], "unsupported_insights_options"),
+        (
+            ["--route-from", "gpt-5", "--route-to", "gpt-5-mini", "--route-share", "0"],
+            "invalid_route_share",
+        ),
+        (
+            [
+                "--route-from",
+                "gpt-5",
+                "--route-to",
+                "gpt-5-mini",
+                "--route-share",
+                "101",
+            ],
+            "invalid_route_share",
+        ),
+        (
+            ["--route-from", f"{CANARY}/../x y", "--route-to", "gpt-5"],
+            "invalid_route_model",
+        ),
+        (["--provider", CANARY], "unknown_provider"),
+        (["--since", CANARY], "invalid_window"),
+    ],
+)
+def test_report_insights_rejects_options_with_fixed_codes(
+    database: Path, arguments: list[str], code: str
+) -> None:
+    payload = _invoke(database, "--json", *arguments)
+    text = _invoke(database, *arguments)
+
+    assert payload.exit_code == text.exit_code == 2
+    assert json.loads(payload.stdout) == {"error": {"code": code}}
+    assert text.stdout == ""
+    assert text.stderr
+    _assert_private(payload.output + text.output, database)
+
+
+@pytest.mark.parametrize("view", ["daily", "session", "blocks"])
+def test_route_options_are_rejected_outside_insights(database: Path, view: str) -> None:
+    result = runner.invoke(
+        cli.app,
+        [
+            "report",
+            view,
+            "--database",
+            str(database),
+            "--json",
+            "--route-from",
+            "gpt-5",
+            "--route-to",
+            "gpt-5-mini",
+        ],
+    )
+    assert result.exit_code == 2
+    assert json.loads(result.stdout) == {"error": {"code": "unsupported_route_options"}}
+
+
+def test_hostile_labels_are_sanitized_in_the_terminal(engine: Engine) -> None:
+    # Ingestion already rejects control characters; the renderer must not rely on it.
+    report = aggregate_insights(engine, InsightsQuery())
+    hostile = "proj\x1b]8;;https://evil.invalid\x07link\x1b[2J\u202e"
+    indicators = copy.deepcopy(report.indicators)
+    indicators["cache"]["by_project"][0]["label"] = hostile
+    indicators["aborts"]["unavailable_providers"] = [hostile]
+    text = render_insights(replace(report, indicators=indicators), width=80)
+    assert "\x1b" not in text
+    assert "\x07" not in text
+    assert "\u202e" not in text
+
+
+def test_filtered_dataset_keeps_unfiltered_providers_out(engine: Engine) -> None:
+    dataset = build_dashboard_dataset(
+        engine, filters=ReportFilters(providers=("codex",))
+    )
+    indicators = compute_insights(dataset)
+    assert indicators["cache"]["providers"] == ["codex"]
+    assert indicators["aborts"]["providers"] == []
+    assert indicators["aborts"]["unavailable_providers"] == ["codex"]
+    assert indicators["aborts"]["rate"] is None
+
+
+def test_dashboard_html_carries_the_insights_widget_offline(
+    engine: Engine, tmp_path: Path
+) -> None:
+    output = tmp_path / "dashboard.html"
+    generate_dashboard(engine, output)
+    html = output.read_text(encoding="utf-8")
+    assert '"type":"usage-insights"' in html
+    assert "not a measure of quality or productivity" in html
+    assert "connect-src 'none'" in html
+    for prohibited in ("https://", "<script src", "fetch(", "XMLHttpRequest"):
+        assert prohibited not in html
+    assert CANARY not in html
+    assert PATH_CANARY not in html

@@ -260,7 +260,8 @@ uv run cli-consumption report session --provider codex --project api --json
 
 The view is `daily` (the default), `weekly` (ISO weeks starting on Monday), `monthly`,
 or `session` (one row per conversation, numbered in start order; provider IDs and
-paths are never shown). `--provider` accepts canonical names and documented aliases;
+paths are never shown). `blocks` and `insights` are described in their own sections
+below. `--provider` accepts canonical names and documented aliases;
 `--provider`, `--project`, `--machine`, and `--model` can be repeated.
 `--by model|provider|project|machine` adds sub-rows under every period or session.
 
@@ -541,6 +542,74 @@ tokens per minute (null at the start of the block). Observed rows also carry the
 observation timestamp, percentage, nullable limit reason and spend-control state, and
 nullable projected exhaustion time. Quota timing and machine labels are private
 operational metadata.
+
+## Usage insights
+
+```bash
+uv run cli-consumption report insights
+uv run cli-consumption report insights --provider claude --since 2026-08-01 --json
+uv run cli-consumption report insights --route-from claude-sonnet-4-5 \
+  --route-to claude-haiku-4-5 --route-share 50
+```
+
+`report insights` derives optimization indicators from the stored, content-free usage
+metadata, and the dashboard shows the same indicators in its **Usage insights**
+widget. They are correlations, not a measure of quality, productivity, or billing: a
+high abort rate or a low cache rate can have many causes, and nothing here reads
+prompts, responses, tool arguments, or results. Nothing is stored; every value is
+computed at read time from the same dataset the dashboard uses, so the terminal, JSON,
+and dashboard agree for the same selection (a cross-test checks the Python and
+TypeScript calculations against one fixture).
+
+The view accepts `--database`, `--since`, `--until`, `--timezone` (for plain dates),
+repeatable `--provider`, `--project`, and `--machine`, `--share-safe`, `--pricing`, and
+`--json`. `--by` and `--model` are refused with `unsupported_insights_options`. Records
+are selected like the dashboard's complete range: conversations that match the window
+and filters, then only their activity inside the window. Weeks are UTC ISO weeks
+starting on Monday.
+
+**Unavailable is never zero.** Providers record different signals: Cursor, for
+example, reports no token counters, and only some providers record compactions or
+work-item failures. A provider contributes to an indicator only when the selected
+dataset contains at least one record of that indicator's signal for it; otherwise it
+is listed as unavailable (`unavailable_providers` in JSON, `n/a for …` in text and in
+the widget's help text) and its records are left out of the numerator and the
+denominator. A ratio with no denominator is `null` (`n/a`). Because coverage is
+observed rather than declared, a provider that supports a signal but never produced it
+in the selection also shows as unavailable; this is the conservative choice.
+
+| Indicator | Definition | Signal that makes a provider covered |
+|---|---|---|
+| Cache read rate | Cache-read input tokens / input tokens, over measured calls (additive, conversation-aggregate, or context-snapshot semantics). Broken down by model and by project, at most 10 rows with an exact `Other models` / `Other projects` remainder. | A measured call with cache reads |
+| Low-cache sessions | Conversations with at least 100,000 input tokens whose cache reads are below 50% of their input. | Same as cache read rate |
+| Compactions per 100 turns | Compaction events × 100 / turns, plus conversations with at least one and with 3 or more compactions, and a trend over the 8 most recent UTC weeks with activity. | A compaction event |
+| High context pressure | Conversations with a context sample at or above 80% of the context window / conversations with a context sample. | Conversations with context samples |
+| Aborted turns | Aborted turns / completed or aborted turns. A technical status, not task quality. | An aborted turn |
+| Failed work items | Failed work items / completed or failed work items. | A failed work item |
+| Repeated tool runs | Turns with at least one run of 3 or more identical consecutive tool names (ordered by sequence, each maximal run counted once; unnamed and unattached calls never form a run) / turns with tool calls. Unavailable in share-safe output, where tool names are replaced by categories. | Tool calls attached to turns |
+| Subagent token share | Measured tokens of subagent child conversations / measured tokens, over covered providers. | A subagent relationship |
+
+JSON uses `cli-consumption/usage-insights` schema version 1 with `window`, `filters`,
+`share_safe`, `notice`, `pricing`, `indicators`, and `routing`. Ratios are fractions
+between 0 and 1 rounded to six decimals (`per_100_turns` is per 100). Labels in
+`by_model` and `by_project` have `kind` `label` or `remainder`.
+
+`--route-from MODEL --route-to MODEL [--route-share PERCENT]` adds a routing what-if:
+the selected calls of the source model are repriced at the target model's public list
+prices, assuming unchanged token counts, and the difference is scaled by the share
+(1 to 100, default 100). Only additive calls priced under both models enter the sums;
+the others are counted in `unpriced_calls` and left out, and the amounts are `null`
+when no call could be priced. It is an estimate under [ADR
+0008](decisions/0008-estimated-cost.md), not an invoice, a recommendation, or a
+guaranteed saving: another model would produce different token counts. Route options
+are refused outside `insights` with `unsupported_route_options`; an invalid model name
+or share is `invalid_route_model` or `invalid_route_share`. The dashboard widget has
+no routing what-if because the offline dataset carries no price table.
+
+With `--share-safe`, labels become the dashboard's `project-N`, `machine-N`, and
+`model-N` aliases (route models included, `model-unmapped` when a model has no alias),
+the window is rounded to UTC days, and repeated tool runs are unavailable. Errors use
+the fixed codes of `report`.
 
 ## Central collector and synchronization
 

@@ -26,6 +26,9 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   await expect(
     page.getByRole("heading", { name: "Conversation explorer" }),
   ).toBeVisible();
+  const insights = page.locator('[data-widget-type="usage-insights"]');
+  await expect(insights.getByRole("heading", { name: "Usage insights" })).toBeVisible();
+  await expect(insights).toContainText("not a measure of quality or productivity");
   const costMetric = page
     .locator('[data-widget-type="headline-metrics"] .metric-card')
     .filter({ hasText: "Est. cost" });
@@ -37,7 +40,7 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     ),
   ).toBeVisible();
   const layoutWidgets = page.locator("[data-widget-type]");
-  await expect(layoutWidgets).toHaveCount(12);
+  await expect(layoutWidgets).toHaveCount(13);
   expect(
     await layoutWidgets.evaluateAll((widgets) =>
       widgets.map((widget) => ({
@@ -60,7 +63,8 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     { height: "1", type: "context-pressure", width: "6", x: "6", y: "4" },
     { height: "1", type: "cohorts", width: "6", x: "0", y: "5" },
     { height: "1", type: "data-quality", width: "6", x: "6", y: "5" },
-    { height: "2", type: "conversation-explorer", width: "12", x: "0", y: "6" },
+    { height: "2", type: "usage-insights", width: "12", x: "0", y: "6" },
+    { height: "2", type: "conversation-explorer", width: "12", x: "0", y: "8" },
   ]);
   await expect(page.locator(".widget-editor-controls")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "Widget catalog" })).toHaveCount(

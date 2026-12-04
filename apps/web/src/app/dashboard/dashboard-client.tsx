@@ -26,6 +26,7 @@ import {
   DashboardLayoutGrid,
   Metric,
   Section,
+  UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import {
   type ReactNode,
@@ -415,6 +416,11 @@ function MetricsView({
             )}
           />
         </div>
+      </Section>
+    ),
+    "usage-insights": (
+      <Section title="Usage insights" note="estimates from content-free metadata">
+        <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
     "conversation-explorer": <ConversationExplorer currency={currency} query={query} />,

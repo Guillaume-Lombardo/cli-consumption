@@ -79,7 +79,7 @@ uv run cli-consumption collect --provider codex --incremental \
   --source desktop=/data/codex/desktop --database usage.sqlite
 ```
 
-Batching is available for Claude Code, Codex, Amp, Continue CLI, Gemini CLI, Pi, and
+Batching is available for Claude Code, Codex, Copilot CLI, Amp, Continue CLI, Gemini CLI, Pi, and
 Qwen Code; the [support ledger](provider-support.md#incremental-collection) lists the
 reason each other provider keeps one snapshot. The overflowing first attempt is
 discarded before any write, so the switch reads part of the store twice. Each batch
@@ -119,7 +119,9 @@ are not.
 ### Reuse unchanged local files
 
 `collect` against a local SQLite file can reuse fragments for Amp, Codex (plain or
-Zstandard), Continue, Pi, and standalone Claude Code sessions. Claude Code parent
+Zstandard), Continue, Pi, and standalone Claude Code sessions. Copilot CLI can
+reuse normalized results after it rereads the journal chain and checks its combined
+digest. Claude Code parent
 and agent transcripts that participate in replay filtering still use the parser.
 The cache works with normal and batched collection. PostgreSQL collection uses
 the normal parser so cache state stays local.

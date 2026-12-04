@@ -39,6 +39,7 @@ from cli_consumption.dashboard import (
     _transform_row,
     build_dashboard_dataset,
     generate_dashboard,
+    pricing_metadata,
 )
 from cli_consumption.dashboard_layouts import (
     DashboardLayoutConflictError,
@@ -50,6 +51,7 @@ from cli_consumption.dashboard_layouts import (
     reset_dashboard_layout,
     save_dashboard_layout,
 )
+from cli_consumption.pricing import bundled_pricing
 from cli_consumption.reporting import (
     ExportWindow,
     ReportFilters,
@@ -506,6 +508,7 @@ class ReportingRuntime:
             "contractVersion": DASHBOARD_CONTRACT_VERSION,
             "items": items,
             "nextCursor": next_cursor,
+            "pricing": pricing_metadata(bundled_pricing()),
         }
 
     def _conversation_rows(
@@ -812,6 +815,7 @@ def _conversation_detail(
         "contractVersion": DASHBOARD_CONTRACT_VERSION,
         "conversation": conversation,
         "turns": turns,
+        "pricing": payload["meta"]["pricing"],
     }
     for section in (
         "modelCalls",

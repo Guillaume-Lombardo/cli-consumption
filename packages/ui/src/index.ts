@@ -9,3 +9,88 @@ export function formatDuration(milliseconds: number | null): string {
 export function formatPercent(value: number | null): string {
   return value === null || !Number.isFinite(value) ? "—" : `${value.toFixed(1)}%`;
 }
+
+/** The cost label shown beside every estimate (ADR 0008). */
+export const COST_ESTIMATE_LABEL = "Estimate at public API list prices";
+export const COST_UNAVAILABLE = "n/a";
+
+/**
+ * Format an estimated cost. `null` is an unavailable estimate and never a zero; a
+ * positive amount below one cent stays visible as "<$0.01".
+ */
+export function formatCost(
+  amount: number | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (
+    amount === null ||
+    amount === undefined ||
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    !currency
+  )
+    return COST_UNAVAILABLE;
+  let format: (value: number) => string;
+  try {
+    const formatter = Intl.NumberFormat("en", {
+      style: "currency",
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    format = (value) => formatter.format(value);
+  } catch {
+    format = (value) => `${value.toFixed(2)} ${currency}`;
+  }
+  return amount > 0 && amount < 0.01 ? `<${format(0.01)}` : format(amount);
+}
+
+/** Format a summed estimate, flagging a sum that leaves unpriced calls out. */
+export function formatCostSummary(
+  summary: { amount: number | null; partial: boolean },
+  currency: string | null | undefined,
+): string {
+  const value = formatCost(summary.amount, currency);
+  return summary.partial && value !== COST_UNAVAILABLE ? `${value} (partial)` : value;
+}
+
+/** Describe the prices behind an estimate without any label or path. */
+export function costBasis(
+  pricing:
+    | { currency: string; version: string; overrideVersion: string | null }
+    | null
+    | undefined,
+): string {
+  if (!pricing) return `${COST_ESTIMATE_LABEL}; no pricing in this dataset.`;
+  const override = pricing.overrideVersion
+    ? ` with local override ${pricing.overrideVersion}`
+    : "";
+  return `${COST_ESTIMATE_LABEL} (${pricing.currency}, pricing ${pricing.version}${override}): an estimate, not an invoice.`;
+}
+
+/** Format a conversation's estimate from its optional, additive cost fields. */
+export function formatConversationCost(
+  conversation: {
+    estimatedCost?: number | null;
+    pricedCalls?: number;
+    unpricedCalls?: number;
+  },
+  currency: string | null | undefined,
+): string {
+  return formatCostSummary(
+    {
+      amount: conversation.estimatedCost ?? null,
+      partial:
+        (conversation.pricedCalls ?? 0) > 0 && (conversation.unpricedCalls ?? 0) > 0,
+    },
+    currency,
+  );
+}
+
+/** Explain a summed estimate in one sentence; unpriced calls are never zeros. */
+export function costHelp(summary: { unpricedCalls: number }): string {
+  const unpriced = summary.unpricedCalls;
+  return unpriced
+    ? `${COST_ESTIMATE_LABEL}, not an invoice. ${unpriced.toLocaleString("en")} unpriced call${unpriced === 1 ? "" : "s"} excluded, not counted as zero.`
+    : `${COST_ESTIMATE_LABEL}, not an invoice.`;
+}

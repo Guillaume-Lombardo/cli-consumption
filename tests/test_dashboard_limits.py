@@ -205,6 +205,7 @@ def test_many_unique_labels_are_rejected_before_alias_population(
                 str(row["external_id"]),
             ),
         )
+        projected.charge_conversation_semantics()
     projected.charge_token_semantics(len(dashboard_module.ADAPTER_SPECS))
     for index, source in enumerate(sorted(str(row["project"]) for row in rows)[:5], 1):
         projected.charge_alias(source, f"project-{index}")

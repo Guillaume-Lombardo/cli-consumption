@@ -11,10 +11,18 @@ import {
   DEFAULT_DASHBOARD_LAYOUT_V1,
   dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
-import { formatDuration, formatPercent } from "@cli-consumption/ui";
+import {
+  costBasis,
+  costHelp,
+  formatConversationCost,
+  formatCostSummary,
+  formatDuration,
+  formatPercent,
+} from "@cli-consumption/ui";
 import {
   ActivityCatalog,
   Bars,
+  CostBreakdown,
   DashboardLayoutGrid,
   Metric,
   Section,
@@ -234,6 +242,8 @@ function MetricsView({
     () => calculations.chartCatalog(slice, calculations.rangeFor("all")),
     [calculations, slice],
   );
+  const cost = calculations.costSummary(slice.calls);
+  const currency = data.meta.pricing?.currency;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
   const workKinds = groupSum(
     slice.work,
@@ -286,11 +296,22 @@ function MetricsView({
           value={formatPercent(metrics.pressureP95)}
         />
         <Metric label="Model calls" value={number(slice.calls.length)} />
+        <Metric
+          label="Est. cost"
+          value={formatCostSummary(cost, currency)}
+          help={costHelp(cost)}
+        />
       </section>
     ),
     activity: (
       <Section title="Activity" note="52 UTC weeks · missing days are not zero">
-        <ActivityCatalog catalog={catalog} />
+        <ActivityCatalog catalog={catalog} currency={currency} />
+        <CostBreakdown
+          currency={currency}
+          dimensions={["provider", "project", "model"]}
+          rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
+        />
+        <p className="filter-note">{costBasis(data.meta.pricing)}</p>
       </Section>
     ),
     tools: (
@@ -299,8 +320,13 @@ function MetricsView({
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens">
+      <Section title="Models" note="provider-reported tokens · estimated cost">
         <Bars rows={catalog.rankings.models} value={short} />
+        <CostBreakdown
+          currency={currency}
+          dimensions={["model"]}
+          rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
+        />
       </Section>
     ),
     "turn-performance": (
@@ -391,7 +417,7 @@ function MetricsView({
         </div>
       </Section>
     ),
-    "conversation-explorer": <ConversationExplorer query={query} />,
+    "conversation-explorer": <ConversationExplorer currency={currency} query={query} />,
   };
   return (
     <DashboardLayoutGrid
@@ -472,7 +498,13 @@ function Cohorts({
   );
 }
 
-function ConversationExplorer({ query }: { query: DashboardQueryV1 }) {
+function ConversationExplorer({
+  currency,
+  query,
+}: {
+  currency: string | undefined;
+  query: DashboardQueryV1;
+}) {
   const [page, setPage] = useState<ConversationPage | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
@@ -564,6 +596,7 @@ function ConversationExplorer({ query }: { query: DashboardQueryV1 }) {
                   <th>Models</th>
                   <th>Turns</th>
                   <th>Tokens</th>
+                  <th>Est. cost</th>
                   <th>
                     <span className="sr-only">Action</span>
                   </th>
@@ -583,6 +616,7 @@ function ConversationExplorer({ query }: { query: DashboardQueryV1 }) {
                     <td>{conversation.models.join(", ") || "Unknown"}</td>
                     <td>{number(conversation.turns)}</td>
                     <td>{short(conversation.total_tokens)}</td>
+                    <td>{formatConversationCost(conversation, currency)}</td>
                     <td>
                       <button
                         className="secondary"
@@ -615,6 +649,10 @@ function ConversationExplorer({ query }: { query: DashboardQueryV1 }) {
                   <div>
                     <dt>Tokens</dt>
                     <dd>{short(conversation.total_tokens)}</dd>
+                  </div>
+                  <div>
+                    <dt>Est. cost</dt>
+                    <dd>{formatConversationCost(conversation, currency)}</dd>
                   </div>
                 </dl>
                 <button
@@ -654,12 +692,18 @@ function ConversationExplorer({ query }: { query: DashboardQueryV1 }) {
           </button>
         ) : null}
       </div>
-      {detail ? <ConversationDetailView detail={detail} /> : null}
+      {detail ? <ConversationDetailView currency={currency} detail={detail} /> : null}
     </section>
   );
 }
 
-function ConversationDetailView({ detail }: { detail: ConversationDetail }) {
+function ConversationDetailView({
+  currency,
+  detail,
+}: {
+  currency: string | undefined;
+  detail: ConversationDetail;
+}) {
   const pressures = detail.contextSamples
     .map((sample) => (100 * sample.inputTokens) / sample.contextWindowTokens)
     .filter(Number.isFinite)
@@ -676,6 +720,11 @@ function ConversationDetailView({ detail }: { detail: ConversationDetail }) {
         <Metric label="Model calls" value={number(detail.modelCalls.length)} />
         <Metric label="Tool calls" value={number(detail.toolCalls.length)} />
         <Metric label="Context p95" value={formatPercent(p95)} />
+        <Metric
+          label="Est. cost"
+          value={formatConversationCost(detail.conversation, currency)}
+          help={costHelp({ unpricedCalls: detail.conversation.unpricedCalls ?? 0 })}
+        />
       </div>
       <h4>Tools in this conversation</h4>
       <Bars rows={groupCount(detail.toolCalls, (call) => call.tool ?? "unknown")} />
@@ -909,14 +958,16 @@ export function DashboardClient() {
   const slice = useMemo(() => {
     if (!data) return null;
     const calculations = createDashboardCalculations(data);
+    // The collector selects whole conversations; the model filter also narrows
+    // their calls, as `report` does, so tokens and costs count only that model.
     return calculations.selectSlice({
       machine: "",
-      model: "",
+      model: renderedQuery?.filters.models[0] ?? "",
       project: "",
       provider: "",
       range: calculations.rangeFor("all"),
     });
-  }, [data]);
+  }, [data, renderedQuery]);
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));

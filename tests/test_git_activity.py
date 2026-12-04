@@ -782,6 +782,10 @@ def test_stream_runner_enforces_timeout_bytes_and_failure(tmp_path: Path) -> Non
         "stopped"
     )
     assert git_activity._stream_git(flood, tmp_path, [], lambda _: False) == "stopped"
+    # A first read larger than the bound still delivers the prefix within it.
+    received.clear()
+    assert git_activity._stream_git(flood, tmp_path, [], keep, limit=10) == "stopped"
+    assert b"".join(received) == b"xxxxxxxxxx"
     assert (
         git_activity._stream_git(_fake_git(tmp_path, "exit 3"), tmp_path, [], keep)
         == "failed"

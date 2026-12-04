@@ -755,8 +755,15 @@ def _stream_git(
             chunk = os.read(process.stdout.fileno(), 64 * 1024)
             if not chunk:
                 break
+            remaining = limit - read
             read += len(chunk)
-            if read > limit or not consume(chunk):
+            if len(chunk) > remaining:
+                # Parse the prefix within the bound; the partial tail is dropped.
+                if remaining > 0:
+                    consume(chunk[:remaining])
+                stopped = True
+                break
+            if not consume(chunk):
                 stopped = True
                 break
     finally:

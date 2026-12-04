@@ -27,6 +27,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `cli-consumption[mcp]`. The server opens an existing SQLite database read-only
   and supports `--share-safe` label pseudonyms.
 
+- Check daily, weekly, or monthly token and estimated USD budgets with
+  `budget check`. Local JSON rules can target providers, projects, and models.
+  Stable exit codes support automation, and share-safe output shows the overall
+  status without per-rule details.
+
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -130,13 +131,18 @@ def _read_session(
     ):
         result.malformed_records += 1
         return result
-    imported = _import_marker(mapping(state.get("custom")))
-    if imported is not None and state.get("forkedFrom") is not None:
-        # A fork copies its source's wires and import marker; until fork copies are
-        # separated, keep its copied post-import usage out (G1L-900).
-        return result
-    if imported == "ambiguous":
-        result.malformed_records += 1
+    forked = state.get("forkedFrom") is not None
+    if forked:
+        # A fork copies its source's wires and ``custom`` object, import marker
+        # included, and only its records after the last ``forked`` marker are its
+        # own: the import marker describes the source, not the fork (G1L-900).
+        imported = None
+        if _identifier(state["forkedFrom"]) is None:
+            result.malformed_records += 1
+    else:
+        imported = _import_marker(mapping(state.get("custom")))
+        if imported == "ambiguous":
+            result.malformed_records += 1
 
     cwd = state.get("cwd")
     project_name, project_source = project(
@@ -157,7 +163,13 @@ def _read_session(
         if agent_id != "main":
             external_id = f"{external_id}:agent:{agent_id}"
         agent = _read_agent(
-            result, wire, budget, agent_id, external_id, imported=imported is not None
+            result,
+            wire,
+            budget,
+            agent_id,
+            external_id,
+            imported=imported is not None,
+            forked=forked,
         )
         if agent is not None:
             row, _ = agent
@@ -234,6 +246,29 @@ def _event_time(value: object) -> datetime | None:
     return datetime.fromtimestamp(value / 1000, UTC)
 
 
+@dataclass
+class _Segment:
+    """Normalized state of one wire, from its start or from a ``forked`` marker."""
+
+    rows: Snapshot = field(default_factory=lambda: Snapshot(provider="kimi"))
+    counts: dict[str, int] = field(
+        default_factory=lambda: dict.fromkeys(("model", "tool", "compaction"), 0)
+    )
+    totals: dict[str, int] = field(default_factory=empty_tokens)
+    models: set[str] = field(default_factory=set)
+    turns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    active: dict[str, Any] | None = None
+    started: datetime | None = None
+    ended: datetime | None = None
+    # Events of the whole wire, copied history and the metadata line included, as
+    # before forks were separated: the copy rank compares event counts first, so a
+    # corrected copy must keep the count of the copy it replaces (G1L-679).
+    event_count: int = 1
+    # Time of the ``forked`` record that started this segment.
+    forked_at: datetime | None = None
+    digest: list[dict[str, Any]] = field(default_factory=list)
+
+
 def _read_agent(
     result: Snapshot,
     wire: Path,
@@ -242,24 +277,27 @@ def _read_agent(
     external_id: str,
     *,
     imported: bool = False,
+    forked: bool = False,
 ) -> tuple[dict[str, Any], str] | None:
-    """Normalize one agent wire; an imported wire's leading import copy is skipped.
+    """Normalize one agent wire; copied history of an import or fork is skipped.
 
     Import writers produce the whole wire at once, before Kimi Code appends to it,
     so its import copy is the prefix of records shaped like theirs. Usage records
     never belong to it, so post-import usage is counted exactly once.
+
+    A fork copies each source wire, its own ``forked`` records from earlier forks
+    included, and appends one ``forked`` record before writing its own. In a fork,
+    each ``forked`` record therefore starts the wire over: only the records after
+    the last one, and their malformed lines, belong to this session, while the event
+    count still covers the whole wire. A fork wire without its own records keeps a
+    conversation without usage, so it replaces a copy stored before forks were
+    separated. A wire without a marker is a subagent the fork started itself and is
+    read in full. Outside a fork, ``forked`` is read like any other record.
     """
     conversation_id = f"kimi:{external_id}"
     import_copy = imported
-    counts = dict.fromkeys(("model", "tool", "compaction"), 0)
-    totals = empty_tokens()
-    models: set[str] = set()
-    turns: dict[str, dict[str, Any]] = {}
-    active: dict[str, Any] | None = None
-    started = ended = None
-    event_count = 0
-    wire_minor = 0
-    digest = []
+    segment = _Segment()
+    wire_minor = None
     try:
         for raw in iter_bounded_jsonl_bytes(wire, budget):
             if not raw.strip():
@@ -270,138 +308,54 @@ def _read_agent(
                 record = {}
             kind = record.get("type")
             if not isinstance(kind, str):
-                result.malformed_records += 1
+                segment.rows.malformed_records += 1
                 continue
-            if event_count == 0:
+            if wire_minor is None:
                 if kind != "metadata" or not isinstance(
                     record.get("protocol_version"), str
                 ):
-                    result.malformed_records += 1
+                    result.malformed_records += segment.rows.malformed_records + 1
                     return None
                 # Supported minor versions fit in one digit, even with zero padding.
                 version = re.fullmatch(r"1\.0*([0-9])", record["protocol_version"])
                 if version is None or (wire_minor := int(version[1])) > 5:
                     raise UnsupportedProviderFormat("Unknown Kimi Code wire version")
-                event_count += 1
+                continue
+            if kind == "forked" and forked:
+                time = _event_time(record.get("time"))
+                valid = time is not None and record.get("agentId", agent_id) == agent_id
+                # Even a malformed marker ends the copy: counting the copied
+                # history again is worse than missing a damaged marker's time.
+                segment = _Segment(
+                    event_count=segment.event_count + valid,
+                    forked_at=time if valid else None,
+                )
+                import_copy = False
+                if not valid:
+                    segment.rows.malformed_records += 1
                 continue
             if import_copy and _imported_record(kind, record):
                 continue
             import_copy = False
-            time = _event_time(record.get("time"))
-            if time is None or record.get("agentId", agent_id) != agent_id:
-                result.malformed_records += 1
-                continue
-            event_count += 1
-            started = min(started or time, time)
-            ended = max(ended or time, time)
-
-            if kind == "turn.prompt":
-                turn_key = _turn_id(record.get("turnId"))
-                if turn_key is None or turn_key in turns:
-                    result.malformed_records += 1
-                    continue
-                if active is not None and active["ended_at"] is None:
-                    finish_turn(active, time, "aborted")
-                active = new_turn(conversation_id, turn_key, time)
-                turns[turn_key] = active
-                result.turns.append(active)
-            elif kind in ("turn.ended", "turn.step.interrupted"):
-                turn = turns.get(_turn_id(record.get("turnId")) or "")
-                if turn is None:
-                    result.malformed_records += 1
-                    continue
-                if kind == "turn.step.interrupted":
-                    if active is turn:
-                        finish_turn(turn, time, "aborted")
-                    continue
-                turn["ended_at"] = None
-                status = (
-                    "completed" if record.get("reason") == "completed" else "aborted"
-                )
-                finish_turn(turn, time, status)
-                duration = record.get("durationMs")
-                if _nonnegative_number(duration):
-                    turn["duration_ms"] = counter(duration)
-                if active is turn:
-                    active = None
-            elif kind == "usage.record":
-                scope = record.get("usageScope")
-                if scope not in (None, "turn", "session", "prediction"):
-                    continue
-                usage = mapping(record.get("usage"))
-                model = _wire_label(record.get("model"), 255)
-                if (
-                    model is None
-                    or (
-                        model not in models
-                        and len(models) >= MAX_MODELS_PER_CONVERSATION
-                    )
-                    or not _valid_usage(usage)
-                ):
-                    result.malformed_records += 1
-                    continue
-                value = tokens(
-                    uncached=usage["inputOther"],
-                    cached=usage.get("inputCacheRead"),
-                    cache_write=usage.get("inputCacheCreation"),
-                    visible=usage["output"],
-                )
-                models.add(model)
-                add_tokens(totals, value)
-                turn = active if scope == "turn" else None
-                if turn is not None:
-                    turn["model_calls"] += 1
-                    add_tokens(turn, value)
-                counts["model"] += 1
-                row = _event_row(conversation_id, turn, time, "model", counts["model"])
-                row.update(model=model, **value)
-                result.model_calls.append(row)
-                digest.append(row)
-            elif kind == "context.append_loop_event":
-                event = mapping(record.get("event"))
-                event_turn = _turn_id(event.get("turnId"))
-                turn = (
-                    active
-                    if event_turn is None or turns.get(event_turn) is active
-                    else None
-                )
-                if event.get("type") == "tool.call":
-                    tool = _wire_label(event.get("name"), 512)
-                    if tool is None:
-                        result.malformed_records += 1
-                        continue
-                    if turn is not None:
-                        turn["tool_calls"] += 1
-                    counts["tool"] += 1
-                    row = _event_row(
-                        conversation_id, turn, time, "tool", counts["tool"]
-                    )
-                    row.update(tool_name=tool, outer_tool_name=tool)
-                    result.tool_calls.append(row)
-                    digest.append(row)
-                elif event.get("type") == "step.end" and turn is not None:
-                    latency = event.get("llmFirstTokenLatencyMs")
-                    if turn["time_to_first_token_ms"] is None and _nonnegative_number(
-                        latency
-                    ):
-                        turn["time_to_first_token_ms"] = counter(latency)
-            elif kind == "full_compaction.complete":
-                counts["compaction"] += 1
-                row = _event_row(
-                    conversation_id, active, time, "compaction", counts["compaction"]
-                )
-                result.compaction_events.append(row)
-                digest.append(row)
+            _read_record(segment, conversation_id, agent_id, kind, record)
     except ProviderFileTypeError:
-        result.malformed_records += 1
+        result.malformed_records += segment.rows.malformed_records + 1
         return None
     except OSError:
         raise ValueError("Could not read Kimi Code wire log") from None
 
-    if event_count <= 1:
+    rows = segment.rows
+    result.malformed_records += rows.malformed_records
+    if segment.event_count <= 1:
         return None
+    for name in ("turns", "model_calls", "tool_calls", "compaction_events"):
+        getattr(result, name).extend(getattr(rows, name))
+    active, started, ended = segment.active, segment.started, segment.ended
+    if started is None:
+        started = ended = segment.forked_at
     if active is not None and active["status"] == "in-progress":
         finish_turn(active, ended, "in-progress")
+    counts, turns = segment.counts, segment.turns
     conversation = {
         "id": conversation_id,
         "provider": "kimi",
@@ -412,19 +366,124 @@ def _read_agent(
         if started and ended
         else None,
         "source": f"wire-jsonl-1.{wire_minor}",
-        "models": sorted(models),
+        "models": sorted(segment.models),
         "iterations": len(turns),
         "model_calls": counts["model"],
         "tool_calls": counts["tool"],
         "compactions": counts["compaction"],
-        "event_count": event_count,
-        **totals,
+        "event_count": segment.event_count,
+        **segment.totals,
     }
     conversation["content_hash"] = digest_records(
-        (conversation, list(turns.values()), digest)
+        (conversation, list(turns.values()), segment.digest)
     )
     status = next(reversed(turns.values()))["status"] if turns else "unknown"
     return conversation, status
+
+
+def _read_record(
+    segment: _Segment,
+    conversation_id: str,
+    agent_id: str,
+    kind: str,
+    record: dict[str, Any],
+) -> None:
+    """Add one Kimi Code record, other than metadata or a fork marker, to a wire."""
+    rows, counts, turns = segment.rows, segment.counts, segment.turns
+    time = _event_time(record.get("time"))
+    if time is None or record.get("agentId", agent_id) != agent_id:
+        rows.malformed_records += 1
+        return
+    segment.event_count += 1
+    segment.started = min(segment.started or time, time)
+    segment.ended = max(segment.ended or time, time)
+    active = segment.active
+
+    if kind == "turn.prompt":
+        turn_key = _turn_id(record.get("turnId"))
+        if turn_key is None or turn_key in turns:
+            rows.malformed_records += 1
+            return
+        if active is not None and active["ended_at"] is None:
+            finish_turn(active, time, "aborted")
+        segment.active = new_turn(conversation_id, turn_key, time)
+        turns[turn_key] = segment.active
+        rows.turns.append(segment.active)
+    elif kind in ("turn.ended", "turn.step.interrupted"):
+        turn = turns.get(_turn_id(record.get("turnId")) or "")
+        if turn is None:
+            rows.malformed_records += 1
+            return
+        if kind == "turn.step.interrupted":
+            if active is turn:
+                finish_turn(turn, time, "aborted")
+            return
+        turn["ended_at"] = None
+        status = "completed" if record.get("reason") == "completed" else "aborted"
+        finish_turn(turn, time, status)
+        duration = record.get("durationMs")
+        if _nonnegative_number(duration):
+            turn["duration_ms"] = counter(duration)
+        if active is turn:
+            segment.active = None
+    elif kind == "usage.record":
+        scope = record.get("usageScope")
+        if scope not in (None, "turn", "session", "prediction"):
+            return
+        usage = mapping(record.get("usage"))
+        model = _wire_label(record.get("model"), 255)
+        models = segment.models
+        if (
+            model is None
+            or (model not in models and len(models) >= MAX_MODELS_PER_CONVERSATION)
+            or not _valid_usage(usage)
+        ):
+            rows.malformed_records += 1
+            return
+        value = tokens(
+            uncached=usage["inputOther"],
+            cached=usage.get("inputCacheRead"),
+            cache_write=usage.get("inputCacheCreation"),
+            visible=usage["output"],
+        )
+        models.add(model)
+        add_tokens(segment.totals, value)
+        turn = active if scope == "turn" else None
+        if turn is not None:
+            turn["model_calls"] += 1
+            add_tokens(turn, value)
+        counts["model"] += 1
+        row = _event_row(conversation_id, turn, time, "model", counts["model"])
+        row.update(model=model, **value)
+        rows.model_calls.append(row)
+        segment.digest.append(row)
+    elif kind == "context.append_loop_event":
+        event = mapping(record.get("event"))
+        event_turn = _turn_id(event.get("turnId"))
+        turn = active if event_turn is None or turns.get(event_turn) is active else None
+        if event.get("type") == "tool.call":
+            tool = _wire_label(event.get("name"), 512)
+            if tool is None:
+                rows.malformed_records += 1
+                return
+            if turn is not None:
+                turn["tool_calls"] += 1
+            counts["tool"] += 1
+            row = _event_row(conversation_id, turn, time, "tool", counts["tool"])
+            row.update(tool_name=tool, outer_tool_name=tool)
+            rows.tool_calls.append(row)
+            segment.digest.append(row)
+        elif event.get("type") == "step.end" and turn is not None:
+            latency = event.get("llmFirstTokenLatencyMs")
+            if turn["time_to_first_token_ms"] is None and _nonnegative_number(latency):
+                turn["time_to_first_token_ms"] = counter(latency)
+    elif kind == "full_compaction.complete":
+        counts["compaction"] += 1
+        row = _event_row(
+            conversation_id, active, time, "compaction", counts["compaction"]
+        )
+        rows.compaction_events.append(row)
+        segment.digest.append(row)
 
 
 def _valid_usage(usage: dict[str, Any]) -> bool:

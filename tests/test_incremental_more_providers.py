@@ -23,8 +23,11 @@ from test_copilot_adapter import _link, _write_events
 from test_copilot_adapter import session as copilot_session
 from test_grok_adapter import session as grok_session
 from test_incremental_collection import _ingest_batches, _tables
+from test_kimi_adapter import FORKED_AT as KIMI_FORKED_AT
 from test_kimi_adapter import _code_fixture as kimi_code_session
 from test_kimi_adapter import _fixture as kimi_wire_session
+from test_kimi_adapter import _fork as kimi_fork
+from test_kimi_adapter import _fork_records as kimi_fork_records
 from test_kimi_adapter import _imported_fixture as kimi_imported_session
 from test_kimi_adapter import _usage as kimi_usage
 from test_kimi_adapter import _write_code_wire
@@ -116,6 +119,18 @@ def _kimi_code_imported(home: Path, extra: bool) -> Path:
         with wire.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(kimi_usage("session", 1795098859000)) + "\n")
     return session
+
+
+def _kimi_code_fork(home: Path, extra: bool) -> Path:
+    """A whole fork of a Kimi Code session whose source was deleted since."""
+    source = kimi_code_session(home)
+    own = kimi_fork_records("main", KIMI_FORKED_AT + 10)
+    if extra:
+        own.append({**kimi_usage("session", KIMI_FORKED_AT + 400), "agentId": "main"})
+    origin = source.rename(source.with_name("session_origin"))
+    fork = kimi_fork(origin, "session_kimi-1", {"main": own})
+    shutil.rmtree(origin)
+    return fork
 
 
 def _vibe(home: Path, extra: bool) -> Path:
@@ -234,6 +249,22 @@ UNITS = [
         _parent_copy,
     ),
     Unit(
+        "kimi-code-fork",
+        "kimi",
+        KimiAdapter,
+        kimi_module,
+        _kimi_code_fork,
+        "kimi-1",
+        # Only the fork's own usage reaches its conversation.
+        ("agents/main/wire.jsonl", '"inputOther": 7', '"inputOther": 6'),
+        (
+            kimi_code_module,
+            "iter_bounded_jsonl_bytes",
+            lambda path: path.parent.name == "main",
+        ),
+        _parent_copy,
+    ),
+    Unit(
         "mistral-vibe",
         "mistral-vibe",
         MistralVibeAdapter,
@@ -281,7 +312,11 @@ UNIT_IDS = [unit.key for unit in UNITS]
 
 def _id_prefix(unit: Unit) -> str:
     """External ID prefix the provider adds to a unit's conversation ID."""
-    return {"kimi-code": "code:", "kimi-code-imported": "code:ses_"}.get(unit.key, "")
+    return {
+        "kimi-code": "code:",
+        "kimi-code-imported": "code:ses_",
+        "kimi-code-fork": "code:session_",
+    }.get(unit.key, "")
 
 
 class Store:
@@ -864,7 +899,7 @@ def test_kimi_code_new_version_replaces_rows_with_a_greater_legacy_hash(
     engine = create_database_engine(database)
     try:
         rows = read_table(engine, "conversations")
-        assert {row["normalization_version"] for row in rows} == {3}
+        assert {row["normalization_version"] for row in rows} == {4}
         assert "f" * 64 not in {row["content_hash"] for row in rows}
         # The refreshed child copy also brings its relationship.
         assert len(read_table(engine, "subagents")) == 1

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -640,19 +642,519 @@ def test_kimi_code_resumed_records_end_the_import_copy(tmp_path: Path) -> None:
     assert CANARY not in json.dumps(snapshot.to_dict())
 
 
-def test_kimi_code_skips_forks_of_imported_sessions(tmp_path: Path) -> None:
-    # A fork copies its source's wires and custom marker, so its usage before the
-    # fork is the source's: keep the whole fork out until forks are separated.
-    _imported_fixture(tmp_path)
-    _imported_fixture(
-        tmp_path,
-        session_id="session_fork-1",
-        state={"forkedFrom": "ses_kimi-1"},
+FORKED_AT = 1795099000000  # Time of the fork's ``forked`` records.
+
+
+def _wire_records(session: Path, agent: str) -> list[dict]:
+    wire = session / "agents" / agent / "wire.jsonl"
+    return [json.loads(line) for line in wire.read_text().splitlines()]
+
+
+def _fork_records(agent: str, start: int, turn: int = 2) -> list[dict]:
+    """Records a fork writes itself: one turn with a tool call and 19 tokens."""
+    return [
+        {
+            "type": "turn.prompt",
+            "agentId": agent,
+            "time": start,
+            "turnId": turn,
+            "input": CANARY,
+        },
+        {
+            "type": "context.append_loop_event",
+            "agentId": agent,
+            "time": start + 100,
+            "event": {"type": "tool.call", "name": "grep", "arguments": CANARY},
+        },
+        {
+            **_usage("turn", start + 200),
+            "agentId": agent,
+            "usage": {"inputOther": 7, "inputCacheRead": 6, "output": 6},
+        },
+        {
+            "type": "turn.ended",
+            "agentId": agent,
+            "time": start + 300,
+            "turnId": turn,
+            "reason": "completed",
+        },
+    ]
+
+
+def _fork(
+    source: Path,
+    fork_id: str,
+    own: Mapping[str, Sequence[object]] | None = None,
+    *,
+    keep: dict[str, int] | None = None,
+    time: int = FORKED_AT,
+) -> Path:
+    """A fork of ``source``, as Kimi Code 2.9.0 ``fork`` writes it.
+
+    A whole fork copies every file except ``state.json`` and appends a ``forked``
+    record to each agent wire. A fork at a turn (``keep``: records kept per agent
+    after the metadata line) rewrites each retained wire with its slice and a
+    ``forked`` record, and drops agents with an empty slice. ``own`` then holds the
+    records each agent of the fork writes itself.
+    """
+    state = json.loads((source / "state.json").read_text())
+    # Kimi Code names the directory after the session ID, ``session_<uuid>``.
+    fork = source.with_name(
+        fork_id if fork_id.startswith("session_") else f"session_{fork_id}"
+    )
+    agents = {}
+    for agent, meta in state["agents"].items():
+        # Copied lines stay byte for byte, malformed ones included.
+        lines = (source / "agents" / agent / "wire.jsonl").read_text().splitlines()
+        if keep is not None:
+            lines = lines[: 1 + keep.get(agent, 0)]
+            if len(lines) == 1:
+                continue
+        marker = {"type": "forked", "agentId": agent, "time": time}
+        wire = fork / "agents" / agent / "wire.jsonl"
+        wire.parent.mkdir(parents=True)
+        wire.write_text(
+            "".join(
+                f"{line}\n"
+                for line in (
+                    *lines,
+                    *(json.dumps(r) for r in (marker, *(own or {}).get(agent, []))),
+                )
+            ),
+            encoding="utf-8",
+        )
+        agents[agent] = {
+            "type": "main" if agent == "main" else "sub",
+            "parentAgentId": None if agent == "main" else "main",
+            "labels": meta.get("labels", {}),
+        }
+    custom = {
+        key: value for key, value in state.get("custom", {}).items() if key != "goal"
+    }
+    (fork / "state.json").write_text(
+        json.dumps(
+            {
+                "id": fork_id,
+                "version": 2,
+                "cwd": state["cwd"],
+                "createdAt": time + 1,
+                "title": f"Fork: {CANARY}",
+                "forkedFrom": state["id"],
+                "agents": agents,
+                "custom": custom,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return fork
+
+
+def _rows(snapshot) -> dict[str, dict]:
+    return {row["external_id"]: row for row in snapshot.conversations}
+
+
+def test_kimi_code_whole_fork_counts_only_records_after_its_marker(
+    tmp_path: Path,
+) -> None:
+    source = _code_fixture(tmp_path)
+    _fork(source, "session_fork-1", {"main": _fork_records("main", FORKED_AT + 10)})
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)], [("demo", "/work")])
+    rows = _rows(snapshot)
+    assert rows["code:kimi-1"]["total_tokens"] == 76
+    fork = rows["code:session_fork-1"]
+    assert fork["project"] == "demo"
+    assert (fork["model_calls"], fork["total_tokens"], fork["iterations"]) == (1, 19, 1)
+    # The event count still covers the copy: 13 source events, the marker, and 4.
+    assert (fork["tool_calls"], fork["compactions"], fork["event_count"]) == (1, 0, 18)
+    # The fork's worker holds only copied history: a conversation without usage.
+    worker = rows["code:session_fork-1:agent:worker"]
+    assert (worker["model_calls"], worker["total_tokens"], worker["iterations"]) == (
+        0,
+        0,
+        0,
+    )
+    assert (worker["tool_calls"], worker["event_count"]) == (0, 5)
+    assert (
+        worker["started_at"]
+        == worker["ended_at"]
+        == datetime.fromtimestamp(FORKED_AT / 1000, UTC).isoformat()
+    )
+    assert (
+        fork["started_at"]
+        == datetime.fromtimestamp((FORKED_AT + 10) / 1000, UTC).isoformat()
+    )
+    assert sum(row["total_tokens"] for row in snapshot.model_calls) == 76 + 19 + 19
+    [turn] = [row for row in snapshot.turns if row["conversation_id"] == fork["id"]]
+    assert (turn["status"], turn["model_calls"], turn["tool_calls"]) == (
+        "completed",
+        1,
+        1,
+    )
+    assert {
+        edge["child_thread_id"]: edge["tokens_used"] for edge in snapshot.subagents
+    } == {"code:kimi-1:agent:worker": 19, "code:session_fork-1:agent:worker": 0}
+    assert snapshot.malformed_records == 0
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_kimi_code_fork_at_a_turn_counts_only_its_own_records(tmp_path: Path) -> None:
+    source = _code_fixture(tmp_path)
+    own = {
+        "main": _fork_records("main", FORKED_AT + 10),
+        "worker": _fork_records("worker", FORKED_AT + 20, turn=1),
+    }
+    # The first main turn and the worker turn are copied; the second is not.
+    _fork(source, "session_fork-1", own, keep={"main": 6, "worker": 3})
+
+    rows = _rows(KimiAdapter().collect([("desktop", tmp_path)]))
+    assert rows["code:session_fork-1"]["total_tokens"] == 19
+    assert rows["code:session_fork-1:agent:worker"]["total_tokens"] == 19
+    assert rows["code:session_fork-1"]["iterations"] == 1
+
+
+def test_kimi_code_fork_of_a_fork_counts_each_generation_once(tmp_path: Path) -> None:
+    source = _code_fixture(tmp_path)
+    first = _fork(
+        source, "session_fork-1", {"main": _fork_records("main", FORKED_AT + 10)}
+    )
+    later = FORKED_AT + 5000
+    _fork(
+        first,
+        "session_fork-2",
+        {"main": _fork_records("main", later + 10, turn=3)[:3]},
+        time=later,
+    )
+    wire = _wire_records(first.with_name("session_fork-2"), "main")
+    assert [record["type"] for record in wire].count("forked") == 2
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    rows = _rows(snapshot)
+    assert rows["code:kimi-1"]["total_tokens"] == 76
+    assert rows["code:session_fork-1"]["total_tokens"] == 19
+    second = rows["code:session_fork-2"]
+    assert (second["model_calls"], second["total_tokens"]) == (1, 19)
+    assert (second["iterations"], second["event_count"]) == (1, 22)
+    [turn] = [row for row in snapshot.turns if row["conversation_id"] == second["id"]]
+    assert turn["status"] == "in-progress"
+    assert sum(row["total_tokens"] for row in snapshot.model_calls) == 76 + 19 + 19 + 19
+    assert snapshot.malformed_records == 0
+
+
+@pytest.mark.parametrize(
+    "custom",
+    [
+        None,
+        {"imported_from": "codex", "imported_source_id": "kimi-1", "goal": CANARY},
+        {"imported_from_kimi_cli": "yes"},
+    ],
+)
+def test_kimi_code_fork_of_an_imported_session_counts_its_own_records(
+    tmp_path: Path, custom: dict | None
+) -> None:
+    source = _imported_fixture(tmp_path, custom)
+    _fork(
+        source,
+        "session_fork-1",
+        {
+            "main": _fork_records("main", FORKED_AT + 10),
+            "legacy-worker": _fork_records("legacy-worker", FORKED_AT + 20, turn=0),
+        },
+    )
+    fork_state = json.loads(
+        (source.with_name("session_fork-1") / "state.json").read_text()
+    )
+    # The fork inherits the source's import marker, which says nothing about it.
+    assert fork_state["custom"].keys() & {"imported_from", "imported_from_kimi_cli"}
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    rows = _rows(snapshot)
+    assert rows["code:ses_kimi-1"]["total_tokens"] == 57
+    fork, worker = (
+        rows["code:session_fork-1"],
+        rows["code:session_fork-1:agent:legacy-worker"],
+    )
+    assert (fork["model_calls"], fork["total_tokens"], fork["iterations"]) == (1, 19, 1)
+    # A fork's own turn.prompt and turn.ended are never taken for an import copy.
+    assert (worker["iterations"], worker["total_tokens"]) == (1, 19)
+    [edge] = snapshot.subagents
+    assert edge["child_thread_id"] == worker["external_id"]
+    # Only the source reports an ambiguous marker; the fork's copy is not re-read.
+    assert snapshot.malformed_records == (
+        1 if custom and "yes" in custom.values() else 0
+    )
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_kimi_code_fork_is_read_without_its_deleted_source(tmp_path: Path) -> None:
+    source = _code_fixture(tmp_path)
+    _fork(source, "session_fork-1", {"main": _fork_records("main", FORKED_AT + 10)})
+    shutil.rmtree(source)
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert {
+        row["external_id"]: row["total_tokens"] for row in snapshot.conversations
+    } == {"code:session_fork-1": 19, "code:session_fork-1:agent:worker": 0}
+    assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_fork_without_own_records_has_no_usage(tmp_path: Path) -> None:
+    _fork(_code_fixture(tmp_path), "session_fork-1")
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    rows = _rows(snapshot)
+    # Each fork conversation remains, so it replaces a copy stored before forks
+    # were separated, but none of the copied activity is counted again.
+    assert {key: row["total_tokens"] for key, row in rows.items()} == {
+        "code:kimi-1": 76,
+        "code:kimi-1:agent:worker": 19,
+        "code:session_fork-1": 0,
+        "code:session_fork-1:agent:worker": 0,
+    }
+    fork_ids = {rows[key]["id"] for key in rows if "session_fork-1" in key}
+    for table in ("turns", "model_calls", "tool_calls", "compaction_events"):
+        rows_of = getattr(snapshot, table)
+        assert not [row for row in rows_of if row["conversation_id"] in fork_ids]
+    assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_fork_being_copied_is_not_collected(tmp_path: Path) -> None:
+    # Kimi Code writes the fork's state.json after every copied wire and marker.
+    fork = _fork(_code_fixture(tmp_path), "session_fork-1")
+    (fork / "state.json").unlink()
+    (fork / "agents" / "main" / "wire.jsonl").write_text(
+        "".join(
+            json.dumps(record) + "\n"
+            for record in _wire_records(
+                tmp_path / "sessions/work-key/session_kimi-1", "main"
+            )[:4]
+        ),
+        encoding="utf-8",
     )
 
     snapshot = KimiAdapter().collect([("desktop", tmp_path)])
-    assert [row["external_id"] for row in snapshot.conversations] == ["code:ses_kimi-1"]
+    assert set(_rows(snapshot)) == {"code:kimi-1", "code:kimi-1:agent:worker"}
     assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_subagent_started_by_a_fork_is_read_in_full(
+    tmp_path: Path,
+) -> None:
+    fork = _fork(
+        _code_fixture(tmp_path),
+        "session_fork-1",
+        {"main": _fork_records("main", FORKED_AT + 10)},
+    )
+    state = json.loads((fork / "state.json").read_text())
+    state["agents"]["helper"] = {"type": "sub", "labels": {"parentAgentId": "main"}}
+    (fork / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    _write_code_wire(fork, "helper", *_fork_records("helper", FORKED_AT + 50, turn=0))
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    helper = _rows(snapshot)["code:session_fork-1:agent:helper"]
+    assert (helper["total_tokens"], helper["iterations"]) == (19, 1)
+    assert {edge["child_thread_id"] for edge in snapshot.subagents} == {
+        "code:kimi-1:agent:worker",
+        "code:session_fork-1:agent:worker",
+        "code:session_fork-1:agent:helper",
+    }
+    assert snapshot.malformed_records == 0
+
+
+@pytest.mark.parametrize(
+    ("marker", "malformed"),
+    [
+        ({"type": "forked", "agentId": "main", "time": FORKED_AT}, 0),
+        ({"type": "forked", "agentId": "main"}, 1),
+        ({"type": "forked", "agentId": "main", "time": CANARY}, 1),
+        ({"type": "forked", "agentId": "worker", "time": FORKED_AT}, 1),
+    ],
+)
+def test_kimi_code_repeated_or_malformed_fork_markers_still_end_the_copy(
+    tmp_path: Path, marker: dict, malformed: int
+) -> None:
+    fork = _fork(
+        _code_fixture(tmp_path),
+        "session_fork-1",
+        {"main": [marker, *_fork_records("main", FORKED_AT + 10)]},
+    )
+    assert [r["type"] for r in _wire_records(fork, "main")].count("forked") == 2
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert _rows(snapshot)["code:session_fork-1"]["total_tokens"] == 19
+    assert snapshot.malformed_records == malformed
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_kimi_code_malformed_lines_of_the_copied_history_are_not_reported_again(
+    tmp_path: Path,
+) -> None:
+    source = _code_fixture(tmp_path)
+    wire = source / "agents" / "main" / "wire.jsonl"
+    with wire.open("a", encoding="utf-8") as handle:
+        handle.write(CANARY + "\n")
+    _fork(
+        source, "session_fork-1", {"main": [*_fork_records("main", FORKED_AT + 10), []]}
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    # One copied line per session, plus the fork's own malformed line.
+    assert snapshot.malformed_records == 2
+    assert _rows(snapshot)["code:session_fork-1"]["total_tokens"] == 19
+
+
+@pytest.mark.parametrize("forked_from", [42, "", f"/private/{CANARY}", True])
+def test_kimi_code_malformed_fork_source_still_separates_the_copy(
+    tmp_path: Path, forked_from: object
+) -> None:
+    fork = _fork(
+        _code_fixture(tmp_path),
+        "session_fork-1",
+        {"main": _fork_records("main", FORKED_AT + 10)},
+    )
+    state = json.loads((fork / "state.json").read_text())
+    (fork / "state.json").write_text(
+        json.dumps({**state, "forkedFrom": forked_from}), encoding="utf-8"
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert _rows(snapshot)["code:session_fork-1"]["total_tokens"] == 19
+    assert snapshot.malformed_records == 1
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_kimi_code_fork_marker_outside_a_fork_is_an_ordinary_record(
+    tmp_path: Path,
+) -> None:
+    source = _code_fixture(tmp_path)
+    records = _wire_records(source, "main")
+    marker = {"type": "forked", "agentId": "main", "time": FORKED_AT}
+    _write_code_wire(source, "main", *records[1:4], marker, *records[4:])
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    main = _rows(snapshot)["code:kimi-1"]
+    # Only a fork's markers end a copy; elsewhere it is read as before forks were
+    # separated, so the event count of stored copies stays comparable.
+    assert (main["total_tokens"], main["event_count"]) == (76, 14)
+    assert snapshot.malformed_records == 0
+
+
+def test_kimi_code_fork_marker_before_the_metadata_rejects_the_wire(
+    tmp_path: Path,
+) -> None:
+    fork = _fork(
+        _code_fixture(tmp_path),
+        "session_fork-1",
+        {"main": _fork_records("main", FORKED_AT + 10)},
+    )
+    wire = fork / "agents" / "main" / "wire.jsonl"
+    lines = wire.read_text().splitlines()
+    marker = next(line for line in lines if '"forked"' in line)
+    wire.write_text(
+        "\n".join([marker, *(line for line in lines if line != marker)]) + "\n",
+        encoding="utf-8",
+    )
+
+    snapshot = KimiAdapter().collect([("desktop", tmp_path)])
+    assert "code:session_fork-1" not in _rows(snapshot)
+    assert snapshot.malformed_records == 1
+
+
+def test_kimi_code_fork_ingestion_is_idempotent_in_any_collection_order(
+    tmp_path: Path,
+) -> None:
+    source_home, fork_home = tmp_path / "source", tmp_path / "fork"
+    source = _code_fixture(source_home)
+    fork = _fork(
+        source, "session_fork-1", {"main": _fork_records("main", FORKED_AT + 10)}
+    )
+    target = fork_home / fork.relative_to(source_home)
+    target.parent.mkdir(parents=True)
+    fork.rename(target)
+    orders = (
+        [("desktop", source_home), ("desktop", fork_home)],
+        [("desktop", fork_home), ("desktop", source_home)],
+    )
+    snapshots = [KimiAdapter().collect(sources) for sources in orders]
+    assert _rows(snapshots[0]) == _rows(snapshots[1])
+
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        first = ingest_snapshot(engine, snapshots[0])
+        second = ingest_snapshot(engine, snapshots[1])
+        assert (first.written, second.written, second.skipped) == (4, 0, 4)
+        stored = read_table(engine, "model_calls")
+        assert sum(row["total_tokens"] for row in stored) == 76 + 19 + 19
+        for table in TABLES:
+            assert CANARY not in str(read_table(engine, table))
+    finally:
+        engine.dispose()
+
+
+def test_kimi_code_fork_keeps_the_copy_with_more_own_records(tmp_path: Path) -> None:
+    for machine, own in (("a", 3), ("b", 4)):
+        _fork(
+            _code_fixture(tmp_path / machine),
+            "session_fork-1",
+            {"main": _fork_records("main", FORKED_AT + 10)[:own]},
+        )
+    snapshot = KimiAdapter().collect([("a", tmp_path / "a"), ("b", tmp_path / "b")])
+    fork = _rows(snapshot)["code:session_fork-1"]
+    assert (fork["source_machine"], fork["event_count"]) == ("b", 18)
+    assert (fork["iterations"], fork["total_tokens"]) == (1, 19)
+
+
+def test_kimi_code_fork_copies_stored_before_separation_are_replaced(
+    tmp_path: Path,
+) -> None:
+    fork = _fork(
+        _code_fixture(tmp_path),
+        "session_fork-1",
+        {"main": _fork_records("main", FORKED_AT + 10)},
+    )
+    state_path = fork / "state.json"
+    state = json.loads(state_path.read_text())
+    # Without forkedFrom, the fork reads as version 3 read it: copy included.
+    state_path.write_text(
+        json.dumps({key: value for key, value in state.items() if key != "forkedFrom"}),
+        encoding="utf-8",
+    )
+    legacy = KimiAdapter().collect([("desktop", tmp_path)])
+    for row in legacy.conversations:
+        row["normalization_version"] = 3
+    assert sum(row["total_tokens"] for row in legacy.model_calls) == 2 * (76 + 19) + 19
+    database = tmp_path / "usage.sqlite"
+    engine = create_database_engine(database)
+    try:
+        ingest_snapshot(engine, legacy)
+    finally:
+        engine.dispose()
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        app,
+        [
+            *("collect", "--provider", "kimi", "--database", str(database)),
+            *("--source", f"desktop={tmp_path}"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    engine = create_database_engine(database)
+    try:
+        rows = {
+            row["id"]: (row["normalization_version"], row["total_tokens"])
+            for row in read_table(engine, "conversations")
+        }
+        assert rows == {
+            "kimi:code:kimi-1": (4, 76),
+            "kimi:code:kimi-1:agent:worker": (4, 19),
+            "kimi:code:session_fork-1": (4, 19),
+            "kimi:code:session_fork-1:agent:worker": (4, 0),
+        }
+        stored = read_table(engine, "model_calls")
+        assert sum(row["total_tokens"] for row in stored) == 76 + 19 + 19
+    finally:
+        engine.dispose()
 
 
 def test_kimi_code_imported_session_post_import_subagent_is_linked(

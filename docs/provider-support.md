@@ -132,7 +132,7 @@ changed between releases.
 | `claude` | transcript schema (unversioned), synthetic subagent and usage fixtures | `2026-12-03` | project session and subagent JSONL | [fixture](../tests/test_claude_adapter.py) | [Claude Code](https://github.com/anthropics/claude-code/tree/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50) | Sessions, subagents, thinking, advisor iterations, and cache-write durations; no context windows, effort, or latency. |
 | `cline` | SDK session schema (unversioned) | `2026-12-03` | SQLite session index and message JSON | [fixture](../tests/test_cline_adapter.py) | [Cline](https://github.com/cline/cline/tree/2a0f0485807a95c181bf8077da5689101f8b3cb1) | No costs or arbitrary task metadata; imported sessions excluded; artifacts must remain present. |
 | `kilo` | CLI 7.8.40 | `2026-12-03` | SQLite session, message, and part tables | [fixture](../tests/test_kilo_adapter.py) | [Kilo Code](https://github.com/Kilo-Org/kilocode/tree/v7.8.40) | CLI store only; no legacy IDE tasks, cloud sessions, or subagents. |
-| `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported history and forks of imported sessions excluded; hashed work directories are not reversed. |
+| `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported and forked history excluded; hashed work directories are not reversed. |
 | `mistral-vibe` | CLI 3.2.1 and 2.25.0 layouts | `2026-12-03` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v3.2.1) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
 | `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite sessions with message/part, projection, and usage-event records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, context windows, or costs. Event-only usage has no model or turn. |
 | `openhands` | CLI 1.16.0 | `2026-12-03` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
@@ -1005,12 +1005,28 @@ yields no conversation, and a legacy subagent without post-import activity yield
 no relationship. Runtime records of an import-copy type written before the first
 resumed prompt are skipped with the copy. They carry no usage. Any other marker value
 except `false` or `null`, such as `"yes"`, `0`, or an unknown source, is ambiguous:
-the session is read as imported and counted once as malformed. Forks copy the source's wires and
-`custom` object
-([fork](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts#L1305-L1387)),
-so a fork of an imported session (`forkedFrom` with an import marker) is still
-skipped in full until fork copies are separated
-([G1L-900](https://linear.app/g1lom/issue/G1L-900)).
+the session is read as imported and counted once as malformed.
+
+A fork (`forkedFrom` in `state.json`) copies its source's files and `custom` object,
+import marker included, and every copied wire ends with a `forked` record
+([fork](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts#L1305-L1387),
+[`copyAgentWire` and `forkedRecord`](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts#L1453-L1626)).
+A whole fork appends the marker to each copied wire; a fork at a turn rewrites each
+retained wire with its slice and the marker, and drops subagents without records
+before that turn. A fork of a fork keeps the earlier markers in its copy. The
+adapter therefore normalizes only the records after the last `forked` record of
+each wire of a fork: usage, turns, tool calls, compactions, timing, and malformed
+lines all start there, so the source, still collected on its own or already
+deleted, is never counted twice. The event count still covers the whole wire, as
+before forks were separated, so normalization version 4 replaces stored fork
+copies at equal event count. A wire with no record after its marker keeps a
+conversation without usage, timed at a valid marker and untimed otherwise. A fork's import marker describes
+its source and is ignored. A fork wire without any marker is a subagent the fork
+started and is read in full. A `forked` record without a valid time or with
+another agent's ID still ends the copy and counts as malformed; outside a fork, it
+is an ordinary record. A fork whose `forkedFrom` is not a valid session ID is still
+read as a fork and counted once as malformed. Kimi Code writes the fork's
+`state.json` last, so a fork still being copied is not discovered.
 kimi-cli 1.52.0 has no session import. Its `/import` command adds context to the
 current session and writes only a turn without usage
 ([source](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/ui/shell/export_import.py#L101-L106)).

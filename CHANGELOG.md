@@ -104,6 +104,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   usage, turns, and tools produced after the import. The imported history is still
   excluded, so the original session is never counted twice. Kimi normalization
   version 3 refreshes stored copies. Forks of imported sessions remain excluded.
+- Kimi Code forks now count only the usage, turns, and tools recorded after their
+  last `forked` marker, so history copied from the source session, or from an
+  earlier fork, is no longer counted twice. Forks of imported sessions are counted
+  the same way instead of being skipped. Kimi normalization version 4 refreshes
+  stored copies (G1L-900).
 
 - Exclude copied Kilo Code fork history from usage and turn counts while keeping
   the original session ID and any new activity in the fork.

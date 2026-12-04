@@ -16,6 +16,7 @@ from sqlalchemy import (
     CheckConstraint,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Select,
@@ -48,6 +49,7 @@ from cli_consumption.copy_rank import (
 )
 from cli_consumption.models import Snapshot, SnapshotPayload, SnapshotValidationError
 from cli_consumption.schema import upgrade_database
+from cli_consumption.statusline_quota import MAX_SPEND_PERCENT, QUOTA_TABLE
 from cli_consumption.timestamps import canonical_timestamp
 
 
@@ -262,6 +264,33 @@ class RateLimitSample(Base):
     spend_control_reached: Mapped[bool | None] = mapped_column(Boolean)
 
 
+class StatuslineQuotaObservation(Base):
+    """One local Claude Code observation per minute and quota window."""
+
+    __tablename__ = QUOTA_TABLE
+    __table_args__ = (
+        Index("ix_statusline_quota_window_observed_at", "window", "observed_at"),
+        CheckConstraint(
+            "\"window\" IN ('5h', '7d', 'spend')", name="ck_statusline_quota_window"
+        ),
+        CheckConstraint(
+            "used_percent BETWEEN 0 AND CASE WHEN \"window\" = 'spend' "
+            f"THEN {MAX_SPEND_PERCENT} ELSE 100 END",
+            name="ck_statusline_quota_percent",
+        ),
+        CheckConstraint(
+            "minute <= observed_at AND observed_at < resets_at",
+            name="ck_statusline_quota_time",
+        ),
+    )
+
+    minute: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window: Mapped[str] = mapped_column(String(16), primary_key=True)
+    observed_at: Mapped[str] = mapped_column(String(64), index=True)
+    used_percent: Mapped[float] = mapped_column(Float)
+    resets_at: Mapped[str] = mapped_column(String(64))
+
+
 class Subagent(Base):
     __tablename__ = "subagents"
 
@@ -366,6 +395,7 @@ SCHEMA_TABLES = {
     "dashboard_layouts": DashboardLayout,
     "file_parse_cache": FileParseCache,
     "rate_limit_samples": RateLimitSample,
+    QUOTA_TABLE: StatuslineQuotaObservation,
 }
 
 

@@ -9,11 +9,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from cli_consumption.schema import upgrade_database
+from cli_consumption.statusline_quota import RETENTION
 from cli_consumption.storage import (
     FILE_CACHE_SALT_KEY,
     Conversation,
     FileParseCache,
     IngestionRun,
+    StatuslineQuotaObservation,
     Subagent,
 )
 from cli_consumption.timestamps import canonical_timestamp
@@ -26,6 +28,7 @@ class RetentionResult:
     subagents: int
     ingestion_runs: int
     applied: bool
+    statusline_quota_observations: int = 0
 
 
 def retain_before(
@@ -49,6 +52,10 @@ def retain_before(
     )
     ingestion_filter = IngestionRun.ingested_at < canonical_cutoff
 
+    quota_filter = StatuslineQuotaObservation.observed_at < canonical_timestamp(
+        datetime.now(UTC) - RETENTION
+    )
+
     upgrade_database(engine)
     with Session(engine) as session, session.begin():
         conversations = session.scalar(
@@ -60,7 +67,13 @@ def retain_before(
         ingestion_runs = session.scalar(
             select(func.count()).select_from(IngestionRun).where(ingestion_filter)
         )
+        quota_observations = session.scalar(
+            select(func.count())
+            .select_from(StatuslineQuotaObservation)
+            .where(quota_filter)
+        )
         if apply:
+            session.execute(delete(StatuslineQuotaObservation).where(quota_filter))
             session.execute(delete(FileParseCache))
             if engine.dialect.name == "sqlite":
                 # Reject pending writes created before this retention transaction.
@@ -81,5 +94,6 @@ def retain_before(
         conversations=conversations or 0,
         subagents=subagents or 0,
         ingestion_runs=ingestion_runs or 0,
+        statusline_quota_observations=quota_observations or 0,
         applied=apply,
     )

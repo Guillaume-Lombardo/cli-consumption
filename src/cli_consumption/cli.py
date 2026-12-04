@@ -1223,6 +1223,7 @@ def retention_command(
         result = retain_before(engine, cutoff, apply=apply)
     finally:
         engine.dispose()
+    expired_quotas = result.statusline_quota_observations
     if json_output:
         typer.echo(
             json.dumps(
@@ -1232,6 +1233,7 @@ def retention_command(
                     "conversations": result.conversations,
                     "subagents": result.subagents,
                     "ingestion_runs": result.ingestion_runs,
+                    "statusline_quota_observations": expired_quotas,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1242,7 +1244,8 @@ def retention_command(
         typer.echo(
             f"{mode} retention before {result.cutoff.isoformat()}: "
             f"{result.conversations} conversations, {result.subagents} subagents, "
-            f"{result.ingestion_runs} ingestion runs."
+            f"{result.ingestion_runs} ingestion runs, "
+            f"{expired_quotas} expired statusline quota observations."
         )
 
 

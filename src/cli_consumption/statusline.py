@@ -12,9 +12,10 @@ in size and depth, decoded strictly, and only these fields are used:
 - ``rate_limits.five_hour`` and ``rate_limits.seven_day`` (percentage used and reset
   time) are displayed as they are.
 
-Nothing read from stdin is persisted, logged, or echoed: the output consists of
-numbers and fixed words only. Paths, titles, model names, and every other text field
-are ignored. Quota persistence is out of scope (G1L-669).
+Output consists of numbers and fixed words only. With --record-quotas, only
+validated quota percentages and resets are stored locally after the line is flushed.
+The documented gateway spend limit is also read in this mode, excluding amounts
+and period labels.
 
 No collection runs. Totals come from the local SQLite database, opened read-only,
 plus a bounded read of the end of the current session transcript for responses not
@@ -57,6 +58,11 @@ from cli_consumption.pricing import (
     bundled_pricing,
     call_rates,
     price_counters,
+)
+from cli_consumption.statusline_quota import (
+    MAX_SPEND_PERCENT,
+    QuotaWindow,
+    record_local_quotas,
 )
 from cli_consumption.timestamps import canonical_timestamp
 
@@ -112,13 +118,6 @@ class StatusLineError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class QuotaWindow:
-    label: str
-    used_percent: float
-    resets_at: datetime | None
-
-
-@dataclass(frozen=True, slots=True)
 class StatusInput:
     """The only values taken from the Claude Code status JSON."""
 
@@ -143,7 +142,9 @@ def read_stdin(stream: BinaryIO | None) -> bytes:
         return b""
 
 
-def parse_status_input(data: bytes, now: datetime) -> StatusInput:
+def parse_status_input(
+    data: bytes, now: datetime, *, include_spend: bool = False
+) -> StatusInput:
     """Decode the status JSON strictly; any violation yields an empty input."""
     if not data or len(data) > MAX_STDIN_BYTES:
         return StatusInput()
@@ -171,7 +172,7 @@ def parse_status_input(data: bytes, now: datetime) -> StatusInput:
     return StatusInput(
         session_id=session_id,
         transcript_path=transcript_path,
-        quotas=_quotas(document.get("rate_limits"), now),
+        quotas=_quotas(document.get("rate_limits"), now, include_spend=include_spend),
     )
 
 
@@ -223,16 +224,22 @@ def _finite_number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _quotas(value: object, now: datetime) -> tuple[QuotaWindow, ...]:
+def _quotas(
+    value: object, now: datetime, *, include_spend: bool
+) -> tuple[QuotaWindow, ...]:
     if not isinstance(value, dict):
         return ()
     windows: list[QuotaWindow] = []
-    for key, label, duration in _QUOTA_WINDOWS:
+    definitions = _QUOTA_WINDOWS
+    if include_spend:
+        definitions += (("spend_limit", "spend", timedelta(days=31)),)
+    for key, label, duration in definitions:
         window = value.get(key)
         if not isinstance(window, dict):
             continue
         used = _finite_number(window.get("used_percentage"))
-        if used is None or not 0 <= used <= 100:
+        maximum = MAX_SPEND_PERCENT if label == "spend" else 100
+        if used is None or not 0 <= used <= maximum:
             continue
         resets_at: datetime | None = None
         epoch = _finite_number(window.get("resets_at"))
@@ -247,6 +254,8 @@ def _quotas(value: object, now: datetime) -> tuple[QuotaWindow, ...]:
                 continue
             if resets_at - now > duration + timedelta(hours=1):
                 resets_at = None
+        if label == "spend" and resets_at is None:
+            continue
         windows.append(QuotaWindow(label, used, resets_at))
     return tuple(windows)
 
@@ -419,12 +428,12 @@ def sqlite_path(database: str) -> str | None:
         return None
 
 
-def _file_uri(path: str) -> str:
+def _file_uri(path: str, *, mode: str = "ro") -> str:
     """Build a SQLite URI without importing ``urllib`` (``Path.as_uri`` does)."""
     if os.name == "nt":  # pragma: no cover - exercised on Windows only
         path = "/" + path.replace("\\", "/")
     escaped = path.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
-    return f"file:{escaped}?mode=ro"
+    return f"file:{escaped}?mode={mode}"
 
 
 def _connect(path: str) -> sqlite3.Connection:
@@ -932,11 +941,15 @@ def _tokens(total: Total | None) -> str:
     return LOWER_BOUND + _compact(total.total_tokens, floor=True)
 
 
-def _reset_time(value: datetime, now: datetime, zone: tzinfo) -> str:
+def _reset_time(
+    value: datetime, now: datetime, zone: tzinfo, *, show_date: bool = False
+) -> str:
     local = value.astimezone(zone)
     clock = f"{local.hour:02d}:{local.minute:02d}"
     if local.date() == now.astimezone(zone).date():
         return clock
+    if show_date:
+        return f"{local.date().isoformat()} {clock}"
     return f"{_WEEKDAYS[local.weekday()]} {clock}"
 
 
@@ -984,9 +997,10 @@ def render(
                     f"{style(percent, _quota_color(window.used_percent))}"
                 )
                 if window.resets_at is not None:
-                    text += " " + style.label(
-                        f"({_reset_time(window.resets_at, now, zone)})"
+                    reset = _reset_time(
+                        window.resets_at, now, zone, show_date=window.label == "spend"
                     )
+                    text += " " + style.label(f"({reset})")
                 parts.append(text)
     return style.label(SEPARATOR).join(parts)
 
@@ -1047,9 +1061,14 @@ def _parser() -> argparse.ArgumentParser:
         "-d",
         default=None,
         help=(
-            "SQLite path or sqlite:/// URL, opened read-only. Defaults to "
+            "SQLite path or sqlite:/// URL. Defaults to "
             "$CLI_CONSUMPTION_DATABASE, then cli-consumption.sqlite."
         ),
+    )
+    parser.add_argument(
+        "--record-quotas",
+        action="store_true",
+        help="Save supported quota observations in an existing local SQLite database.",
     )
     parser.add_argument(
         "--timezone",
@@ -1103,7 +1122,9 @@ def main(
     color = not arguments.no_color and environment.get("NO_COLOR", "") == ""
     current = now or datetime.now(UTC)
     status = parse_status_input(
-        read_stdin(sys.stdin.buffer if stdin is None else stdin), current
+        read_stdin(sys.stdin.buffer if stdin is None else stdin),
+        current,
+        include_spend=arguments.record_quotas,
     )
     pricing = bundled_pricing()
     try:
@@ -1130,4 +1151,10 @@ def main(
         + "\n"
     )
     output.flush()
+    if arguments.record_quotas and (path := sqlite_path(database)) is not None:
+        try:
+            if stat.S_ISREG(os.stat(path).st_mode):
+                record_local_quotas(_file_uri(path, mode="rw"), status.quotas, current)
+        except (OSError, ValueError):
+            pass
     return 0

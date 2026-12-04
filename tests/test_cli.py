@@ -921,6 +921,7 @@ def test_retention_is_a_preview_unless_apply_is_explicit(tmp_path: Path) -> None
         "conversations": 0,
         "cutoff": json.loads(machine.stdout)["cutoff"],
         "ingestion_runs": 0,
+        "statusline_quota_observations": 0,
         "subagents": 0,
     }
 

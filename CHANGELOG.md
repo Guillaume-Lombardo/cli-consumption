@@ -11,8 +11,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `statusline` prints one Claude Code status line in well under 100 ms: session and
   daily Claude Code tokens, cache rate, estimated cost, and the quota windows that
   Claude Code passes on stdin. It reads the database read-only plus a bounded tail of
-  the current session transcript, never collects or persists, never echoes text from
-  stdin, and supports `--format` and `--no-color`.
+  the current session transcript and never echoes text from stdin. Add
+  `--record-quotas` to save local five-hour, seven-day, and gateway spend observations
+  for `report blocks`. These expire after 90 days and stay out of snapshot and sync.
 
 - Serve bounded usage and public list-price cost estimates over MCP stdio with
   `cli-consumption[mcp]`. The server opens an existing SQLite database read-only

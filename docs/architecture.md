@@ -646,3 +646,19 @@ these samples. The collector stores them in the conversation transaction and del
 them with the conversation on retention. The terminal block report reads them from
 the same database snapshot as local call activity. See
 [ADR 0013](decisions/0013-rate-limit-samples.md).
+
+Revision `0014` adds a separate local statusline quota table to SQLite and PostgreSQL.
+It has no foreign keys. A composite primary key keeps the first sample per window
+and UTC minute, and an observation timestamp index supports the 90-day purge.
+The statusline attempts the write only against an existing local SQLite database,
+after flushing output and with SQLite lock waits disabled. An elapsed-time check
+skips or rolls back an expired write before commit. The deadline cannot interrupt
+filesystem calls already in progress. The block report reads
+these observations independently of conversation activity. Export and sync use
+conversation snapshot schema 6 and exclude the local table.
+
+Upgrade the package and migrate an existing database before enabling recording.
+Without the table, statusline still renders and skips recording. Older releases
+that validate schema revisions require their known schema to use a migrated database.
+Downgrading below `0014` permanently drops the local observations and preserves
+the conversation-backed quota samples introduced in `0012`.

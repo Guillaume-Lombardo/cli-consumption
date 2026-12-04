@@ -432,18 +432,27 @@ model belongs to; share-safe output remains minimized, not anonymous.
 `statusline` treats the JSON that Claude Code writes on stdin as untrusted input. It
 reads at most 256 KiB, decodes it strictly as UTF-8 JSON without duplicate keys or
 non-finite constants, and rejects documents nested deeper than 16 levels or holding
-more than 20,000 values. Any violation is handled like an empty input. Only
-`session_id`, `transcript_path`, and the percentage and reset time of the five-hour
-and seven-day `rate_limits` windows are used. Every other field, including paths,
-session names, model names, repository, pull request, and Claude Code's own cost
-figures, is ignored.
+more than 20,000 values. Any violation is handled like an empty input. By default the
+command uses only `session_id`, `transcript_path`, and the percentage and reset time of
+the five-hour and seven-day `rate_limits` windows. Other paths, session names, model
+names, repository, pull request, and Claude Code's cost figures are ignored.
 
-Nothing from stdin is persisted, logged, or printed. The output consists of fixed
-words, numbers, and times only: no session identifier, label, path, or model name.
-Quota windows are displayed and discarded; recording them is a separate opt-in
-feature (G1L-669). The database is opened read-only (`mode=ro`, `query_only`) and is
-never created. The session identifier only selects stored rows through a bound
-parameter.
+By default `statusline` opens SQLite read-only (`mode=ro`, `query_only`) and discards
+quota observations. The session identifier only selects stored rows through a bound
+parameter. The display consists of fixed words, numbers, and times.
+
+`--record-quotas` writes to an existing local SQLite database. It stores only the fixed
+window label, validated percentage and reset, and locally generated observation time
+and minute bucket. The supported windows are five hours, seven days, and the documented
+gateway spend limit. No session identifier, path, workspace, account, gateway label,
+period, raw monetary amount, or stdin payload is stored, logged, or echoed. The
+observations expire after 90 days. Opted-in runs purge expired rows in batches, and
+`retention --apply` can purge them when the statusline is idle or recording is off.
+
+Statusline quota observations are local only. They are explicitly excluded from
+snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
+schema remains 6. Only the local `report blocks` view exposes these observations.
+It does not associate them with a conversation, machine, or account.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`
 directory (`CLAUDE_CONFIG_DIR`, `~/.config/claude`, or `~/.claude`) at the depth Claude

@@ -86,6 +86,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Git activity collection now parses the bounded prefix when a single pipe read exceeds
+  the byte limit, instead of discarding it and reporting zero commits (G1L-906).
 - Kimi Code sessions imported from kimi-cli, Claude Code, or Codex now count the
   usage, turns, and tools produced after the import. The imported history is still
   excluded, so the original session is never counted twice. Kimi normalization

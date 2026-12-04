@@ -394,6 +394,7 @@ ADAPTER_SPECS = (
         GrokAdapter,
         ".grok",
         ("sessions/*/*/summary.json",),
+        normalization_version=2,
         documented_source="~/.grok/sessions/",
         home_overrides=(HomeOverride("GROK_HOME"),),
         token_semantics="additive",

@@ -178,7 +178,6 @@ class GrokAdapter:
         active_user_key: str | None = None
 
         for envelope in updates:
-            timestamp = _timestamp(envelope.get("timestamp"))
             params = envelope.get("params")
             if not isinstance(params, dict):
                 snapshot.malformed_records += 1
@@ -192,9 +191,18 @@ class GrokAdapter:
             if not isinstance(update_type, str):
                 snapshot.malformed_records += 1
                 continue
+            method = envelope.get("method")
+            chunk_meta = update.get("_meta")
+            if (
+                method == "session/update"
+                and update_type == "user_message_chunk"
+                and isinstance(chunk_meta, dict)
+                and chunk_meta.get("interjection") is True
+            ):
+                continue
+            timestamp = _timestamp(envelope.get("timestamp"))
             if isinstance(meta, dict):
                 timestamp = _timestamp_ms(meta.get("turnStartMs")) or timestamp
-            method = envelope.get("method")
             if timestamp is not None and not (
                 method == "_x.ai/session/update"
                 and update_type == "turn_completed"

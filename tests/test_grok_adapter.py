@@ -20,7 +20,7 @@ CANARY = "grok privacy canary secret"
 
 
 def _envelope(
-    timestamp: int, method: str, update: dict[str, Any], **meta: Any
+    timestamp: int | str, method: str, update: dict[str, Any], **meta: Any
 ) -> dict[str, Any]:
     return {
         "timestamp": timestamp,
@@ -38,7 +38,7 @@ def _envelope(
     }
 
 
-def session(home: Path, *, extra: bool = False) -> Path:
+def session(home: Path, *, extra: bool = False, interjections: bool = False) -> Path:
     directory = home / "sessions" / "%2Fsrv%2Fwork%2Facme" / "grok-session-1"
     directory.mkdir(parents=True)
     summary = {
@@ -161,6 +161,28 @@ def session(home: Path, *, extra: bool = False) -> Path:
             },
         ),
     ]
+    if interjections:
+        updates[2]["params"]["update"]["_meta"] = {"interjection": "true"}
+        for position, time, chunk_type in (
+            (0, 1_700_000_000, "text"),
+            (2, "0001-01-01T00:00:00+01:00", "text"),
+            (3, 1_777_456_801, "image"),
+            (len(updates) + 3, 1_900_000_000, "text"),
+        ):
+            content = {"type": chunk_type, "_meta": {"displayText": CANARY}}
+            content["text" if chunk_type == "text" else "data"] = CANARY
+            updates.insert(
+                position,
+                _envelope(
+                    time,
+                    "session/update",
+                    {
+                        "sessionUpdate": "user_message_chunk",
+                        "_meta": {"interjection": True, "modelId": "grok-4.6-build"},
+                        "content": content,
+                    },
+                ),
+            )
     if extra:
         updates.append(
             _envelope(
@@ -215,9 +237,12 @@ def session(home: Path, *, extra: bool = False) -> Path:
     return directory
 
 
-def test_collects_grok_build_usage_turns_tools_and_compactions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("interjections", [False, True])
+def test_collects_grok_build_usage_turns_tools_and_compactions(
+    tmp_path: Path, interjections: bool
+) -> None:
     home = tmp_path / "grok"
-    session(home)
+    session(home, interjections=interjections)
 
     snapshot = GrokAdapter().collect([("laptop", home)], [("acme", "/srv/work/acme")])
 
@@ -226,6 +251,8 @@ def test_collects_grok_build_usage_turns_tools_and_compactions(tmp_path: Path) -
     assert conversation["project"] == "acme"
     assert conversation["models"] == ["grok-4.5-build", "grok-4.6-build"]
     assert conversation["iterations"] == 2
+    assert conversation["ended_at"] == "2026-08-27T10:00:08+00:00"
+    assert [turn["external_id"] for turn in snapshot.turns] == ["prompt-1", "prompt-2"]
     assert conversation["model_calls"] == 2
     assert conversation["tool_calls"] == 1
     assert conversation["compactions"] == 1
@@ -241,6 +268,7 @@ def test_collects_grok_build_usage_turns_tools_and_compactions(tmp_path: Path) -
     assert snapshot.turns[0]["model_calls"] == 2
     assert snapshot.turn_settings[0]["effort"] == "high"
     assert snapshot.tool_calls[0]["tool_name"] == "read_file"
+    assert snapshot.tool_calls[0]["turn_id"] == "grok:grok-session-1:prompt-1"
     assert snapshot.compaction_events[0]["turn_id"].endswith("prompt-2")
     assert snapshot.malformed_records == 1
 
@@ -264,7 +292,7 @@ def test_prefers_more_complete_duplicate_and_keeps_stable_ids(tmp_path: Path) ->
 
 def test_privacy_canary_is_absent_and_ingestion_is_idempotent(tmp_path: Path) -> None:
     home = tmp_path / "grok"
-    session(home)
+    session(home, interjections=True)
     snapshot = GrokAdapter().collect([("desktop", home)])
     assert CANARY not in str(snapshot.to_dict())
 

@@ -661,7 +661,10 @@ names, and successful auto-compaction markers from `summary.json`,
 `updates.jsonl`, and `events.jsonl`. Working directories are inspected only for
 explicit project mappings. Titles, prompts, responses, agent results, tool
 arguments/results, errors, Git metadata, costs, billing data, arbitrary update
-metadata, summaries, compaction content, and raw events are discarded.
+metadata, summaries, compaction content, and raw events are discarded. User chunks
+tagged [`_meta.interjection: true`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/interjection.rs#L207-L238)
+inside the update payload steer an existing turn. They contribute neither turn
+boundaries nor activity timestamps.
 
 Grok Build's `TurnCompleted.usage` is a per-prompt aggregate. A normalized
 model-call row therefore represents one model aggregate within a prompt, while

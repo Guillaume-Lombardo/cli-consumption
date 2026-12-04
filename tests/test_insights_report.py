@@ -620,99 +620,66 @@ def _selected_records(database: Path) -> int:
 
 
 @pytest.mark.parametrize("share_safe", [False, True])
-def test_report_insights_limit_names_the_record_limit(
-    database: Path, monkeypatch: pytest.MonkeyPatch, share_safe: bool
+def test_report_insights_ignore_the_dashboard_selection_limits(
+    database: Path, monkeypatch: pytest.MonkeyPatch, share_safe: bool, tmp_path: Path
 ) -> None:
+    """SQL aggregates lift the record and selected-value limits (G1L-908)."""
     records = _selected_records(database)
     mode = ["--share-safe"] if share_safe else []
+    expected = _invoke(database, "--json", *mode)
     monkeypatch.setattr(dashboard_module, "MAX_DASHBOARD_RECORDS", records - 1)
+    monkeypatch.setattr(dashboard_module, "MAX_DASHBOARD_ESTIMATED_BYTES", 1)
+
+    payload = _invoke(database, "--json", *mode)
+    text = _invoke(database, *mode)
+    dashboard = runner.invoke(
+        cli.app,
+        [
+            "export",
+            "--database",
+            str(database),
+            "--json",
+            "--output",
+            str(tmp_path / "over"),
+            *mode,
+        ],
+    )
+
+    assert payload.exit_code == text.exit_code == 0, payload.output + text.output
+    assert payload.stdout == expected.stdout
+    assert text.stdout.startswith("Usage insights")
+    # The dashboard export still loads its dataset and keeps its limits.
+    assert dashboard.exit_code == 2
+    assert json.loads(dashboard.stdout)["error"]["code"] == "dashboard_limit_exceeded"
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_report_insights_limit_names_the_index_limit(
+    database: Path, monkeypatch: pytest.MonkeyPatch, share_safe: bool
+) -> None:
+    mode = ["--share-safe"] if share_safe else []
+    monkeypatch.setattr(dashboard_module, "MAX_DASHBOARD_INDEX_BYTES", 1)
 
     payload = _invoke(database, "--json", *mode)
     text = _invoke(database, *mode)
 
     assert payload.exit_code == text.exit_code == 2
-    assert json.loads(payload.stdout) == {
-        "error": {
-            "code": "report_limit_exceeded",
-            "hint": LIMIT_HINT,
-            "limit": "records",
-        }
+    assert json.loads(payload.stdout)["error"] == {
+        "code": "report_limit_exceeded",
+        "hint": LIMIT_HINT,
+        "limit": "index_bytes",
     }
     assert payload.stderr == text.stdout == ""
     subject = "share-safe report selection" if share_safe else "report selection"
     assert text.stderr == (
-        f"The {subject} exceeds the 250,000-record selection limit; {LIMIT_HINT}.\n"
+        f"The {subject} exceeds the 128 MiB identifier and label index limit; "
+        f"{LIMIT_HINT}.\n"
     )
     assert ("share-safe" in text.stderr) is share_safe
     output = payload.output + text.output
     for label in PRIVATE_LABELS:
         assert label not in output
     _assert_private(output, database)
-
-
-def test_report_insights_and_dashboard_share_the_record_threshold(
-    database: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    records = _selected_records(database)
-    export = ["export", "--database", str(database), "--json"]
-
-    monkeypatch.setattr(dashboard_module, "MAX_DASHBOARD_RECORDS", records)
-    insights_at = _invoke(database, "--json")
-    dashboard_at = runner.invoke(cli.app, [*export, "--output", str(tmp_path / "at")])
-    assert insights_at.exit_code == dashboard_at.exit_code == 0, (
-        insights_at.output + dashboard_at.output
-    )
-    assert json.loads(insights_at.stdout)["schema"] == "cli-consumption/usage-insights"
-
-    monkeypatch.setattr(dashboard_module, "MAX_DASHBOARD_RECORDS", records - 1)
-    insights_over = _invoke(database, "--json")
-    dashboard_over = runner.invoke(
-        cli.app, [*export, "--output", str(tmp_path / "over")]
-    )
-    assert insights_over.exit_code == dashboard_over.exit_code == 2
-    assert json.loads(insights_over.stdout)["error"]["code"] == "report_limit_exceeded"
-    assert json.loads(dashboard_over.stdout)["error"]["code"] == (
-        "dashboard_limit_exceeded"
-    )
-
-
-@pytest.mark.parametrize(
-    ("limit", "attribute", "description"),
-    [
-        (
-            "selected_bytes",
-            "MAX_DASHBOARD_ESTIMATED_BYTES",
-            "the 128 MiB selected-value limit",
-        ),
-        (
-            "index_bytes",
-            "MAX_DASHBOARD_INDEX_BYTES",
-            "the 128 MiB identifier and label index limit",
-        ),
-    ],
-)
-def test_report_insights_limit_names_the_size_limits(
-    database: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    limit: str,
-    attribute: str,
-    description: str,
-) -> None:
-    monkeypatch.setattr(dashboard_module, attribute, 1)
-
-    payload = _invoke(database, "--json")
-    text = _invoke(database)
-
-    assert payload.exit_code == text.exit_code == 2
-    assert json.loads(payload.stdout)["error"] == {
-        "code": "report_limit_exceeded",
-        "hint": LIMIT_HINT,
-        "limit": limit,
-    }
-    assert text.stderr == (
-        f"The report selection exceeds {description}; {LIMIT_HINT}.\n"
-    )
-    _assert_private(payload.output + text.output, database)
 
 
 def test_report_limit_without_a_known_reason_stays_generic(
@@ -723,7 +690,7 @@ def test_report_limit_without_a_known_reason_stays_generic(
     def refuse(*_args: Any, **_kwargs: Any) -> None:
         raise dashboard_module.DashboardLimitError(secret)
 
-    monkeypatch.setattr(dashboard_module, "_enforce_estimate", refuse)
+    monkeypatch.setattr(dashboard_module._IndexBudget, "charge_conversation", refuse)
 
     payload = _invoke(database, "--json")
     text = _invoke(database)

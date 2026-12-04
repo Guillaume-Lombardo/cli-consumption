@@ -8,9 +8,10 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from secrets import token_urlsafe
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -46,7 +47,9 @@ from cli_consumption.storage import (
 
 SESSION = "b0200c80-53e7-437c-ab64-7b98d45beb1b"
 OTHER = "b0200c80-53e7-437c-ab64-7b98d45beb1c"
-START = time.time_ns() - 10_000_000_000
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+NOW_NS = int(NOW.timestamp()) * otlp.NANOSECOND
+START = NOW_NS - 10 * otlp.NANOSECOND
 METRICS_CREDENTIAL = token_urlsafe()
 READ_CREDENTIAL = token_urlsafe()
 METRICS = {"Authorization": f"Bearer {METRICS_CREDENTIAL}"}
@@ -118,6 +121,12 @@ def summary(client: TestClient) -> dict[str, Any]:
     response = client.get("/api/v1/reporting/otlp", headers=READ)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.fixture(autouse=True)
+def freeze_otlp_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(otlp, "time", SimpleNamespace(time_ns=lambda: NOW_NS))
+    monkeypatch.setattr(otlp_storage, "time", lambda: NOW_NS // otlp.NANOSECOND)
 
 
 @pytest.fixture
@@ -263,9 +272,8 @@ def _interval_round_trip(engine: Engine) -> None:
             rejected=1,
         )
         assert summary(client)["total_tokens"] == 33
-        cut = datetime.now(UTC) + timedelta(seconds=1)
-        assert retain_before(engine, cut).metric_intervals == 4
-        assert retain_before(engine, cut, apply=True).metric_intervals == 4
+        assert retain_before(engine, NOW).metric_intervals == 4
+        assert retain_before(engine, NOW, apply=True).metric_intervals == 4
         assert summary(client)["total_tokens"] == 0
         post(client, first, rejected=1)
         with engine.connect() as connection:

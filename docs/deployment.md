@@ -103,8 +103,11 @@ not merely edit `.env`, because that would strand the application.
 ## Publish a calendar budget status
 
 Pass `serve --budgets-config PATH` to publish a calendar budget summary. Use the
-[version 1 budget format](usage.md#check-local-budgets) in a private regular
-file of at most 64 KiB. Mount it read-only when running the collector in a container.
+[version 1 budget format](usage.md#check-local-budgets) in a regular file of at
+most 64 KiB. The collector refuses a symbolic link as the final path component but
+does not check file permissions: keep the file readable only by the collector user,
+and mount it read-only when running the collector in a container. Budgets are only
+readable with a `read` token, so configure one when you pass `--budgets-config`.
 The collector loads the file once at startup and reports `budget_config_invalid`
 if it cannot read or validate the file. Restart the collector to apply changes.
 

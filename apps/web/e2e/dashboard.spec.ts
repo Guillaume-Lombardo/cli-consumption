@@ -263,7 +263,11 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   for await (const chunk of stream) exported += chunk.toString();
   expect(exported).toContain('data-profile="share-safe"');
   // The snapshot keeps the theme on screen, which follows the system until chosen.
-  const shownTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const shownTheme = await page.evaluate(
+    () =>
+      document.documentElement.dataset.theme ??
+      (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
+  );
   expect(["dark", "light"]).toContain(shownTheme);
   expect(exported).toContain(`data-theme="${shownTheme}"`);
   expect(exported).toContain('data-widget-count="10"');

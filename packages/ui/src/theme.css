@@ -1079,11 +1079,12 @@ label {
   width: 9px;
 }
 
-/* Same equal tracks as the trend, so columns and axis labels line up. */
+/* Same equal tracks as the trend, so columns and axis labels line up. The gap
+   shrinks to nothing for a year of days on a phone, so columns never collapse. */
 .token-series {
   align-items: end;
   border-bottom: 1px solid var(--rule);
-  column-gap: clamp(1px, calc(24px / var(--series-count, 30)), 4px);
+  column-gap: clamp(0px, calc(24px / var(--series-count, 30)), 4px);
   display: grid;
   grid-template-columns: repeat(var(--series-count, 30), minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
@@ -1449,6 +1450,8 @@ details[open] > summary {
   border-bottom: 1px solid var(--line);
   display: grid;
   gap: 0.6rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   padding: 0.75rem 0;
 }
 
@@ -1460,6 +1463,7 @@ details[open] > summary {
 .conversation-card > div:first-child {
   display: grid;
   gap: 0.2rem;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .conversation-card span,
@@ -1470,7 +1474,8 @@ details[open] > summary {
 
 .conversation-card dl {
   display: flex;
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
   margin: 0;
 }
 

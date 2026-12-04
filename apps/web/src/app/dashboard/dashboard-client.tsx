@@ -147,17 +147,23 @@ function groupSum<T>(
 const DAY_MS = 86_400_000;
 const THEME_STORAGE_KEY = "cli-consumption-theme";
 
-/** The stored theme choice, else the system preference. */
-function initialTheme(): "dark" | "light" {
+type Theme = "dark" | "light";
+const LIGHT_SCHEME = "(prefers-color-scheme: light)";
+
+/** The explicitly stored theme choice, if any. */
+function storedTheme(): Theme | null {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (stored === "dark" || stored === "light") return stored;
   } catch {
     // Unavailable storage falls back to the system preference.
   }
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches
-    ? "light"
-    : "dark";
+  return null;
+}
+
+/** The system preference right now. */
+function systemTheme(): Theme {
+  return window.matchMedia?.(LIGHT_SCHEME).matches ? "light" : "dark";
 }
 
 /** The equally long window just before a bounded query window, or null. */
@@ -620,6 +626,7 @@ function ConversationExplorer({
   const [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const detailRequest = useRef(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -627,6 +634,8 @@ function ConversationExplorer({
     async (nextCursor: string | null) => {
       setPending(true);
       setError("");
+      // A new page drops the detail and any detail request still in flight.
+      detailRequest.current += 1;
       setDetail(null);
       setSelected(null);
       try {
@@ -659,24 +668,27 @@ function ConversationExplorer({
   }, [loadPage]);
 
   async function showDetail(conversation: ConversationSummary) {
+    const request = ++detailRequest.current;
     setPending(true);
     setError("");
-    setSelected(conversation.conversationRef);
     try {
-      setDetail(
-        await postReporting<ConversationDetail>("conversation", {
-          conversationRef: conversation.conversationRef,
-          query,
-        }),
-      );
+      const loaded = await postReporting<ConversationDetail>("conversation", {
+        conversationRef: conversation.conversationRef,
+        query,
+      });
+      // Only the latest click wins; the marked row and the detail change together.
+      if (request !== detailRequest.current) return;
+      setSelected(conversation.conversationRef);
+      setDetail(loaded);
     } catch (caught) {
+      if (request !== detailRequest.current) return;
       if (caught instanceof Error && caught.message === "session_expired") {
         window.location.assign("/login?reason=session");
         return;
       }
       setError(messageFor(caught));
     } finally {
-      setPending(false);
+      if (request === detailRequest.current) setPending(false);
     }
   }
 
@@ -840,13 +852,17 @@ export function DashboardClient() {
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [data, setData] = useState<DashboardDatasetResponse | null>(null);
-  const [previousData, setPreviousData] = useState<DashboardDatasetResponse | null>(
-    null,
-  );
+  const [previous, setPrevious] = useState<{
+    data: DashboardDatasetResponse;
+    slice: DashboardSlice;
+  } | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  // Null until mounted: the stored choice, else the system preference, decides.
-  const [theme, setTheme] = useState<"dark" | "light" | null>(null);
+  // Null until mounted. Only an explicit choice sets data-theme; without one the
+  // stylesheet and this state follow the system preference as it changes.
+  const [themeChoice, setThemeChoice] = useState<Theme | null>(null);
+  const [systemScheme, setSystemScheme] = useState<Theme | null>(null);
+  const theme = themeChoice ?? systemScheme;
   const [exportProfile, setExportProfile] = useState<"detailed" | "share-safe">(
     "detailed",
   );
@@ -886,7 +902,12 @@ export function DashboardClient() {
     if (requested === "custom") {
       setCustom({ from: parameters.get("from") ?? "", to: parameters.get("to") ?? "" });
     }
-    setTheme(initialTheme());
+    setThemeChoice(storedTheme());
+    setSystemScheme(systemTheme());
+    const media = window.matchMedia?.(LIGHT_SCHEME);
+    const follow = () => setSystemScheme(systemTheme());
+    media?.addEventListener?.("change", follow);
+    return () => media?.removeEventListener?.("change", follow);
   }, []);
 
   useEffect(() => {
@@ -1019,12 +1040,13 @@ export function DashboardClient() {
   }
 
   useEffect(() => {
-    if (theme) document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
+    else delete document.documentElement.dataset.theme;
+  }, [themeChoice]);
 
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
+    setThemeChoice(next);
     try {
       // Only an explicit choice is stored; otherwise the system preference applies.
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
@@ -1052,13 +1074,15 @@ export function DashboardClient() {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    setPreviousData(null);
+    setPrevious(null);
     const prior = previousWindow(query);
     // The current selection renders first. The equally long previous window only
     // feeds the headline deltas and arrives later: a failed or rejected comparison
     // hides the deltas instead of the dashboard, and an aborted one is ignored.
     void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
       .then((payload) => {
+        // A response that resolved just before a new query must not replace it.
+        if (controller.signal.aborted) return;
         setData(payload);
         setRenderedQuery(structuredClone(query));
         if (!prior) return;
@@ -1068,7 +1092,16 @@ export function DashboardClient() {
           controller.signal,
         )
           .then((previousPayload) => {
-            if (!controller.signal.aborted) setPreviousData(previousPayload);
+            if (controller.signal.aborted) return;
+            // Validated here, not during render: a malformed comparison only
+            // hides the deltas and never replaces the dashboard with an error.
+            setPrevious({
+              data: previousPayload,
+              slice: selectRenderedSlice(
+                previousPayload,
+                query.filters.models[0] ?? "",
+              ),
+            });
           })
           .catch(() => undefined);
       })
@@ -1090,19 +1123,6 @@ export function DashboardClient() {
     () =>
       data ? selectRenderedSlice(data, renderedQuery?.filters.models[0] ?? "") : null,
     [data, renderedQuery],
-  );
-  const previous = useMemo(
-    () =>
-      previousData
-        ? {
-            data: previousData,
-            slice: selectRenderedSlice(
-              previousData,
-              renderedQuery?.filters.models[0] ?? "",
-            ),
-          }
-        : null,
-    [previousData, renderedQuery],
   );
 
   function setFilter(dimension: FilterDimension, value: string) {

@@ -104,7 +104,7 @@ describe("usage insights panel", () => {
     ]);
     // A declared signal with no event is a measured zero; only undeclared ones read n/a.
     expect(SIGNAL_RULE).toBe(
-      "A signal the adapter reports reads 0 when nothing happened; one it does not report reads n/a.",
+      "A signal the adapter reports counts 0 when none occurred; n/a means it is not reported, or a rate has nothing to divide.",
     );
     // Without a covered provider the counts are not measurements: none is shown.
     for (const label of [

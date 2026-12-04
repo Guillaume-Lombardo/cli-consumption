@@ -1116,6 +1116,12 @@ function TrendPlot({
   const first = buckets[0];
   const last = buckets.at(-1);
   if (!peak || !first || !last) return null;
+  // A bucket holds contiguous plotted days from its date: announce the real last day.
+  const lastDay = new Date(
+    Date.parse(`${last.date}T00:00:00Z`) + (last.days - 1) * DAY_MS,
+  )
+    .toISOString()
+    .slice(0, 10);
   const caption = `${label} per UTC ${grain}${note ? ` · ${note}` : ""}`;
   const position = (peakIndex + 0.5) / buckets.length;
   const labels =
@@ -1128,7 +1134,7 @@ function TrendPlot({
       <div
         className="trend-plot"
         role="img"
-        aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${last.date}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
+        aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${lastDay}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
         style={{ "--trend-count": buckets.length } as CSSProperties}
       >
         {buckets.map((bucket, index) => (

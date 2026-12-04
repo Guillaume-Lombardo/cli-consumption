@@ -4,17 +4,17 @@ import {
 } from "@cli-consumption/analytics";
 import {
   assertDashboardDatasetV1,
-  dashboardLayoutComposition,
   type DashboardDatasetV1,
   type DashboardWidgetType,
+  dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
 import {
   costBasis,
   costHelp,
   formatConversationCost,
+  formatDay,
   formatDuration,
   formatPercent,
-  formatDay,
   formatPeriod,
   formatTimestamp,
 } from "@cli-consumption/ui";
@@ -162,25 +162,38 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       provider: "",
     };
   });
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
+  // A theme embedded by the export, or picked here, is explicit; otherwise the
+  // stylesheet and the toggle label follow the system preference as it changes.
+  const [themeChoice, setThemeChoice] = useState<"dark" | "light" | null>(() => {
     const embedded = globalThis.__CLI_CONSUMPTION_THEME__;
-    if (embedded === "dark" || embedded === "light") return embedded;
-    return window.matchMedia("(prefers-color-scheme: light)").matches
-      ? "light"
-      : "dark";
+    return embedded === "dark" || embedded === "light" ? embedded : null;
   });
+  const [systemScheme, setSystemScheme] = useState<"dark" | "light">(() =>
+    window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark",
+  );
+  const theme = themeChoice ?? systemScheme;
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: light)");
+    const follow = () => setSystemScheme(media?.matches ? "light" : "dark");
+    media?.addEventListener?.("change", follow);
+    return () => media?.removeEventListener?.("change", follow);
+  }, []);
   const [selectedConversation, setSelectedConversation] = useState<number | null>(null);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
+    else delete document.documentElement.dataset.theme;
+  }, [themeChoice]);
 
   const range = calculations.rangeFor(period, custom);
   const firstDataDay = useMemo(() => {
-    const starts = data.conversations
-      .map((conversation) => Date.parse(conversation.startedAt ?? ""))
-      .filter(Number.isFinite);
-    if (!starts.length) return null;
-    const first = new Date(Math.min(...starts));
+    // A loop, not Math.min(...array): large exports exceed the argument limit.
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const conversation of data.conversations) {
+      const started = Date.parse(conversation.startedAt ?? "");
+      if (started < earliest) earliest = started;
+    }
+    if (!Number.isFinite(earliest)) return null;
+    const first = new Date(earliest);
     first.setUTCHours(0, 0, 0, 0);
     return first;
   }, [data]);
@@ -553,7 +566,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           className="secondary"
           id="themeToggle"
           type="button"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}
         >
           {theme === "dark" ? "Light theme" : "Dark theme"}
         </button>

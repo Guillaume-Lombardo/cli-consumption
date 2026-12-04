@@ -258,6 +258,10 @@ describe("trend columns", () => {
     // Every bucket and every daily value stays available as text.
     expect(container.querySelectorAll("table tbody tr")).toHaveLength(365);
     expect(variants[0]?.querySelector(".trend-axis-middle")).not.toBeNull();
+    // The announced end is the last plotted day, not the start of the last bucket.
+    expect(
+      variants[0]?.querySelector('[role="img"]')?.getAttribute("aria-label"),
+    ).toContain("to 2026-08-24;");
   });
 
   it("drops leading empty days only when no period start is selected", () => {

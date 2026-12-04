@@ -618,10 +618,15 @@ export function createDashboardCalculations(input: unknown) {
     const selectedEnd =
       range?.end ??
       (() => {
-        const timestamps = slice.turns.map((turn) => turn.startedAt).filter(validDate);
-        return timestamps.length
-          ? new Date(Math.max(...timestamps.map(Date.parse)))
-          : new Date(0);
+        // A reduce, not Math.max(...array): large selections exceed the argument limit.
+        const latest = slice.turns.reduce(
+          (best, turn) =>
+            validDate(turn.startedAt)
+              ? Math.max(best, Date.parse(turn.startedAt))
+              : best,
+          Number.NEGATIVE_INFINITY,
+        );
+        return Number.isFinite(latest) ? new Date(latest) : new Date(0);
       })();
     const endDay = new Date(selectedEnd);
     endDay.setUTCHours(0, 0, 0, 0);

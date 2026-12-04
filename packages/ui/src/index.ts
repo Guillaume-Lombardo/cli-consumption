@@ -101,7 +101,7 @@ export const INSIGHTS_LABEL =
 
 /** How an insight signal reads: a measured zero when the adapter reports it, else n/a. */
 export const SIGNAL_RULE =
-  "A signal the adapter reports reads 0 when nothing happened; one it does not report reads n/a.";
+  "A signal the adapter reports counts 0 when none occurred; n/a means it is not reported, or a rate has nothing to divide.";
 
 /** Format an insight fraction as a percentage; null is unavailable, never zero. */
 export function formatInsightRatio(value: number | null | undefined): string {

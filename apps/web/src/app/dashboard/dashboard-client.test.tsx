@@ -5,7 +5,7 @@ import {
   type DashboardLayoutV1,
   DEFAULT_DASHBOARD_LAYOUT_V1,
 } from "@cli-consumption/contracts";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -383,14 +383,41 @@ describe("persistent dashboard", () => {
     );
   });
 
-  it("follows the system theme until a theme is chosen", async () => {
+  it("keeps the dashboard when the comparison response is malformed", async () => {
+    let dashboardRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) {
+        dashboardRequests += 1;
+        // A 200 with an invalid body for the previous window only.
+        return Response.json(dashboardRequests === 1 ? dataset() : {});
+      }
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const { container } = render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    await waitFor(() => expect(dashboardRequests).toBe(2));
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(container.querySelector(".metric-delta")).toBeNull();
+  });
+
+  it("follows the system theme, live, until a theme is chosen", async () => {
+    let light = true;
+    const listeners = new Set<() => void>();
     vi.stubGlobal(
       "matchMedia",
       vi.fn((query: string) => ({
-        addEventListener: vi.fn(),
-        matches: query === "(prefers-color-scheme: light)",
+        addEventListener: (_type: string, listener: () => void) =>
+          listeners.add(listener),
+        get matches() {
+          return query === "(prefers-color-scheme: light)" && light;
+        },
         media: query,
-        removeEventListener: vi.fn(),
+        removeEventListener: (_type: string, listener: () => void) =>
+          listeners.delete(listener),
       })),
     );
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -403,11 +430,19 @@ describe("persistent dashboard", () => {
     const user = userEvent.setup();
     render(<DashboardClient />);
     await screen.findByRole("heading", { name: "Activity" });
-    expect(document.documentElement.dataset.theme).toBe("light");
+    // No choice yet: the stylesheet follows the system, so no data-theme is set.
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(screen.getByRole("button", { name: "Dark theme" })).toBeEnabled();
+    light = false;
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+    expect(screen.getByRole("button", { name: "Light theme" })).toBeEnabled();
+    expect(document.documentElement.dataset.theme).toBeUndefined();
     expect(window.localStorage.getItem("cli-consumption-theme")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Dark theme" }));
-    expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(window.localStorage.getItem("cli-consumption-theme")).toBe("dark");
+    await user.click(screen.getByRole("button", { name: "Light theme" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(window.localStorage.getItem("cli-consumption-theme")).toBe("light");
   });
 
   it("shows labelled cost estimates and never renders unpriced calls as zero", async () => {

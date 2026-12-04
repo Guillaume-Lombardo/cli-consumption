@@ -82,6 +82,7 @@ SEPARATOR = " · "
 NOT_AVAILABLE = "n/a"
 LOWER_BOUND = ">="
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_JSON_NESTING_MARKER = re.compile(rb'\\.|["{}\[\]]', re.DOTALL)
 _TOKEN_FIELDS = (
     "input_tokens",
     "cached_input_tokens",
@@ -148,6 +149,8 @@ def parse_status_input(
     """Decode the status JSON strictly; any violation yields an empty input."""
     if not data or len(data) > MAX_STDIN_BYTES:
         return StatusInput()
+    if _stdin_nesting_exceeds_limit(data):
+        return StatusInput()
     try:
         document = json.loads(
             data.decode("utf-8"),
@@ -174,6 +177,24 @@ def parse_status_input(
         transcript_path=transcript_path,
         quotas=_quotas(document.get("rate_limits"), now, include_spend=include_spend),
     )
+
+
+def _stdin_nesting_exceeds_limit(data: bytes) -> bool:
+    """Reject excess container nesting before the JSON decoder allocates it."""
+    depth = 0
+    in_string = False
+    for match in _JSON_NESTING_MARKER.finditer(data):
+        marker = match[0]
+        if marker == b'"':
+            in_string = not in_string
+        elif not in_string:
+            if marker in (b"{", b"["):
+                depth += 1
+                if depth > MAX_STDIN_DEPTH:
+                    return True
+            elif marker in (b"}", b"]"):
+                depth -= 1
+    return False
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

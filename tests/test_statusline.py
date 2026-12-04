@@ -718,17 +718,27 @@ def test_adversarial_stdin_renders_a_safe_line(
     assert STDIN_CANARY not in line and "\x1b" not in line
 
 
-@pytest.mark.parametrize("name", ["huge", "huge-valid-padding"])
-def test_oversized_stdin_skips_json_decoding(
+@pytest.mark.parametrize(
+    "name", ["huge", "huge-valid-padding", "deep", "moderately-deep"]
+)
+def test_stdin_limits_skip_json_decoding(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def unexpected_decode(*args: Any, **kwargs: Any) -> Any:
-        pytest.fail("oversized stdin reached the JSON decoder")
+        pytest.fail("stdin exceeded the size or nesting limit but reached the decoder")
 
     monkeypatch.setattr(statusline.json, "loads", unexpected_decode)
     assert statusline.parse_status_input(ADVERSARIAL_INPUTS[name], NOW) == (
         statusline.StatusInput()
     )
+
+
+def test_stdin_nesting_limit_allows_quoted_markers_and_depth_boundary() -> None:
+    pad = '\\"' + "[{" * statusline.MAX_STDIN_DEPTH + "\\"
+    quoted_markers = json.dumps({"session_id": SESSION, "pad": pad}).encode()
+    assert statusline.parse_status_input(quoted_markers, NOW).session_id == SESSION
+    at_limit = _deep(statusline.MAX_STDIN_DEPTH - 1)
+    assert statusline.parse_status_input(at_limit, NOW).session_id == "x"
 
 
 @pytest.mark.parametrize(

@@ -43,6 +43,18 @@ from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import Snapshot, empty_tokens
 
 THINKING_LEVELS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+_WORKSPACE_GLOB = "sessions/--*--"
+PI_SESSION_GLOB = f"{_WORKSPACE_GLOB}/*.jsonl"
+
+
+def _workspace_journals(home: Path) -> Iterator[Path]:
+    for workspace in home.glob(_WORKSPACE_GLOB):
+        if not workspace.is_symlink():
+            yield from workspace.glob("*.jsonl")
+
+
+def has_pi_workspace_journal(home: Path) -> bool:
+    return next(_workspace_journals(home), None) is not None
 
 
 @dataclass(slots=True)
@@ -67,7 +79,7 @@ class PiAdapter:
         sessions = home / "sessions"
         if not sessions.is_dir():
             raise ValueError(f"Missing Pi sessions directory: {sessions}")
-        return sort(sessions.rglob("*.jsonl"))
+        return sort(_workspace_journals(home))
 
     def collect(
         self,

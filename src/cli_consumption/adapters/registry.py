@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISDIR
@@ -50,7 +51,12 @@ from cli_consumption.adapters.openhands import (
     OpenHandsAdapter,
     OpenHandsConversationDirectoryAdapter,
 )
-from cli_consumption.adapters.pi import PiAdapter, PiSessionDirectoryAdapter
+from cli_consumption.adapters.pi import (
+    PI_SESSION_GLOB,
+    PiAdapter,
+    PiSessionDirectoryAdapter,
+    has_pi_workspace_journal,
+)
 from cli_consumption.adapters.plandex import PlandexAdapter
 from cli_consumption.adapters.qwen import QwenAdapter
 
@@ -125,6 +131,7 @@ class AdapterSpec:
     local_homes: tuple[SourceHome, ...] = ()
     # Increase when this adapter changes the normalization of existing sources.
     normalization_version: int = 1
+    source_matcher: Callable[[Path], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,7 +547,8 @@ ADAPTER_SPECS = (
         "pi",
         PiAdapter,
         ".pi/agent",
-        ("sessions",),
+        (PI_SESSION_GLOB,),
+        source_matcher=has_pi_workspace_journal,
         documented_source="~/.pi/agent/sessions/",
         home_overrides=(
             HomeOverride(
@@ -667,8 +675,11 @@ def detect_local_sources(
             for candidate in candidates:
                 try:
                     path = _override_path(candidate, override.suffix)
-                    if path is not None and _has_markers(
-                        selected_markers, path, for_collection=for_collection
+                    if path is not None and has_provider_data(
+                        spec,
+                        path,
+                        for_collection=for_collection,
+                        markers=override.markers or store.markers,
                     ):
                         canonical = path.resolve(strict=True)
                         paths.setdefault((canonical, selected_markers), path)
@@ -684,7 +695,9 @@ def detect_local_sources(
                     path = Path.home() / path
                 canonical = path.resolve(strict=True)
                 _check_directory(canonical)
-                if _has_markers(markers, path, for_collection=for_collection):
+                if has_provider_data(
+                    spec, path, for_collection=for_collection, markers=store.markers
+                ):
                     paths.setdefault(
                         (canonical, markers), path if store.markers else canonical
                     )
@@ -722,10 +735,16 @@ def _detect_opencode_database(spec: AdapterSpec, value: str) -> LocalSources:
 
 
 def has_provider_data(
-    spec: AdapterSpec, path: Path, *, for_collection: bool = False
+    spec: AdapterSpec,
+    path: Path,
+    *,
+    for_collection: bool = False,
+    markers: tuple[str, ...] = (),
 ) -> bool:
-    """Return whether a source contains any of the provider's detection markers."""
-    return _has_markers(spec.markers, path, for_collection=for_collection)
+    """Match the default layout unless the selected store supplies its own markers."""
+    if not markers and spec.source_matcher is not None:
+        return spec.source_matcher(path)
+    return _has_markers(markers or spec.markers, path, for_collection=for_collection)
 
 
 def _has_markers(markers: tuple[str, ...], path: Path, *, for_collection: bool) -> bool:

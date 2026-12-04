@@ -202,7 +202,12 @@ def session(home: Path, *, extra: bool = False) -> Path:
                 "data": {"secret": CANARY},
             }
         )
-    path = home / "sessions" / "--srv-work-acme-service--" / "session.jsonl"
+    path = (
+        home
+        / "sessions"
+        / "--srv-work-acme-service--"
+        / "2026-08-25T10-00-00.000Z_session-1.jsonl"
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8"
@@ -252,7 +257,7 @@ def test_deduplicates_copies_and_handles_malformed_sessions(tmp_path: Path) -> N
     session(second, extra=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write("not-json\n[]\n")
-    invalid = first / "sessions" / "invalid.jsonl"
+    invalid = path.with_name("2026-08-25T10-00-00.000Z_damaged.jsonl")
     invalid.write_text(json.dumps({"type": "message", "content": CANARY}) + "\n")
 
     snapshot = PiAdapter().collect([("desktop", first), ("laptop", second)])

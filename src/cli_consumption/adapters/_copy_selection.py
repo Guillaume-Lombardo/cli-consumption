@@ -90,13 +90,16 @@ class CopySelector:
     def _fill_relationships(
         self, previous: _Selected, fragment: Snapshot | None
     ) -> None:
-        # Storage lets a copy with exactly the stored rank fill a missing
-        # child-owned relationship (ADR 0011), so an equal copy does the same here.
+        # Storage lets a copy with exactly the stored rank from the stored source
+        # machine fill a missing child-owned relationship (ADR 0011), so an equal
+        # copy from the selected copy's machine does the same here.
         if (
             previous.fragment is None
             or fragment is None
             or previous.fragment.subagents
             or not fragment.subagents
+            or fragment.conversations[0].get("source_machine")
+            != previous.fragment.conversations[0].get("source_machine")
         ):
             return
         self._records += len(fragment.subagents)

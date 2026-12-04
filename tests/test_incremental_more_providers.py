@@ -774,6 +774,75 @@ def test_kimi_code_equal_copy_fills_a_missing_relationship(
         batched.dispose()
 
 
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_kimi_code_relationship_fills_only_from_the_selected_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_size: int
+) -> None:
+    orphan = {"agents": {"main": {"type": "main"}}}
+    sources = []
+    for index, (machine, state) in enumerate(
+        (("desktop", orphan), ("laptop", {}), ("desktop", {}))
+    ):
+        home = _kimi_code_copies(tmp_path / str(index), [state])
+        sources.append((machine, home))
+    adapter = KimiAdapter()
+    whole = adapter.collect(sources)
+    monkeypatch.setattr(kimi_module, "INCREMENTAL_CANDIDATES_PER_BATCH", batch_size)
+    batches = list(adapter.collect_incrementally(sources))
+
+    assert [edge["source_machine"] for edge in whole.subagents] == ["desktop"]
+    single = create_database_engine(tmp_path / "single.sqlite")
+    batched = create_database_engine(tmp_path / "batched.sqlite")
+    try:
+        ingest_snapshot(single, whole)
+        _ingest_batches(batched, batches)
+        assert _tables(batched) == _tables(single)
+        assert len(read_table(single, "subagents")) == 1
+    finally:
+        single.dispose()
+        batched.dispose()
+
+
+def test_kimi_code_version_2_replaces_rows_with_a_greater_legacy_hash(
+    tmp_path: Path,
+) -> None:
+    orphan = {"agents": {"main": {"type": "main"}}}
+    legacy = KimiAdapter().collect(
+        [("desktop", _kimi_code_copies(tmp_path / "legacy", [orphan]))]
+    )
+    for row in legacy.conversations:
+        row.update(normalization_version=1, content_hash="f" * 64)
+    database = tmp_path / "usage.sqlite"
+    engine = create_database_engine(database)
+    try:
+        ingest_snapshot(engine, legacy)
+    finally:
+        engine.dispose()
+    home = _kimi_code_copies(tmp_path / "current", [{}])
+    result = runner.invoke(
+        app,
+        [
+            "collect",
+            "--provider",
+            "kimi",
+            "--database",
+            str(database),
+            "--source",
+            f"desktop={home}",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    engine = create_database_engine(database)
+    try:
+        rows = read_table(engine, "conversations")
+        assert {row["normalization_version"] for row in rows} == {2}
+        assert "f" * 64 not in {row["content_hash"] for row in rows}
+        # The refreshed child copy also brings its relationship.
+        assert len(read_table(engine, "subagents")) == 1
+    finally:
+        engine.dispose()
+
+
 def test_kimi_code_copies_differing_by_project_converge_in_any_order(
     tmp_path: Path,
 ) -> None:
@@ -897,7 +966,7 @@ def test_copy_selector_defers_too_large_copies_and_bounds_selected_records(
 ) -> None:
     selector = CopySelector()
     selector.offer("a", 2, lambda: _fragment("a", 2))
-    # Fewer events: never normalized.
+    # Fewer events: discarded even though it is too large.
     selector.offer("a", 1, _too_large)
     # Equal count, too large: kept so the merge enforces the limit.
     selector.offer("a", 2, _too_large)
@@ -936,6 +1005,11 @@ def test_copy_selector_counts_every_copy_and_fills_equal_relationships() -> None
     selector.offer("a", 2, lambda: richer)
     # Fewer events still count their malformed records, as a separate batch would.
     selector.offer("a", 1, lambda: poorer)
+    # An equal copy from another machine cannot fill it, as in storage.
+    elsewhere = _fragment("a", 2)
+    elsewhere.conversations[0]["source_machine"] = "laptop"
+    elsewhere.subagents.append({"child_thread_id": "laptop"})
+    selector.offer("a", 2, lambda: elsewhere)
     equal = _fragment("a", 2)
     equal.subagents.append({"child_thread_id": "a"})
     selector.offer("a", 2, lambda: equal)
@@ -945,6 +1019,7 @@ def test_copy_selector_counts_every_copy_and_fills_equal_relationships() -> None
     merged = Snapshot(provider="grok")
     selector.merge_into(merged)
     assert merged.malformed_records == 5
+    assert merged.duplicate_conversations == 5
     assert merged.conversations == richer.conversations
     # Only a missing relationship is filled; the first one is never replaced.
     assert merged.subagents == [{"child_thread_id": "a"}]

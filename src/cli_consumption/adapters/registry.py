@@ -467,6 +467,8 @@ ADAPTER_SPECS = (
         # Kimi Code agent relationships follow their child conversation copy, so
         # whole and batched collections store the same graph (ADR 0011, G1L-674).
         subagent_ownership="child",
+        # 2: Kimi Code copy hashes include the mapped project (G1L-674).
+        normalization_version=2,
         qualification=_qualification(
             "kimi",
             "Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1",

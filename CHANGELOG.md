@@ -25,7 +25,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   store exceeds an aggregate limit or holds an oversized file, like the other
   session-file providers. Their duplicate copies are now selected with the storage
   rank, so a whole collection, batches, `sync`, and signed snapshots keep the same
-  copy. Kimi Code relationships now follow their child conversation copy.
+  copy. Kimi Code relationships now follow their child conversation copy, and Kimi
+  normalization version 2 refreshes stored copies whose project differs. Malformed
+  records of losing duplicate copies are counted.
 
 ### Fixed
 

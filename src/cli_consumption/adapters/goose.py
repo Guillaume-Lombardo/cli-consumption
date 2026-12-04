@@ -458,9 +458,17 @@ def _message(row: sqlite3.Row) -> tuple[_Message | None, int]:
             invalid += 1
             continue
         kind = block.get("type")
-        if kind in {"text", "image"}:
+        if kind in ("text", "image"):
             has_prompt = True
-        elif kind in {"toolRequest", "frontendToolRequest"}:
+        elif kind == "document":
+            # Use only the envelope shape. Never decode or open the attachment.
+            if isinstance(block.get("data"), str) and isinstance(
+                block.get("mimeType"), str
+            ):
+                has_prompt = True
+            else:
+                invalid += 1
+        elif kind in ("toolRequest", "frontendToolRequest"):
             tool_call = block.get("toolCall")
             value = tool_call.get("value") if isinstance(tool_call, dict) else None
             name = value.get("name") if isinstance(value, dict) else None

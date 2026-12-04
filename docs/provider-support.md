@@ -637,7 +637,10 @@ and schemas v16 to v18. It extracts visible user turns, per-request model and to
 tool names, and compaction markers while discarding session names, prompts, responses,
 thinking, tool arguments/results, paths, recipes, arbitrary metadata, errors, costs,
 and cost-source labels. Working directories are inspected only for explicit project
-mappings.
+mappings. A visible user message containing only a
+[`document` block](https://github.com/aaif-goose/goose/blob/66a0e6ce7c1cbe7da735779adcbf2035144f2906/crates/oi-kit-provider-types/src/conversation/message.rs#L290-L323)
+starts a turn. The adapter checks the envelope and discards the filename, media
+type, and encoded payload without decoding or opening the document.
 
 Goose reports input tokens with cache reads and writes as subsets. Normalized uncached
 input subtracts both cache subsets, and model labels combine the session provider with

@@ -374,6 +374,7 @@ ADAPTER_SPECS = (
         GooseAdapter,
         ".local/share/goose/sessions",
         ("sessions.db",),
+        normalization_version=2,
         documented_source="~/.local/share/goose/sessions/sessions.db",
         home_overrides=(
             HomeOverride("GOOSE_PATH_ROOT", "data/sessions"),

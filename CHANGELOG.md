@@ -40,6 +40,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Count visible Goose prompts consisting only of a document as user turns.
+
 - Pair Cursor CLI chat metadata discovered under `XDG_CONFIG_HOME` with transcripts
   from the independent data directory, even when the chat store has a nested
   directory named `projects`.

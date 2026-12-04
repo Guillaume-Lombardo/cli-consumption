@@ -159,7 +159,14 @@ that the opt-in statusline writes with `--record-quotas`. Use `5h` or `7d`
 without a source label or custom duration. A remote source, PostgreSQL, or a
 database populated only by snapshot imports yields `unavailable`. Percentages
 describe independent point observations and can include activity outside the
-collector.
+collector. Observations carry no account attribution: when several accounts
+write to the same source label or statusline database, the rule follows whichever
+account reported last. An observation dated after the evaluation time is ignored,
+so a source whose clock runs ahead is evaluated on its previous observation.
+
+The local `budget check` command accepts calendar rules only. It rejects a file
+with a `quota` section with `budget_file_invalid`, so keep a separate file for
+local checks.
 
 `GET /api/v1/reporting/budgets` requires a bearer token with database-wide `read`
 access, including on localhost. An export token also has `read` access. The

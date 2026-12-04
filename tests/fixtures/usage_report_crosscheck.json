@@ -264,17 +264,31 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex",
+              "crush"
+            ],
             "cache": [
               "claude",
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -282,7 +296,32 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex",
+              "crush"
+            ],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -796,9 +835,15 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
             "delegation": [
               "claude"
             ],
@@ -812,7 +857,22 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -1094,17 +1154,29 @@
             "until": "2026-08-13T00:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex"
+            ],
             "cache": [
               "claude",
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -1112,7 +1184,30 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -1476,15 +1571,23 @@
             "until": null
           },
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex"
+            ],
             "cache": [
               "codex"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -1492,7 +1595,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -1770,16 +1890,27 @@
             "until": "2026-08-11T00:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex"
+            ],
             "cache": [
               "claude",
               "codex"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -1787,7 +1918,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -2137,15 +2289,23 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex"
+            ],
             "cache": [
               "codex"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -2156,7 +2316,24 @@
           "selectedModels": [
             "gpt-y"
           ],
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -2445,7 +2622,9 @@
             "cache": [
               "copilot"
             ],
-            "compaction": [],
+            "compaction": [
+              "copilot"
+            ],
             "delegation": [],
             "pressure": [],
             "toolRuns": [],
@@ -2457,7 +2636,18 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [
+              "copilot"
+            ],
+            "delegation": [],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -2811,17 +3001,31 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex",
+              "crush"
+            ],
             "cache": [
               "claude",
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -2829,7 +3033,32 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex",
+              "crush"
+            ],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -3300,15 +3529,23 @@
             "until": "2026-08-06T00:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex"
+            ],
             "cache": [
               "codex"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -3316,7 +3553,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -3646,15 +3900,27 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex",
+              "crush"
+            ],
             "cache": [
+              "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -3662,7 +3928,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex",
+              "crush"
+            ],
+            "cache": [
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -3842,7 +4129,9 @@
             "cache": [
               "copilot"
             ],
-            "compaction": [],
+            "compaction": [
+              "copilot"
+            ],
             "delegation": [],
             "pressure": [],
             "toolRuns": [],
@@ -3854,7 +4143,18 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [
+              "copilot"
+            ],
+            "delegation": [],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -4054,15 +4354,27 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex",
+              "crush"
+            ],
             "cache": [
+              "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -4070,7 +4382,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex",
+              "crush"
+            ],
+            "cache": [
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -4294,15 +4627,27 @@
         "ingestionRuns": [],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex",
+              "crush"
+            ],
             "cache": [
+              "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -4310,7 +4655,28 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex",
+              "crush"
+            ],
+            "cache": [
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "codex",
+              "copilot",
+              "crush"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -4511,7 +4877,9 @@
             "cache": [
               "copilot"
             ],
-            "compaction": [],
+            "compaction": [
+              "copilot"
+            ],
             "delegation": [],
             "pressure": [],
             "toolRuns": [],
@@ -4526,7 +4894,18 @@
           "selectedModels": [
             "copilot-m"
           ],
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [
+              "copilot"
+            ],
+            "delegation": [],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -4644,13 +5023,23 @@
             "until": "2026-08-10T22:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -4658,7 +5047,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -4833,13 +5239,23 @@
             "until": "2026-08-11T00:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -4847,7 +5263,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -5032,13 +5465,23 @@
             "until": null
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -5046,7 +5489,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -5231,13 +5691,23 @@
             "until": null
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -5245,7 +5715,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -5420,13 +5907,23 @@
             "until": "2026-08-10T12:00:00.001000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -5434,7 +5931,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -5609,13 +6123,23 @@
             "until": "2026-08-10T12:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -5623,7 +6147,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -5780,13 +6321,23 @@
             "until": "2026-08-10T12:00:01.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
-            "cache": [],
-            "compaction": [],
-            "delegation": [],
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -5794,7 +6345,24 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [
+              "codex"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -6130,17 +6698,31 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex",
+              "gemini"
+            ],
             "cache": [
+              "claude",
+              "codex",
+              "copilot",
+              "gemini"
+            ],
+            "compaction": [
               "claude",
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -6148,7 +6730,32 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex",
+              "gemini"
+            ],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot",
+              "gemini"
+            ],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -6705,17 +7312,31 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude",
+              "codex",
+              "gemini"
+            ],
             "cache": [
+              "claude",
+              "codex",
+              "copilot",
+              "gemini"
+            ],
+            "compaction": [
               "claude",
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -6723,7 +7344,32 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": true
+          "shareSafe": true,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude",
+              "codex",
+              "gemini"
+            ],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot",
+              "gemini"
+            ],
+            "compaction": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {
@@ -7121,12 +7767,18 @@
             "until": "2026-08-05T00:00:00.000000+00:00"
           },
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "claude"
+            ],
             "cache": [
               "claude"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
             "pressure": [],
             "toolRuns": [],
             "workItems": []
@@ -7137,7 +7789,22 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
         },
         "modelCalls": [
           {
@@ -7417,16 +8084,25 @@
         ],
         "meta": {
           "insightSignals": {
-            "aborts": [],
+            "aborts": [
+              "codex"
+            ],
             "cache": [
               "codex",
               "copilot"
             ],
-            "compaction": [],
-            "delegation": [],
+            "compaction": [
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "codex"
+            ],
             "pressure": [],
             "toolRuns": [],
-            "workItems": []
+            "workItems": [
+              "codex"
+            ]
           },
           "pricing": {
             "currency": "USD",
@@ -7437,7 +8113,26 @@
           "selectedModels": [
             "gpt-5"
           ],
-          "shareSafe": false
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "codex"
+            ],
+            "cache": [
+              "codex",
+              "copilot"
+            ],
+            "compaction": [
+              "codex",
+              "copilot"
+            ],
+            "delegation": [
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
         },
         "modelCalls": [
           {

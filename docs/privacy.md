@@ -302,9 +302,12 @@ The self-contained dashboard embeds only the normalized fields needed for its ch
 and filters. It replaces conversation and turn identifiers with document-local numeric
 keys and excludes provider IDs, content hashes, source values, project mapping sources,
 subagent nicknames, and ingestion-run IDs. Derived rates, percentiles, tool categories,
-and period comparisons are computed inside the document. The remaining project names,
-machine labels, model names, tool names, roles, token counters, statuses, and activity
-timestamps are still private operational metadata.
+and period comparisons are computed inside the document. The usage-signal capability
+metadata contains five fixed keys and only canonical provider names already present in
+the dataset. Adapter declarations describe which signals a provider can supply
+independent of recorded activity. Project names, machine labels, model names, tool
+names, roles, token counters, statuses, and activity timestamps remain private
+operational metadata.
 
 The normal `export` command writes only the HTML dashboard; detailed CSV tables require
 the explicit `--csv` option. `export --share-safe` rejects that option. Within its HTML

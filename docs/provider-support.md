@@ -293,7 +293,15 @@ subagent relationships. A single Claude Code session group, including all of its
 copies and subagent transcripts, above the 512 MiB batch read budget still fails with
 `provider_limit_exceeded`.
 
+The usage insight signals listed for each adapter below are `cache` (cache-read
+tokens), `compaction` (context compaction), `aborts` (interrupted turns),
+`workItems` (failed work items), and `delegation` (subagent relationships).
+A listed signal is available in the supported source formats, subject to the source
+and version limitations in each section. Unlisted signals are unavailable.
+
 ## Mistral Vibe CLI
+
+**Usage insight signals.** `cache`, `compaction`, `delegation`.
 
 Mistral Vibe CLI reads legacy `meta.json` and `messages.jsonl` under
 `~/.vibe/logs/session/<id>/` when interaction logging is enabled. It extracts
@@ -351,6 +359,8 @@ history require additional store files. Vibe's internal format can change withou
 notice. These local counters measure usage.
 
 ## Codex
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`, `workItems`, `delegation`.
 
 A Codex source path is the Codex home (`~/.codex/` by default). The adapter reads
 rollout JSONL from `<home>/sessions/`, which must exist, and from
@@ -475,6 +485,8 @@ therefore derives closure from collected child turns when they are available.
 
 ## Cursor CLI
 
+**Usage insight signals.** none.
+
 Cursor CLI reads Composer 2 transcripts from
 `~/.cursor/projects/*/agent-transcripts/<session-id>/<session-id>.jsonl` and optional
 session metadata from `~/.cursor/chats/*/<session-id>/store.db`. It extracts visible
@@ -503,6 +515,8 @@ The internal formats can change without notice, and local events are not billing
 
 ## Continue CLI
 
+**Usage insight signals.** `cache`, `compaction`.
+
 Continue CLI reads session JSON files from `sessions/` under its selected home.
 The adapter was qualified against
 the current session format used by Continue CLI, rechecked in December 2026. It extracts visible
@@ -528,6 +542,8 @@ are not billing data.
 
 ## Crush
 
+**Usage insight signals.** `compaction`, `aborts`.
+
 Crush reads its global project registry at
 `~/.local/share/crush/projects.json` and each registered project's `crush.db`, or a
 direct copied project/data directory. The adapter was qualified against Crush v0.105.0
@@ -547,6 +563,8 @@ attachments, provider-reported latency, and context-window sizes are not collect
 The SQLite schema is internal and can change without notice.
 
 ## Claude Code
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`, `delegation`.
 
 Claude Code reads sessions from `projects/<project>/<session-id>.jsonl` under each
 selected home, and
@@ -621,6 +639,8 @@ intervals.
 
 ## Gemini CLI
 
+**Usage insight signals.** `cache`, `aborts`.
+
 Gemini CLI reads automatic session history from
 `~/.gemini/tmp/<project-hash>/chats/session-*.jsonl` and the legacy `.json` form.
 For macOS Seatbelt sessions under `~/.cache/.gemini/tmp`, pass `--source ~/.cache/.gemini`.
@@ -644,6 +664,8 @@ token events are not billing data.
 
 ## Goose
 
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
+
 Goose reads `sessions.db` from its sessions directory (normally
 `~/.local/share/goose/sessions/`). The adapter was qualified against Goose v1.61.1
 and schemas v16 to v18. It extracts visible user turns, per-request model and token usage,
@@ -665,6 +687,8 @@ provider-reported latency, or cost. Goose's internal schema can change without n
 and local token events are not billing data.
 
 ## Grok Build
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
 
 Grok Build reads session directories under
 `~/.grok/sessions/<encoded-cwd>/<session-id>/`. It extracts stable session and
@@ -692,6 +716,8 @@ schema, rechecked in December 2026. Local usage events are not billing records, 
 internal format can change without notice.
 
 ## OpenCode
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
 
 The adapter discovers `opencode.db` and `opencode-<channel>.db` in OpenCode's XDG data
 directory (normally `~/.local/share/opencode/`). An explicit `--source` selects
@@ -750,6 +776,8 @@ internal and may change without notice; local token events are not billing data.
 
 ## OpenHands CLI
 
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
+
 OpenHands CLI reads SDK conversation persistence from
 `~/.openhands/conversations/<conversation-id>/`, including `base_state.json` and
 individual event JSON files. The adapter was qualified against OpenHands CLI v1.16.0
@@ -771,6 +799,8 @@ critic data, tool outcomes, or provider-reported response latency. OpenHands SDK
 persistence can change without notice, and local token events are not billing data.
 
 ## Kilo Code
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
 
 Kilo Code reads `kilo.db` from its data directory (normally
 `~/.local/share/kilo/`). The adapter was qualified against Kilo Code CLI v7.8.40 and
@@ -802,6 +832,8 @@ data.
 
 ## Pi
 
+**Usage insight signals.** `cache`, `compaction`, `aborts`.
+
 Pi discovers workspace journals at `sessions/--<encoded-cwd>--/*.jsonl` inside
 `~/.pi/agent/`, `PI_CODING_AGENT_DIR`, or a copied agent directory. Keep that layout
 when copying a store. For a custom session directory, `PI_CODING_AGENT_SESSION_DIR`
@@ -823,6 +855,11 @@ or provider-reported durations. Pi's JSONL schema can change without notice, and
 local token events are not billing data.
 
 ## GitHub Copilot CLI
+
+**Usage insight signals.** `cache`, `compaction`.
+
+Interrupted-turn coverage is unavailable because the adapter does not normalize
+journal abort events.
 
 GitHub Copilot CLI reads session event logs from
 `~/.copilot/session-state/<session-id>/events.jsonl`. The adapter was qualified
@@ -857,6 +894,8 @@ data. The local session schema can change without notice, and local token aggreg
 are not billing records.
 
 ## Qwen Code
+
+**Usage insight signals.** `cache`, `compaction`.
 
 Qwen Code reads active session transcripts from
 `projects/<project-id>/chats/<session-id>.jsonl` under the selected home. It
@@ -895,6 +934,8 @@ Local token events are not billing data.
 
 ## Aider
 
+**Usage insight signals.** `aborts`.
+
 Aider reads an explicitly configured local analytics log named `analytics.jsonl` (for
 example, `AIDER_ANALYTICS_LOG=~/.aider/analytics.jsonl`). It groups events from
 `launched` through `exit`, extracts message-send attempts, model identifiers, and
@@ -912,6 +953,8 @@ identifier. Unknown custom model names may already be represented as
 and local token events are not billing data.
 
 ## Amp
+
+**Usage insight signals.** `cache`, `aborts`.
 
 Amp reads thread JSON files under `~/.local/share/amp/threads/`. It extracts visible
 user turns, assistant model calls, per-inference token usage, tool names, and context
@@ -932,6 +975,8 @@ internal and can change without notice, and local token events are not billing d
 
 ## Cline CLI
 
+**Usage insight signals.** `cache`.
+
 Cline CLI reads `~/.cline/data/sessions/sessions.db` and the referenced
 `*.messages.json` artifacts. It extracts session timestamps/status, configured model,
 visible user-turn boundaries, per-assistant token metrics, and tool names while
@@ -944,6 +989,8 @@ The adapter skips sessions imported from other CLIs to avoid double counting, an
 excludes display-only assistant error messages from model and tool call counts.
 
 ## Kimi Code CLI
+
+**Usage insight signals.** `cache`, `compaction`, `aborts`, `delegation`.
 
 The `kimi` provider reads both local stores. Legacy Kimi CLI uses
 `~/.kimi/sessions/*/*/wire.jsonl` (Wire v1) for turn boundaries, step token usage,
@@ -1033,6 +1080,8 @@ current session and writes only a turn without usage
 
 ## Amazon Q Developer CLI
 
+**Usage insight signals.** none.
+
 Amazon Q Developer CLI reads persistent conversations from
 `~/.local/share/amazon-q/data.sqlite3`. It extracts user-turn timestamps, model labels,
 tool names, and request timing while discarding prompts, responses, transcripts,
@@ -1045,6 +1094,8 @@ The open-source CLI now receives security fixes only; its closed-source successo
 Kiro CLI, stores data elsewhere and is not read.
 
 ## Plandex
+
+**Usage insight signals.** `aborts`.
 
 Plandex reads an offline copy of a self-hosted server's `PLANDEX_BASE_DIR`, specifically
 `orgs/*/plans/*/conversation/*.json`. It extracts stable plan/message identifiers,

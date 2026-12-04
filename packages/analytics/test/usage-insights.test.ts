@@ -200,6 +200,53 @@ describe("usage insights", () => {
     ).toBeNull();
   });
 
+  it("uses declarations even when observations disagree", () => {
+    const usageSignalCapabilities = {
+      cache: ["codex"],
+      compaction: ["codex"],
+      aborts: ["codex"],
+      workItems: ["codex"],
+      delegation: ["codex"],
+    };
+    const result = insights(
+      dataset({
+        meta: {
+          shareSafe: false,
+          usageSignalCapabilities,
+          insightSignals: {
+            cache: ["unsupported"],
+            compaction: [],
+            aborts: [],
+            workItems: [],
+            delegation: [],
+            pressure: [],
+            toolRuns: [],
+          },
+        },
+        conversations: [conversation(1, "codex"), conversation(2, "unsupported")],
+        modelCalls: [call(1, "model-a", 1_000, 0), call(2, "model-b", 1_000, 1_000)],
+      }),
+    );
+    expect(result.cache).toMatchObject({
+      providers: ["codex"],
+      unavailableProviders: ["unsupported"],
+      rate: 0,
+    });
+    expect(result.delegation.share).toBe(0);
+    for (const invalid of [
+      { ...usageSignalCapabilities, pressure: [] },
+      { ...usageSignalCapabilities, delegation: undefined },
+      { ...usageSignalCapabilities, cache: [{ provider: "codex" }] },
+    ]) {
+      expect(() =>
+        assertDashboardDatasetV1({
+          ...dataset(),
+          meta: { shareSafe: false, usageSignalCapabilities: invalid },
+        }),
+      ).toThrow("invalid_dashboard_dataset");
+    }
+  });
+
   it("bounds cache breakdowns with an exact remainder row", () => {
     const conversations = [conversation(1, "codex")];
     const calls = Array.from({ length: MAX_INSIGHT_ROWS + 3 }, (_, index) =>

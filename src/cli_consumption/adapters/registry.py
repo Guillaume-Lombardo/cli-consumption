@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_ISDIR
-from typing import Literal
+from typing import Literal, get_args
 
 from cli_consumption.adapters._incremental import (
     MAX_INCREMENTAL_BATCHES,
@@ -67,6 +67,10 @@ SupportStatus = Literal["supported"]
 TokenSemantics = Literal[
     "additive", "conversation-aggregate", "context-snapshot", "unavailable"
 ]
+# Signals the normalized adapter output can distinguish from an unreported value.
+UsageSignal = Literal["cache", "compaction", "aborts", "workItems", "delegation"]
+USAGE_SIGNALS: tuple[UsageSignal, ...] = get_args(UsageSignal)
+
 # Who owns a stored subagent relationship (ADR 0011): its provider/source-machine
 # graph ("scope", ADR 0003) or the stored copy of its child conversation ("child").
 SubagentOwnership = Literal["scope", "child"]
@@ -136,6 +140,7 @@ class AdapterSpec:
     # Increase when this adapter changes the normalization of existing sources.
     normalization_version: int = 1
     source_matcher: Callable[[Path], bool] | None = None
+    usage_signals: tuple[UsageSignal, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +202,7 @@ ADAPTER_SPECS = (
         ("analytics.jsonl",),
         documented_source="~/.aider/analytics.jsonl",
         token_semantics="additive",
+        usage_signals=("aborts",),
         qualification=_qualification(
             "aider",
             "analytics schema (unversioned)",
@@ -240,6 +246,7 @@ ADAPTER_SPECS = (
             else ()
         ),
         token_semantics="additive",
+        usage_signals=("cache", "aborts"),
         qualification=_qualification(
             "amp",
             "thread mirror (unversioned)",
@@ -256,6 +263,7 @@ ADAPTER_SPECS = (
         documented_source="~/.codex/sessions/",
         home_overrides=(HomeOverride("CODEX_HOME"),),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts", "workItems", "delegation"),
         qualification=_qualification(
             "codex",
             "rollout schema (unversioned)",
@@ -275,6 +283,7 @@ ADAPTER_SPECS = (
         documented_source="~/.copilot/session-state/",
         home_overrides=(HomeOverride("COPILOT_HOME"),),
         token_semantics="conversation-aggregate",
+        usage_signals=("cache", "compaction"),
         qualification=_qualification(
             "copilot",
             "CLI 1.0.119 / event schema v1",
@@ -294,6 +303,7 @@ ADAPTER_SPECS = (
         documented_source="~/.continue/sessions/",
         home_overrides=(HomeOverride("CONTINUE_GLOBAL_DIR"),),
         token_semantics="additive",
+        usage_signals=("cache", "compaction"),
         qualification=_qualification(
             "continue",
             "session schema (unversioned)",
@@ -314,6 +324,7 @@ ADAPTER_SPECS = (
             HomeOverride("XDG_DATA_HOME", "crush"),
         ),
         token_semantics="context-snapshot",
+        usage_signals=("compaction", "aborts"),
         qualification=_qualification(
             "crush",
             "CLI 0.105.0",
@@ -361,6 +372,7 @@ ADAPTER_SPECS = (
         documented_source="~/.gemini/tmp/",
         home_overrides=(HomeOverride("GEMINI_CLI_HOME", ".gemini"),),
         token_semantics="additive",
+        usage_signals=("cache", "aborts"),
         qualification=_qualification(
             "gemini",
             "session history (unversioned)",
@@ -381,6 +393,7 @@ ADAPTER_SPECS = (
             HomeOverride("XDG_DATA_HOME", "goose/sessions"),
         ),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "goose",
             "CLI 1.61.1 / schema v18",
@@ -398,6 +411,7 @@ ADAPTER_SPECS = (
         documented_source="~/.grok/sessions/",
         home_overrides=(HomeOverride("GROK_HOME"),),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "grok",
             "session schema (unversioned)",
@@ -422,6 +436,7 @@ ADAPTER_SPECS = (
         aliases=("claude-code",),
         token_semantics="additive",
         subagent_ownership="child",
+        usage_signals=("cache", "compaction", "aborts", "delegation"),
         qualification=_qualification(
             "claude",
             "transcript schema (unversioned), synthetic subagent and usage fixtures",
@@ -442,6 +457,7 @@ ADAPTER_SPECS = (
             HomeOverride("CLINE_DIR", "data"),
         ),
         token_semantics="additive",
+        usage_signals=("cache",),
         qualification=_qualification(
             "cline",
             "SDK session schema (unversioned)",
@@ -460,6 +476,7 @@ ADAPTER_SPECS = (
         documented_source="~/.local/share/kilo/kilo.db",
         home_overrides=(HomeOverride("XDG_DATA_HOME", "kilo"),),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "kilo",
             "CLI 7.8.40",
@@ -490,6 +507,7 @@ ADAPTER_SPECS = (
         # 3: imported Kimi Code sessions keep their post-import activity (G1L-891).
         # 4: Kimi Code forks count only records after their last marker (G1L-900).
         normalization_version=4,
+        usage_signals=("cache", "compaction", "aborts", "delegation"),
         qualification=_qualification(
             "kimi",
             "Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1",
@@ -527,6 +545,7 @@ ADAPTER_SPECS = (
         token_semantics="conversation-aggregate",
         subagent_ownership="child",
         normalization_version=2,
+        usage_signals=("cache", "compaction", "delegation"),
         qualification=_qualification(
             "mistral-vibe",
             "CLI 3.2.1 and 2.25.0 layouts",
@@ -545,6 +564,7 @@ ADAPTER_SPECS = (
         home_overrides=(_OPENCODE_HOME,),
         token_semantics="additive",
         normalization_version=2,
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "opencode",
             "CLI 2.4.4 session_v2 and CLI 1.18.23 tables",
@@ -569,6 +589,7 @@ ADAPTER_SPECS = (
             HomeOverride("OPENHANDS_PERSISTENCE_DIR"),
         ),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "openhands",
             "CLI 1.16.0",
@@ -593,6 +614,7 @@ ADAPTER_SPECS = (
             HomeOverride("PI_CODING_AGENT_DIR"),
         ),
         token_semantics="additive",
+        usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "pi",
             "Pi 1.8.0 / session schema v3",
@@ -609,6 +631,7 @@ ADAPTER_SPECS = (
         documented_source="/plandex-server",
         home_overrides=(HomeOverride("PLANDEX_BASE_DIR"),),
         token_semantics="additive",
+        usage_signals=("aborts",),
         qualification=_qualification(
             "plandex",
             "conversation JSON (unversioned)",
@@ -628,6 +651,7 @@ ADAPTER_SPECS = (
             HomeOverride("QWEN_HOME"),
         ),
         token_semantics="additive",
+        usage_signals=("cache", "compaction"),
         qualification=_qualification(
             "qwen",
             "CLI 0.29.3",

@@ -310,7 +310,8 @@ def insight_snapshots() -> list[Snapshot]:
         window=100_000,
     )
 
-    # Cursor: activity without token counters or any insight signal.
+    # Cursor: legacy/incoming normalized activity can contain a status that
+    # the current adapter does not qualify as a usage-insight signal.
     cursor = build.conversation(
         "cursor",
         "cursor-1",
@@ -365,6 +366,8 @@ INSIGHTS_CROSSCHECK_CASES: tuple[
         False,
     ),
     ("provider", None, None, ReportFilters(providers=("claude",)), False),
+    ("declared-without-events", None, None, ReportFilters(providers=("codex",)), False),
+    ("undeclared-with-event", None, None, ReportFilters(providers=("cursor",)), False),
     ("project", None, None, ReportFilters(projects=("beta",)), False),
     ("share-safe", None, None, ReportFilters(), True),
 )
@@ -401,6 +404,7 @@ def render_insights_crosscheck_fixture(directory: Path) -> str:
         # Datasets built before whole-store evidence fall back to their own records.
         legacy = copy.deepcopy(next(c for c in cases if c["name"] == "window"))
         del legacy["dataset"]["meta"]["insightSignals"]
+        del legacy["dataset"]["meta"]["usageSignalCapabilities"]
         legacy["name"] = "window-without-stored-evidence"
         legacy["expected"] = compute_insights(legacy["dataset"])
         cases.append(legacy)

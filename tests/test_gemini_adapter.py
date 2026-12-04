@@ -210,6 +210,14 @@ def test_supports_legacy_json_and_current_checkpoints(tmp_path: Path) -> None:
             "content": CANARY,
         }
     ]
+    messages.append(
+        {
+            "id": "error",
+            "timestamp": "2026-08-25T10:00:01Z",
+            "type": "error",
+            "content": CANARY,
+        }
+    )
     current.write_text(
         json.dumps({"sessionId": "checkpoint-session", "projectHash": "hash"})
         + "\n"
@@ -220,6 +228,8 @@ def test_supports_legacy_json_and_current_checkpoints(tmp_path: Path) -> None:
     snapshot = GeminiAdapter().collect([("machine", home)])
     assert len(snapshot.turns) == 1
     assert snapshot.turns[0]["external_id"] == "prompt"
+    assert snapshot.turns[0]["status"] == "aborted"
+    assert CANARY not in str(snapshot.to_dict())
 
 
 def test_deduplicates_copies_and_rejects_malformed_fields(tmp_path: Path) -> None:

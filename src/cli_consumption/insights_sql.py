@@ -242,9 +242,7 @@ def sql_insights(
         external_keys[external] = identifier
 
     providers = {conversation.provider for conversation in conversations.values()}
-    stored = _insight_signals(
-        connection, providers, token_semantics, share_safe=share_safe
-    )
+    stored = _insight_signals(connection, providers, share_safe=share_safe)
     signals = {name: set(stored.get(key, ())) for name, key in _SIGNAL_KEYS.items()}
 
     def provider(key: str) -> str:

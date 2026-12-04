@@ -87,6 +87,7 @@ def test_collects_cline_metadata_and_discards_content(tmp_path: Path) -> None:
     assert snapshot.conversations[0]["provider"] == "cline"
     assert snapshot.conversations[0]["project"] == "acme"
     assert snapshot.conversations[0]["input_tokens"] == 12
+    assert snapshot.model_calls[0]["cached_input_tokens"] == 2
     assert snapshot.conversations[0]["output_tokens"] == 4
     assert snapshot.tool_calls[0]["tool_name"] == "editor"
     assert snapshot.malformed_records == 1

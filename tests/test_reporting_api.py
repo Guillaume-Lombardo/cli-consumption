@@ -442,6 +442,11 @@ async def test_dashboard_matches_offline_dataset_and_excludes_private_fields(
         "ingestionRuns",
     ):
         assert payload[section] == expected[section]
+    capabilities = {
+        signal: ["codex"]
+        for signal in ("cache", "compaction", "aborts", "workItems", "delegation")
+    }
+    assert payload["meta"]["usageSignalCapabilities"] == capabilities
     assert payload["contractVersion"] == 1
     assert payload["profile"] == "detailed"
     assert payload["filters"] == {
@@ -453,6 +458,7 @@ async def test_dashboard_matches_offline_dataset_and_excludes_private_fields(
     assert filters.json()["filters"] == payload["filters"]
     assert share_safe.status_code == 200
     safe_payload = share_safe.json()
+    assert safe_payload["meta"]["usageSignalCapabilities"] == capabilities
     assert safe_payload["conversations"][0]["machine"] == "machine-1"
     assert safe_payload["conversations"][0]["project"] == "project-1"
     assert safe_payload["conversations"][0]["models"] == ["model-1"]

@@ -45,6 +45,7 @@ def test_collects_and_deduplicates_copied_rollouts(
     assert conversation["uncached_input_tokens"] == 50
     assert conversation["visible_output_tokens"] == 15
     assert snapshot.model_calls[0]["model"] == "gpt-5.6"
+    assert snapshot.model_calls[0]["cached_input_tokens"] == 40
     assert snapshot.tool_calls[0]["tool_name"] == "exec_command"
     assert snapshot.work_items == [
         {
@@ -67,6 +68,28 @@ def test_collects_and_deduplicates_copied_rollouts(
     assert snapshot.turn_settings[0]["service_tier"] == "priority"
     assert snapshot.compaction_events[0]["timestamp"] == "2026-08-25T10:00:05+00:00"
     assert "secret value" not in str(snapshot.to_dict())
+
+
+def test_collects_an_interrupted_turn(tmp_path: Path, rollout_factory) -> None:
+    rollout = rollout_factory(tmp_path)
+    with rollout.open("a", encoding="utf-8") as handle:
+        for index, event_type in enumerate(("task_started", "turn_aborted"), start=10):
+            event = {
+                "timestamp": f"2026-08-25T10:00:{index}Z",
+                "type": "event_msg",
+                "payload": {
+                    "type": event_type,
+                    "turn_id": "interrupted",
+                    "model": "gpt-5.6",
+                    "reason": "privacy canary",
+                },
+            }
+            handle.write(json.dumps(event) + "\n")
+
+    snapshot = CodexAdapter().collect([("machine", tmp_path)])
+
+    assert [turn["status"] for turn in snapshot.turns] == ["completed", "aborted"]
+    assert "privacy canary" not in str(snapshot.to_dict())
 
 
 def test_incremental_collection_streams_deterministic_bounded_batches(

@@ -11,11 +11,11 @@ documented in ``docs/usage.md`` and mirrored by ``usageInsights`` in
 (``insights_sql``) over the dashboard's selection, deduplication, and share-safe
 pseudonymization, without materializing the dataset. ``compute_insights`` derives
 the same values from a complete dashboard dataset; it mirrors ``usageInsights`` and
-is the reference that the SQL aggregates are tested against. A provider
-contributes to an indicator only when storage contains at least one record of
-that indicator's signal for it; otherwise its value is unavailable, never zero
-(ADR 0008). The routing simulation reprices stored calls at read time and is an
-estimate at public API list prices, never an invoice or a guaranteed saving.
+is the reference that the SQL aggregates are tested against. Indicator coverage
+uses declared adapter capabilities, with whole-store evidence for context samples
+and turn-attached tool calls. The routing simulation reprices stored calls at read
+time and is an estimate at public API list prices, never an invoice or a guaranteed
+saving.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
+from cli_consumption.adapters.registry import USAGE_SIGNALS
 from cli_consumption.dashboard import (
     INSIGHT_MEASURED_SEMANTICS,
     _dashboard_snapshot,
@@ -203,8 +204,8 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
     Records are selected exactly like the dashboard's complete ("all") range, and
     the result mirrors ``usageInsights`` in ``packages/analytics`` with snake_case
     keys. Ratios are unrounded fractions; ``None`` means unavailable. Signal
-    coverage comes from the dataset's whole-store ``insightSignals`` evidence
-    (or, for older datasets, the complete dataset); records from the selected slice.
+    coverage comes from ``usageSignalCapabilities`` and ``insightSignals``; older
+    datasets without this metadata fall back to their own records.
     """
     conversations = {row["key"]: row for row in dataset["conversations"]}
     selected = _all_range_slice(dataset, conversations)
@@ -216,42 +217,47 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
     def measured(key: int) -> bool:
         return (conversations.get(key) or {}).get("tokenSemantics") in _MEASURED
 
-    calls = dataset["modelCalls"]
-    signals = {
-        "cache": {
-            provider(call["conversationKey"])
-            for call in calls
-            if measured(call["conversationKey"]) and call["cached_input_tokens"] > 0
-        },
-        "compaction": {
-            provider(item["conversationKey"]) for item in dataset["compactions"]
-        },
-        "aborts": {
-            provider(turn["conversationKey"])
-            for turn in dataset["turns"]
-            if turn["status"] == "aborted"
-        },
-        "work_items": {
-            provider(item["conversationKey"])
-            for item in dataset["workItems"]
-            if item["status"] == "failed"
-        },
-        "delegation": {subagent["provider"] for subagent in dataset["subagents"]},
-        "pressure": {
-            provider(sample["conversationKey"]) for sample in dataset["contextSamples"]
-        },
-        "tool_runs": {
-            provider(tool["conversationKey"])
-            for tool in dataset["toolCalls"]
-            if tool["turnKey"] is not None
-        },
-    }
-    # Builders since this release carry whole-store evidence; older datasets fall
-    # back to the evidence they contain.
-    stored = dataset.get("meta", {}).get("insightSignals")
+    meta = dataset.get("meta", {})
+    stored = meta.get("insightSignals")
     if isinstance(stored, dict):
+        signals = {name: set(stored.get(key, ())) for name, key in _SIGNAL_KEYS.items()}
+    else:
+        signals = {
+            "cache": {
+                provider(call["conversationKey"])
+                for call in dataset["modelCalls"]
+                if measured(call["conversationKey"]) and call["cached_input_tokens"] > 0
+            },
+            "compaction": {
+                provider(item["conversationKey"]) for item in dataset["compactions"]
+            },
+            "aborts": {
+                provider(turn["conversationKey"])
+                for turn in dataset["turns"]
+                if turn["status"] == "aborted"
+            },
+            "work_items": {
+                provider(item["conversationKey"])
+                for item in dataset["workItems"]
+                if item["status"] == "failed"
+            },
+            "delegation": {subagent["provider"] for subagent in dataset["subagents"]},
+            "pressure": {
+                provider(sample["conversationKey"])
+                for sample in dataset["contextSamples"]
+            },
+            "tool_runs": {
+                provider(tool["conversationKey"])
+                for tool in dataset["toolCalls"]
+                if tool["turnKey"] is not None
+            },
+        }
+    declared = meta.get("usageSignalCapabilities")
+    if isinstance(declared, dict):
         for name, key in _SIGNAL_KEYS.items():
-            signals[name] = set(stored.get(key, ()))
+            if key in USAGE_SIGNALS:
+                signals[name] = set(declared.get(key, ()))
+
     children = {
         subagent["childConversationKey"]
         for subagent in dataset["subagents"]
@@ -878,17 +884,11 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
         # Counts without any covered provider are unknown, not zero.
         item(label, value if section["providers"] else NOT_AVAILABLE)
 
-    def unavailable(section: dict[str, Any], signal: str) -> None:
+    def unavailable(section: dict[str, Any], reason: str) -> None:
         missing = section["unavailable_providers"]
         if missing:
-            lines.extend(
-                _wrapped(
-                    f"n/a for {', '.join(safe_label(name) for name in missing)}: "
-                    f"no {signal} recorded, so none cannot be told from unreported.",
-                    width,
-                    indent="  ",
-                )
-            )
+            labels = ", ".join(safe_label(name) for name in missing)
+            lines.extend(_wrapped(f"n/a for {labels}: {reason}", width, indent="  "))
 
     window = report.window.metadata(day_precision=report.share_safe)
     lines.append(
@@ -931,7 +931,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
                 f"    {label:<24} {_percent(row['rate']):>7}  "
                 f"{_count(row['cache_read_tokens'])} / {_count(row['input_tokens'])}"
             )
-    unavailable(cache, "cache reads")
+    unavailable(cache, "the adapter does not report cache reads.")
 
     compaction = data["compaction"]
     pressure = data["pressure"]
@@ -955,7 +955,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
                 f"    {week['week']}  {week['events']:>5} compactions  "
                 f"{week['turns']:>6} turns  {_number(week['per_100_turns']):>7} / 100"
             )
-    unavailable(compaction, "compaction events")
+    unavailable(compaction, "the adapter does not report compaction events.")
     measured(
         pressure,
         "High context pressure",
@@ -963,7 +963,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
         "sampled sessions reached >= 80% of the window "
         f"({_percent(pressure['share'])})",
     )
-    unavailable(pressure, "context samples")
+    unavailable(pressure, "no context samples recorded.")
 
     aborts = data["aborts"]
     work = data["work_items"]
@@ -975,14 +975,14 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
         f"{aborts['aborted_turns']} of {aborts['closed_turns']} closed turns "
         f"({_percent(aborts['rate'])})",
     )
-    unavailable(aborts, "aborted turns")
+    unavailable(aborts, "the adapter does not report aborted turns.")
     measured(
         work,
         "Failed work items",
         f"{work['failed']} of {work['finished']} finished items "
         f"({_percent(work['rate'])})",
     )
-    unavailable(work, "failed work items")
+    unavailable(work, "the adapter does not report failed work items.")
     if repeats["available"]:
         measured(
             repeats,
@@ -991,7 +991,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
             f"({_percent(repeats['share'])}); {repeats['runs']} runs of >= "
             f"{REPEATED_TOOL_RUN} identical consecutive tool calls",
         )
-        unavailable(repeats, "tool calls attached to turns")
+        unavailable(repeats, "no tool calls attached to turns recorded.")
     else:
         item("Repeated tool runs", "n/a in share-safe output (tool names are hidden)")
 
@@ -1004,7 +1004,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
         f"{_count(delegation['total_tokens'])} tokens, "
         f"{delegation['delegated_sessions']} subagent sessions)",
     )
-    unavailable(delegation, "subagent relationships")
+    unavailable(delegation, "the adapter does not report subagent relationships.")
 
     routing = report.routing
     if routing is not None:

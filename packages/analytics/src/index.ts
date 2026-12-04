@@ -27,6 +27,7 @@ import {
   MAX_TOKEN_SERIES_LABEL_BUCKETS,
   type TokenBreakdownDimension,
   type TokenSeriesBucket,
+  USAGE_SIGNAL_NAMES,
   type UsageInsights,
 } from "@cli-consumption/contracts";
 
@@ -1047,46 +1048,8 @@ export function createDashboardCalculations(input: unknown) {
     );
   };
 
-  /**
-   * Providers that record each insight signal. Datasets carry whole-store evidence
-   * in `meta.insightSignals`, so every on-screen range and the terminal report agree;
-   * older datasets fall back to the evidence they contain. A provider that never
-   * recorded a signal cannot be told apart from one that does not report it, so its
-   * value is unavailable rather than zero (ADR 0008).
-   */
+  // Legacy datasets may predate the declarations or all coverage metadata.
   const storedSignals = data.meta.insightSignals;
-  const derivedSignals = {
-    cache: new Set(
-      data.modelCalls
-        .filter(
-          (call) =>
-            measuredSemantics(call.conversationKey) && call.cached_input_tokens > 0,
-        )
-        .map((call) => providerOf(call.conversationKey)),
-    ),
-    compaction: new Set(
-      data.compactions.map((compaction) => providerOf(compaction.conversationKey)),
-    ),
-    aborts: new Set(
-      data.turns
-        .filter((turn) => turn.status === "aborted")
-        .map((turn) => providerOf(turn.conversationKey)),
-    ),
-    workItems: new Set(
-      data.workItems
-        .filter((item) => item.status === "failed")
-        .map((item) => providerOf(item.conversationKey)),
-    ),
-    delegation: new Set(data.subagents.map((subagent) => subagent.provider)),
-    pressure: new Set(
-      data.contextSamples.map((sample) => providerOf(sample.conversationKey)),
-    ),
-    toolRuns: new Set(
-      data.toolCalls
-        .filter((tool) => tool.turnKey !== null)
-        .map((tool) => providerOf(tool.conversationKey)),
-    ),
-  };
   const insightSignals: Record<InsightSignalName, ReadonlySet<string>> = storedSignals
     ? {
         cache: new Set(storedSignals.cache),
@@ -1097,7 +1060,44 @@ export function createDashboardCalculations(input: unknown) {
         pressure: new Set(storedSignals.pressure),
         toolRuns: new Set(storedSignals.toolRuns),
       }
-    : derivedSignals;
+    : {
+        cache: new Set(
+          data.modelCalls
+            .filter(
+              (call) =>
+                measuredSemantics(call.conversationKey) && call.cached_input_tokens > 0,
+            )
+            .map((call) => providerOf(call.conversationKey)),
+        ),
+        compaction: new Set(
+          data.compactions.map((compaction) => providerOf(compaction.conversationKey)),
+        ),
+        aborts: new Set(
+          data.turns
+            .filter((turn) => turn.status === "aborted")
+            .map((turn) => providerOf(turn.conversationKey)),
+        ),
+        workItems: new Set(
+          data.workItems
+            .filter((item) => item.status === "failed")
+            .map((item) => providerOf(item.conversationKey)),
+        ),
+        delegation: new Set(data.subagents.map((subagent) => subagent.provider)),
+        pressure: new Set(
+          data.contextSamples.map((sample) => providerOf(sample.conversationKey)),
+        ),
+        toolRuns: new Set(
+          data.toolCalls
+            .filter((tool) => tool.turnKey !== null)
+            .map((tool) => providerOf(tool.conversationKey)),
+        ),
+      };
+  const declaredSignals = data.meta.usageSignalCapabilities;
+  if (declaredSignals) {
+    for (const signal of USAGE_SIGNAL_NAMES) {
+      insightSignals[signal] = new Set(declaredSignals[signal]);
+    }
+  }
   const childConversationKeys = new Set(
     data.subagents
       .map((subagent) => subagent.childConversationKey)

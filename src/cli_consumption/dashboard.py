@@ -20,7 +20,7 @@ from typing import Any, Literal, TextIO
 from sqlalchemy import exists, select
 from sqlalchemy.engine import Connection, Engine
 
-from cli_consumption.adapters.registry import ADAPTER_SPECS
+from cli_consumption.adapters.registry import ADAPTER_SPECS, USAGE_SIGNALS
 from cli_consumption.dashboard_layouts import (
     DEFAULT_DASHBOARD_LAYOUT_V1,
     DashboardLayoutV1,
@@ -33,18 +33,12 @@ from cli_consumption.reporting import (
     ReportFilters,
     estimate_report,
     iter_report_rows,
-    replicated_calls,
     report_statement,
 )
 from cli_consumption.storage import (
-    CompactionEvent,
     ContextSample,
     Conversation,
-    ModelCall,
-    Subagent,
     ToolCall,
-    Turn,
-    WorkItem,
     initialize_database,
 )
 
@@ -559,9 +553,7 @@ def _dashboard_context(
         conversation_semantics=conversation_semantics,
         conversation_costs=conversation_costs,
         insight_signals=(
-            _insight_signals(
-                connection, providers, token_semantics, share_safe=share_safe
-            )
+            _insight_signals(connection, providers, share_safe=share_safe)
             if insight_signals
             else {}
         ),
@@ -577,58 +569,42 @@ INSIGHT_MEASURED_SEMANTICS = frozenset(
 def _insight_signals(
     connection: Connection,
     providers: set[str],
-    token_semantics: dict[str, str],
     *,
     share_safe: bool,
 ) -> dict[str, list[str]]:
-    """Return, per usage-insight signal, the selected providers that record it.
+    """Return coverage for the selected providers.
 
-    The evidence spans all stored history, independent of the window and the
-    project, machine, or model filters, so every surface and every on-screen range
-    agrees on whether a provider's zero is a measurement or unavailable (ADR 0008).
-    Only providers already present in the selection are listed. Replicated model
-    calls are ignored like everywhere else (ADR 0010). Share-safe output disables
-    the repeated tool runs indicator, so it carries no tool-run evidence either.
-    Each probe is an EXISTS query that stops at the first matching record.
+    The five declared signals use static adapter capabilities. Context samples
+    and turn-attached tools still use whole-store evidence.
     """
-    replicas = replicated_calls(connection)
-
-    def owned(model: Any, *conditions: Any) -> Callable[[str], Any]:
-        return lambda provider: exists().where(
-            model.conversation_id == Conversation.id,
-            Conversation.provider == provider,
-            *conditions,
-        )
-
-    probes: dict[str, Callable[[str], Any]] = {
-        "cache": owned(
-            ModelCall,
-            ModelCall.cached_input_tokens > 0,
-            ModelCall.id.not_in(select(replicas.c.id)),
-        ),
-        "compaction": owned(CompactionEvent),
-        "aborts": owned(Turn, Turn.status == "aborted"),
-        "workItems": owned(WorkItem, WorkItem.status == "failed"),
-        "delegation": lambda provider: exists().where(Subagent.provider == provider),
-        "pressure": owned(ContextSample),
-        "toolRuns": owned(ToolCall, ToolCall.turn_id.is_not(None)),
+    specs = sorted(
+        (spec for spec in ADAPTER_SPECS if spec.name in providers),
+        key=lambda spec: spec.name,
+    )
+    signals: dict[str, list[str]] = {
+        signal: [spec.name for spec in specs if signal in spec.usage_signals]
+        for signal in USAGE_SIGNALS
     }
-    signals: dict[str, list[str]] = {}
-    for signal, probe in probes.items():
-        candidates = sorted(
+
+    def observed(model: Any, *conditions: Any) -> list[str]:
+        return [
             provider
-            for provider in providers
-            if (
-                signal != "cache"
-                or token_semantics.get(provider) in INSIGHT_MEASURED_SEMANTICS
+            for provider in sorted(providers)
+            if connection.scalar(
+                select(
+                    exists().where(
+                        model.conversation_id == Conversation.id,
+                        Conversation.provider == provider,
+                        *conditions,
+                    )
+                )
             )
-            and not (share_safe and signal == "toolRuns")
-        )
-        signals[signal] = [
-            provider
-            for provider in candidates
-            if connection.execute(select(probe(provider))).scalar()
         ]
+
+    signals["pressure"] = observed(ContextSample)
+    signals["toolRuns"] = (
+        [] if share_safe else observed(ToolCall, ToolCall.turn_id.is_not(None))
+    )
     return signals
 
 
@@ -930,7 +906,11 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
             day_precision=context.share_safe
         )
     if context.insight_signals:
+        # Version 1 consumers also read the combined coverage under insightSignals.
         metadata["insightSignals"] = context.insight_signals
+        metadata["usageSignalCapabilities"] = {
+            signal: context.insight_signals[signal] for signal in USAGE_SIGNALS
+        }
     if context.filters.models:
         # The SQL filter keeps whole conversations; the offline dashboard opens on
         # the selected model so its token and cost totals match the source view.

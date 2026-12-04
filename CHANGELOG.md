@@ -8,6 +8,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Declare which usage insight signals each adapter can report. The dashboard and
+  `report insights` can show zero measured events for a supported signal even
+  when it has never appeared in storage. Unsupported signals remain unavailable.
+
 - Receive authenticated OTLP/HTTP metrics from Claude Code, Codex, and Gemini CLI
   with the optional `otlp` extra. The collector stores bounded counters separately
   from conversations and reports an all-time token total that prefers collected

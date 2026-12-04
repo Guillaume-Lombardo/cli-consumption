@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
-import type {
-  DashboardConversation,
-  DashboardDatasetV1,
-  DashboardModelCall,
-  TokenComposition,
+import {
+  assertDashboardDatasetV1,
+  type DashboardConversation,
+  type DashboardDatasetV1,
+  type DashboardModelCall,
+  type TokenComposition,
 } from "@cli-consumption/contracts";
+import { describe, expect, it } from "vitest";
 import {
   createDashboardCalculations,
   INSIGHT_TREND_WEEKS,
@@ -143,6 +144,60 @@ describe("usage insights", () => {
       ]);
     }
     expect(result.delegation.share).toBeNull();
+  });
+
+  it("prefers whole-store evidence so a range without the signal is a measured zero", () => {
+    const evidence = {
+      cache: ["claude"],
+      compaction: ["claude"],
+      aborts: [],
+      workItems: [],
+      delegation: [],
+      pressure: [],
+      toolRuns: [],
+    };
+    const result = insights(
+      dataset({
+        meta: { shareSafe: false, insightSignals: evidence },
+        conversations: [conversation(1, "claude")],
+        modelCalls: [call(1, "model-a", 1_000, 0)],
+      }),
+    );
+    expect(result.cache).toMatchObject({
+      providers: ["claude"],
+      unavailableProviders: [],
+      rate: 0,
+    });
+    expect(result.compaction.providers).toEqual(["claude"]);
+    expect(result.aborts.unavailableProviders).toEqual(["claude"]);
+    expect(() =>
+      assertDashboardDatasetV1(
+        dataset({ meta: { shareSafe: false, insightSignals: evidence } }),
+      ),
+    ).not.toThrow();
+    for (const insightSignals of [
+      { ...evidence, extra: [] },
+      { ...evidence, cache: undefined },
+      { ...evidence, cache: [1] },
+      { ...evidence, cache: "claude" },
+      [],
+    ]) {
+      expect(() =>
+        assertDashboardDatasetV1({
+          ...dataset(),
+          meta: { shareSafe: false, insightSignals },
+        }),
+      ).toThrow("invalid_dashboard_dataset");
+    }
+    // Without stored evidence, the dataset's own records decide.
+    expect(
+      insights(
+        dataset({
+          conversations: [conversation(1, "claude")],
+          modelCalls: [call(1, "model-a", 1_000, 0)],
+        }),
+      ).cache.rate,
+    ).toBeNull();
   });
 
   it("bounds cache breakdowns with an exact remainder row", () => {

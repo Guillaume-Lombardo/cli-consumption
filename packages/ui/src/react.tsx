@@ -612,9 +612,17 @@ export function Section({
   );
 }
 
-/** Explain which providers cannot report a signal; their value is n/a, not zero. */
+/**
+ * Explain which providers cannot report a signal; their value is n/a, not zero.
+ * Without any covered provider the counts are not measurements, so none is shown.
+ */
 function coverageHelp(coverage: InsightCoverage, signal: string, definition: string) {
   const missing = coverage.unavailableProviders;
+  if (!coverage.providers.length) {
+    return missing.length
+      ? `n/a for ${missing.join(", ")}: no ${signal} recorded.`
+      : `n/a: no ${signal} recorded.`;
+  }
   return missing.length
     ? `${definition} n/a for ${missing.join(", ")}: no ${signal} recorded.`
     : definition;

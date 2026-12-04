@@ -1,12 +1,13 @@
 import {
-  assertDashboardDatasetV1,
   type ActivityDay,
   type ActivityMetric,
-  type DashboardCompaction,
-  type DashboardConversation,
-  type DashboardContextSample,
-  type DashboardDatasetV1,
+  assertDashboardDatasetV1,
+  type CacheInsightRow,
   type DashboardChartCatalog,
+  type DashboardCompaction,
+  type DashboardContextSample,
+  type DashboardConversation,
+  type DashboardDatasetV1,
   type DashboardModelCall,
   type DashboardPricing,
   type DashboardSubagent,
@@ -14,7 +15,6 @@ import {
   type DashboardTurn,
   type DashboardTurnSetting,
   type DashboardWorkItem,
-  type CacheInsightRow,
   INSIGHT_FREQUENT_COMPACTIONS,
   INSIGHT_HIGH_PRESSURE,
   INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
@@ -22,6 +22,7 @@ import {
   INSIGHT_REPEATED_TOOL_RUN,
   INSIGHT_TREND_WEEKS,
   type InsightCoverage,
+  type InsightSignalName,
   MAX_INSIGHT_ROWS,
   MAX_TOKEN_SERIES_LABEL_BUCKETS,
   type TokenBreakdownDimension,
@@ -1047,11 +1048,14 @@ export function createDashboardCalculations(input: unknown) {
   };
 
   /**
-   * Providers that record each insight signal anywhere in the dataset. A provider
-   * that never recorded a signal cannot be told apart from one that does not report
-   * it, so its value is unavailable rather than zero (ADR 0008).
+   * Providers that record each insight signal. Datasets carry whole-store evidence
+   * in `meta.insightSignals`, so every on-screen range and the terminal report agree;
+   * older datasets fall back to the evidence they contain. A provider that never
+   * recorded a signal cannot be told apart from one that does not report it, so its
+   * value is unavailable rather than zero (ADR 0008).
    */
-  const insightSignals = {
+  const storedSignals = data.meta.insightSignals;
+  const derivedSignals = {
     cache: new Set(
       data.modelCalls
         .filter(
@@ -1083,6 +1087,17 @@ export function createDashboardCalculations(input: unknown) {
         .map((tool) => providerOf(tool.conversationKey)),
     ),
   };
+  const insightSignals: Record<InsightSignalName, ReadonlySet<string>> = storedSignals
+    ? {
+        cache: new Set(storedSignals.cache),
+        compaction: new Set(storedSignals.compaction),
+        aborts: new Set(storedSignals.aborts),
+        workItems: new Set(storedSignals.workItems),
+        delegation: new Set(storedSignals.delegation),
+        pressure: new Set(storedSignals.pressure),
+        toolRuns: new Set(storedSignals.toolRuns),
+      }
+    : derivedSignals;
   const childConversationKeys = new Set(
     data.subagents
       .map((subagent) => subagent.childConversationKey)

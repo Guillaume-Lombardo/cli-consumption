@@ -775,15 +775,20 @@ starting on Monday.
 
 **Unavailable is never zero.** Providers record different signals: Cursor, for
 example, reports no token counters, and only some providers record compactions or
-work-item failures. A provider contributes to an indicator only when the selected
-dataset contains at least one record of that indicator's signal for it; otherwise it
-is listed as unavailable (`unavailable_providers` in JSON, `n/a for …` in text and in
+work-item failures. A provider contributes to an indicator only when the database
+holds at least one record of that indicator's signal for it, in any period, project,
+or machine; otherwise it is listed as unavailable (`unavailable_providers` in JSON, `n/a for …` in text and in
 the widget's help text) and its records are left out of the numerator and the
 denominator. A ratio with no denominator is `null` (`n/a`), and when no provider in
 the selection is covered, text and widget show the indicator's counts as `n/a` too
-(JSON keeps them, with an empty `providers` list). Because coverage is
-observed rather than declared, a provider that supports a signal but never produced it
-in the selection also shows as unavailable; this is the conservative choice.
+(JSON keeps them, with an empty `providers` list). Because this evidence spans all
+stored history, a covered provider with no such record in the selected period shows a
+measured `0`, and the terminal report, an exported dashboard, and any on-screen range
+of that dashboard agree. Exported datasets carry the evidence as
+`meta.insightSignals`: for each signal, the selected providers that record it, and
+nothing else; datasets without it fall back to the records they contain. Because
+coverage is observed rather than declared, a provider that supports a signal but has
+never produced it shows as unavailable; this is the conservative choice.
 
 | Indicator | Definition | Signal that makes a provider covered |
 |---|---|---|

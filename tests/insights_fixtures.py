@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import tempfile
 from datetime import datetime
@@ -397,6 +398,12 @@ def render_insights_crosscheck_fixture(directory: Path) -> str:
             insights_crosscheck_case(engine, *case)
             for case in INSIGHTS_CROSSCHECK_CASES
         ]
+        # Datasets built before whole-store evidence fall back to their own records.
+        legacy = copy.deepcopy(next(c for c in cases if c["name"] == "window"))
+        del legacy["dataset"]["meta"]["insightSignals"]
+        legacy["name"] = "window-without-stored-evidence"
+        legacy["expected"] = compute_insights(legacy["dataset"])
+        cases.append(legacy)
     finally:
         engine.dispose()
     payload = {

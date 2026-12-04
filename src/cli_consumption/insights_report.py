@@ -26,7 +26,11 @@ from typing import Any
 
 from sqlalchemy.engine import Connection, Engine
 
-from cli_consumption.dashboard import dashboard_dataset_snapshot, share_safe_labels
+from cli_consumption.dashboard import (
+    INSIGHT_MEASURED_SEMANTICS,
+    dashboard_dataset_snapshot,
+    share_safe_labels,
+)
 from cli_consumption.pricing import (
     PriceTable,
     bundled_pricing,
@@ -57,7 +61,16 @@ TREND_WEEKS = 8
 MAX_INSIGHT_ROWS = 10
 RATIO_DIGITS = 6
 COST_QUANTUM = Decimal("0.000001")
-_MEASURED = frozenset({"additive", "conversation-aggregate", "context-snapshot"})
+_MEASURED = INSIGHT_MEASURED_SEMANTICS
+_SIGNAL_KEYS = {
+    "cache": "cache",
+    "compaction": "compaction",
+    "aborts": "aborts",
+    "work_items": "workItems",
+    "delegation": "delegation",
+    "pressure": "pressure",
+    "tool_runs": "toolRuns",
+}
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/+-]{0,254}$")
 
 
@@ -169,7 +182,8 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
     Records are selected exactly like the dashboard's complete ("all") range, and
     the result mirrors ``usageInsights`` in ``packages/analytics`` with snake_case
     keys. Ratios are unrounded fractions; ``None`` means unavailable. Signal
-    coverage is evaluated on the complete dataset, records on the selected slice.
+    coverage comes from the dataset's whole-store ``insightSignals`` evidence
+    (or, for older datasets, the complete dataset); records from the selected slice.
     """
     conversations = {row["key"]: row for row in dataset["conversations"]}
     selected = _all_range_slice(dataset, conversations)
@@ -211,6 +225,12 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
             if tool["turnKey"] is not None
         },
     }
+    # Builders since this release carry whole-store evidence; older datasets fall
+    # back to the evidence they contain.
+    stored = dataset.get("meta", {}).get("insightSignals")
+    if isinstance(stored, dict):
+        for name, key in _SIGNAL_KEYS.items():
+            signals[name] = set(stored.get(key, ()))
     children = {
         subagent["childConversationKey"]
         for subagent in dataset["subagents"]

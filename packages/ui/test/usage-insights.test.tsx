@@ -86,6 +86,18 @@ describe("usage insights panel", () => {
     expect(screen.getByText("Repeated tool runs").closest("article")).toHaveTextContent(
       "n/a in share-safe output",
     );
+    // Without a covered provider the counts are not measurements: none is shown.
+    for (const label of [
+      "Cache read rate",
+      "Compactions / 100 turns",
+      "High context pressure",
+      "Aborted turns",
+      "Failed work items",
+      "Subagent token share",
+    ]) {
+      const card = screen.getByText(label).closest("article");
+      expect(card).not.toHaveTextContent(/\d+ of \d+|\d+ compactions|over \d+/);
+    }
     expect(screen.queryByRole("table")).toBeNull();
   });
 

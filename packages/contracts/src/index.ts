@@ -520,6 +520,19 @@ export interface DashboardIngestionRun {
   duplicates: number;
 }
 
+export const INSIGHT_SIGNAL_NAMES = [
+  "cache",
+  "compaction",
+  "aborts",
+  "workItems",
+  "delegation",
+  "pressure",
+  "toolRuns",
+] as const;
+
+export type InsightSignalName = (typeof INSIGHT_SIGNAL_NAMES)[number];
+export type DashboardInsightSignals = Record<InsightSignalName, string[]>;
+
 export interface DashboardDatasetV1 {
   contractVersion: typeof DASHBOARD_DATASET_VERSION;
   meta: {
@@ -528,6 +541,11 @@ export interface DashboardDatasetV1 {
     pricing?: DashboardPricing;
     /** Model filter of the query that produced the dataset (aliases if share-safe). */
     selectedModels?: string[];
+    /**
+     * Selected providers that record each usage-insight signal anywhere in storage,
+     * independent of the export window and filters (ADR 0008 coverage evidence).
+     */
+    insightSignals?: DashboardInsightSignals;
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -585,6 +603,21 @@ function validSelectedModels(value: unknown): boolean {
   );
 }
 
+function validInsightSignals(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (object(value) &&
+      exactKeys(value, INSIGHT_SIGNAL_NAMES) &&
+      INSIGHT_SIGNAL_NAMES.every((name) => {
+        const providers = value[name];
+        return (
+          Array.isArray(providers) &&
+          providers.every((provider) => typeof provider === "string")
+        );
+      }))
+  );
+}
+
 function validPricing(value: unknown): boolean {
   if (value === undefined) return true;
   if (!object(value) || !exactKeys(value, PRICING_KEYS)) return false;
@@ -617,6 +650,7 @@ export function assertDashboardDatasetV1(
     typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
     !validPricing((meta as Record<string, unknown>).pricing) ||
     !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
+    !validInsightSignals((meta as Record<string, unknown>).insightSignals) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
     throw new TypeError("invalid_dashboard_dataset");

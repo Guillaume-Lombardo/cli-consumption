@@ -70,13 +70,14 @@ function expectEquivalent(actual: unknown, expected: unknown, path = "$") {
 }
 
 describe("usage insights cross-check", () => {
-  it("covers windows, filters, and share-safe datasets", () => {
+  it("covers windows, filters, share-safe, and legacy datasets", () => {
     expect(fixture.cases.map((testCase) => testCase.name)).toEqual([
       "all",
       "window",
       "provider",
       "project",
       "share-safe",
+      "window-without-stored-evidence",
     ]);
   });
 

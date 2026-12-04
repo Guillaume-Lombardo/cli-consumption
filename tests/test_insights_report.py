@@ -189,6 +189,78 @@ def test_unavailable_signals_are_null_not_zero(tmp_path: Path) -> None:
         assert re.search(rf"^  {label} +n/a$", text, re.MULTILINE), label
 
 
+def test_signal_evidence_is_shared_across_windows_and_surfaces(tmp_path: Path) -> None:
+    """A day without cache reads is a measured 0, not n/a, on every surface."""
+    build = InsightBuilder()
+    for day, cache_read in (("10", 500), ("11", 0)):
+        conversation = build.conversation(
+            "claude",
+            f"claude-{day}",
+            project="alpha",
+            machine="laptop",
+            models=["claude-sonnet-4-5"],
+            started_at=f"2026-08-{day}T10:00:00+00:00",
+            ended_at=f"2026-08-{day}T10:30:00+00:00",
+        )
+        turn = build.turn(
+            "claude", conversation, "turn", started_at=f"2026-08-{day}T10:00:00+00:00"
+        )
+        build.call(
+            "claude",
+            conversation,
+            turn_id=turn,
+            timestamp=f"2026-08-{day}T10:01:00+00:00",
+            model="claude-sonnet-4-5",
+            usage=tokens(uncached=1_000, cache_read=cache_read, visible=10),
+        )
+    tuesday = ExportWindow(
+        since=datetime.fromisoformat("2026-08-11T00:00:00+00:00"),
+        until=datetime.fromisoformat("2026-08-12T00:00:00+00:00"),
+    )
+    engine = create_database_engine(tmp_path / "evidence.sqlite")
+    try:
+        for snapshot in build.snapshots.values():
+            ingest_snapshot(engine, Snapshot.from_dict(snapshot.to_dict()))
+        terminal = aggregate_insights(engine, InsightsQuery(window=tuesday))
+        bounded = build_dashboard_dataset(engine, window=tuesday)
+        loaded = build_dashboard_dataset(engine)
+        other = build_dashboard_dataset(
+            engine, window=tuesday, filters=ReportFilters(providers=("codex",))
+        )
+    finally:
+        engine.dispose()
+    cache = terminal.to_dict()["indicators"]["cache"]
+    assert cache["rate"] == 0
+    assert cache["providers"] == ["claude"]
+    assert cache["unavailable_providers"] == []
+    # Exported datasets carry the same whole-store evidence for any window, so the
+    # dashboard narrowed to Tuesday agrees with the terminal bounded to Tuesday.
+    for dataset in (bounded, loaded):
+        assert dataset["meta"]["insightSignals"]["cache"] == ["claude"]
+        assert compute_insights(dataset)["cache"]["providers"] == ["claude"]
+    assert compute_insights(bounded)["cache"]["rate"] == 0
+    # Evidence only names providers already present in the selection.
+    assert other["meta"]["insightSignals"] == {
+        "cache": [],
+        "compaction": [],
+        "aborts": [],
+        "workItems": [],
+        "delegation": [],
+        "pressure": [],
+        "toolRuns": [],
+    }
+    # The evidence carries provider names only, all of them already selected.
+    for dataset in (bounded, loaded, other):
+        selected = {row["provider"] for row in dataset["conversations"]}
+        for providers in dataset["meta"]["insightSignals"].values():
+            assert set(providers) <= selected
+            assert all(isinstance(provider, str) for provider in providers)
+    # Older datasets without evidence fall back to the records they contain.
+    legacy = copy.deepcopy(bounded)
+    del legacy["meta"]["insightSignals"]
+    assert compute_insights(legacy)["cache"]["rate"] is None
+
+
 def test_empty_database_reports_every_indicator_as_unavailable(tmp_path: Path) -> None:
     engine = create_database_engine(tmp_path / "empty.sqlite")
     try:

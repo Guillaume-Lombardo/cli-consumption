@@ -49,7 +49,13 @@ from cli_consumption.adapters.registry import (
     has_provider_data,
     resolve_adapter_spec,
 )
-from cli_consumption.dashboard import DashboardLimitError, generate_dashboard
+from cli_consumption.dashboard import (
+    MAX_DASHBOARD_ESTIMATED_BYTES,
+    MAX_DASHBOARD_INDEX_BYTES,
+    MAX_DASHBOARD_RECORDS,
+    DashboardLimitError,
+    generate_dashboard,
+)
 from cli_consumption.exporting import export_csv
 from cli_consumption.file_parse_cache import (
     ACTIVE_NORMALIZATION_VERSION,
@@ -1494,10 +1500,6 @@ _REPORT_ERROR_MESSAGES = {
         "report git accepts --since, --until, --timezone, --project, --pricing, "
         "and --json only."
     ),
-    "report_limit_exceeded": (
-        "Share-safe labels exceed safe limits; narrow the report with --since "
-        "and/or --until."
-    ),
     "unknown_provider": "Unknown provider. Run `cli-consumption providers`.",
     "unsupported_blocks_options": (
         "Blocks supports --provider, --machine, --until, --timezone, and --json."
@@ -1732,7 +1734,10 @@ def report_command(
         )
         return
     with _usage_database(
-        database, json_output=json_output, require_existing=True
+        database,
+        json_output=json_output,
+        require_existing=True,
+        share_safe=share_safe,
     ) as engine:
         report = aggregate_usage(engine, query)
     _emit_usage_report(report, json_output=json_output)
@@ -1807,7 +1812,10 @@ def _report_insights(
     except UsageQueryError as error:
         _abort_report(error.code, json_output=json_output)
     with _usage_database(
-        database, json_output=json_output, require_existing=True
+        database,
+        json_output=json_output,
+        require_existing=True,
+        share_safe=share_safe,
     ) as engine:
         report = aggregate_insights(engine, query)
     if json_output:
@@ -2005,7 +2013,11 @@ def _existing_sqlite_file(database: str) -> str | None:
 
 @contextmanager
 def _usage_database(
-    database: str, *, json_output: bool, require_existing: bool = False
+    database: str,
+    *,
+    json_output: bool,
+    require_existing: bool = False,
+    share_safe: bool = False,
 ) -> Iterator[Engine]:
     """Open, use, and dispose a database behind a fixed-code error boundary.
 
@@ -2013,6 +2025,7 @@ def _usage_database(
     failures can carry URLs, paths, SQL statements, and bound parameters in their
     text, so they are reduced to fixed codes and never printed.
     ``require_existing`` opens a local SQLite file without ever creating it.
+    ``share_safe`` only words the message of an exceeded selection limit.
     """
     import sqlite3
 
@@ -2050,8 +2063,8 @@ def _usage_database(
         _abort_report("database_unavailable", json_output=json_output)
     try:
         yield engine
-    except DashboardLimitError:
-        _abort_report("report_limit_exceeded", json_output=json_output)
+    except DashboardLimitError as error:
+        _abort_report_limit(error, share_safe=share_safe, json_output=json_output)
     except database_errors:
         _abort_report("database_unavailable", json_output=json_output)
     finally:
@@ -2074,6 +2087,56 @@ def _emit_usage_report(report: UsageReport, *, json_output: bool) -> None:
         render_report(report, width=terminal_width(), color=color_enabled(sys.stdout)),
         nl=False,
     )
+
+
+_REPORT_LIMIT_HINT = "narrow the report with --since and/or --until"
+# The fixed limit name and description of each bounded-selection failure.
+_REPORT_LIMITS = {
+    "dashboard_record_limit_exceeded": (
+        "records",
+        f"the {MAX_DASHBOARD_RECORDS:,}-record selection limit",
+    ),
+    "dashboard_estimated_size_limit_exceeded": (
+        "selected_bytes",
+        f"the {MAX_DASHBOARD_ESTIMATED_BYTES // (1024 * 1024)} MiB "
+        "selected-value limit",
+    ),
+    "dashboard_index_limit_exceeded": (
+        "index_bytes",
+        f"the {MAX_DASHBOARD_INDEX_BYTES // (1024 * 1024)} MiB identifier "
+        "and label index limit",
+    ),
+}
+
+
+def _abort_report_limit(
+    error: DashboardLimitError, *, share_safe: bool, json_output: bool
+) -> Never:
+    """Name the bounded-selection limit a report exceeded, never its records."""
+    reason = error.args[0] if error.args else None
+    limit, description = _REPORT_LIMITS.get(
+        reason if isinstance(reason, str) else "", ("other", "a safe report limit")
+    )
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "report_limit_exceeded",
+                        "hint": _REPORT_LIMIT_HINT,
+                        "limit": limit,
+                    }
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    else:
+        subject = (
+            "The share-safe report selection" if share_safe else "The report selection"
+        )
+        typer.echo(f"{subject} exceeds {description}; {_REPORT_LIMIT_HINT}.", err=True)
+    raise typer.Exit(code=2)
 
 
 def _abort_report(code: str, *, json_output: bool) -> Never:

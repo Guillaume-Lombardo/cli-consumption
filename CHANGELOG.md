@@ -81,6 +81,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `report insights` computes its indicators with SQL aggregates on SQLite and
+  PostgreSQL instead of loading the dashboard dataset, so a year of history no longer
+  hits the 250,000-record or 128 MiB selected-value limit and needs no `--since`.
+  Values are unchanged, including `n/a` coverage, replica exclusion, share-safe
+  aliases, and the routing what-if. Memory follows selected conversations and model
+  and project names rather than records (about 100 MiB and 2 s for 310,000 records);
+  only the 128 MiB index limit remains (G1L-908).
 - Mistral Vibe collection honors `MISTRAL_VIBE_SESSION_ROOT`, links subagent
   conversations to their parents, and diagnoses unsupported Unified log layouts.
 - Grok Build, Kimi, Mistral Vibe, and OpenHands switch to bounded batches when a

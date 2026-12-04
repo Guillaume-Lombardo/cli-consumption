@@ -7,9 +7,12 @@ quality, productivity, or billing. The definitions and thresholds below are
 documented in ``docs/usage.md`` and mirrored by ``usageInsights`` in
 ``packages/analytics``; a cross-check fixture keeps both implementations equal.
 
-Indicators are computed over the same bounded dataset as the dashboard, so the
-selection, deduplication, and share-safe pseudonymization are identical. A provider
-contributes to an indicator only when the dataset contains at least one record of
+``report insights`` computes the indicators with SQL aggregates
+(``insights_sql``) over the dashboard's selection, deduplication, and share-safe
+pseudonymization, without materializing the dataset. ``compute_insights`` derives
+the same values from a complete dashboard dataset; it mirrors ``usageInsights`` and
+is the reference that the SQL aggregates are tested against. A provider
+contributes to an indicator only when storage contains at least one record of
 that indicator's signal for it; otherwise its value is unavailable, never zero
 (ADR 0008). The routing simulation reprices stored calls at read time and is an
 estimate at public API list prices, never an invoice or a guaranteed saving.
@@ -24,11 +27,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.dashboard import (
     INSIGHT_MEASURED_SEMANTICS,
-    dashboard_dataset_snapshot,
+    _dashboard_snapshot,
     share_safe_labels,
 )
 from cli_consumption.pricing import (
@@ -37,7 +41,13 @@ from cli_consumption.pricing import (
     estimate_stored_call,
     stored_call_tokens,
 )
-from cli_consumption.reporting import ExportWindow, ReportFilters, iter_report_rows
+from cli_consumption.reporting import (
+    ExportWindow,
+    ReportFilters,
+    iter_report_rows,
+    report_statement,
+)
+from cli_consumption.storage import initialize_database
 from cli_consumption.timestamps import canonical_timestamp
 from cli_consumption.usage_report import UNTIMED_SEMANTICS, UsageQueryError
 
@@ -125,15 +135,19 @@ class InsightsReport:
 
 
 def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
-    """Compute every indicator from one coherent, bounded dashboard dataset."""
+    """Compute every indicator from one coherent database snapshot.
+
+    The indicators equal ``compute_insights`` of the dashboard dataset for the same
+    window and filters, but come from SQL aggregates, so memory follows the number
+    of selected conversations rather than records and the dashboard's record and
+    selected-value limits do not apply. The identifier and label index keeps the
+    dashboard's 128 MiB budget.
+    """
+    from cli_consumption.insights_sql import sql_insights
+
     prices = query.pricing or bundled_pricing()
-    with dashboard_dataset_snapshot(
-        engine,
-        share_safe=query.share_safe,
-        window=query.window,
-        filters=query.filters,
-        pricing=prices,
-    ) as (dataset, connection):
+    initialize_database(engine)
+    with _dashboard_snapshot(engine) as connection:
         models: dict[str, str] = {}
         projects: dict[str, str] = {}
         machines: dict[str, str] = {}
@@ -155,7 +169,14 @@ def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
                 model_labels=models if query.share_safe else None,
             )
         )
-        indicators = compute_insights(dataset)
+        indicators = sql_insights(
+            connection,
+            window=query.window,
+            filters=query.filters,
+            share_safe=query.share_safe,
+            models=models,
+            projects=projects,
+        )
 
     def label(mapping: dict[str, str], value: str, prefix: str) -> str:
         return mapping.get(value, f"{prefix}-unmapped") if query.share_safe else value
@@ -442,14 +463,6 @@ def simulate_routing(
     else:
         since = None if window.since is None else canonical_timestamp(window.since)
         until = None if window.until is None else canonical_timestamp(window.until)
-    turn_starts = (
-        {
-            str(row["id"]): row["started_at"]
-            for row in iter_report_rows(connection, "turns", window, filters=filters)
-        }
-        if window.bounded
-        else {}
-    )
 
     def inside(value: str | None) -> bool:
         return (
@@ -458,27 +471,57 @@ def simulate_routing(
             and (until is None or value < until)
         )
 
-    def turn_selected(turn_id: Any) -> bool:
-        if turn_id is None:
+    def turn_selected(start: str | None, has_turn: bool) -> bool:
+        if not has_turn:
             return True
-        start = turn_starts.get(str(turn_id))
         if since is None:
             return start is None or until is None or start < until
         return inside(start)
 
     calls = priced = 0
     current = simulated = Decimal(0)
-    for row in iter_report_rows(
-        connection, "model_calls", window, filters=filters, include_unreported=True
-    ):
+    # Each call carries the start of its turn when that turn is selected, so no
+    # index of turns is held in memory.
+    calls_sql = (
+        report_statement(
+            connection, "model_calls", window, filters=filters, include_unreported=True
+        )
+        .order_by(None)
+        .subquery("routing_calls")
+    )
+    turns_sql = (
+        report_statement(
+            connection, "turns", window, filters=filters, deduplicate=False
+        )
+        .order_by(None)
+        .subquery("routing_turns")
+    )
+    statement = (
+        select(calls_sql, turns_sql.c.started_at.label("routing_turn_started_at"))
+        .select_from(
+            calls_sql.outerjoin(turns_sql, turns_sql.c.id == calls_sql.c.turn_id)
+        )
+        .where(calls_sql.c.model == query.source_model)
+        # The order of the Decimal sums follows the former iteration by id.
+        .order_by(calls_sql.c.id)
+    )
+    result = connection.execution_options(stream_results=True, yield_per=1_000).execute(
+        statement
+    )
+    for mapping in result.mappings().yield_per(1_000):
+        row = dict(mapping)
+        turn_start = row.pop("routing_turn_started_at")
         conversation = str(row["conversation_id"])
-        if row["model"] != query.source_model or conversation not in providers:
+        if conversation not in providers:
             continue
         kind = semantics.get(providers[conversation], "unavailable")
         if (
             window.bounded
             and kind not in UNTIMED_SEMANTICS
-            and not (inside(row["timestamp"]) and turn_selected(row["turn_id"]))
+            and not (
+                inside(row["timestamp"])
+                and turn_selected(turn_start, row["turn_id"] is not None)
+            )
         ):
             continue
         calls += 1
@@ -570,6 +613,13 @@ def _cache_rows(
         entry = groups.setdefault(label(call) or "unknown", [0, 0])
         entry[0] += call["input_tokens"]
         entry[1] += call["cached_input_tokens"]
+    return _cache_rows_from_groups(groups, remainder)
+
+
+def _cache_rows_from_groups(
+    groups: dict[str, list[int]], remainder: str
+) -> list[dict[str, Any]]:
+    """Order [input, cache read] groups and fold the tail into one remainder row."""
     ordered = sorted(
         groups.items(), key=lambda item: (-item[1][0], _code_units(item[0]))
     )

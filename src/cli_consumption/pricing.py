@@ -211,12 +211,32 @@ def price_call(price: ModelPrice, tokens: CallTokens) -> Decimal | None:
     one_hour = tokens.cache_write_1h or 0
     if one_hour < 0 or one_hour > tokens.cache_write:
         return None
-    rates: Rates | None = price.rates
-    long_context = price.long_context
-    if long_context is not None and tokens.input > long_context.above_input_tokens:
-        rates = long_context.rates
+    rates = call_rates(price, long_context=price_tier(price, tokens.input))
     if rates is None:
         return None
+    return price_counters(rates, tokens)
+
+
+def price_tier(price: ModelPrice, input_tokens: int) -> bool:
+    """Return whether a call with this total input uses the long-context rates."""
+    long_context = price.long_context
+    return long_context is not None and input_tokens > long_context.above_input_tokens
+
+
+def call_rates(price: ModelPrice, *, long_context: bool) -> Rates | None:
+    """Return the rates of one pricing tier, or ``None`` when it has no price."""
+    if long_context and price.long_context is not None:
+        return price.long_context.rates
+    return price.rates
+
+
+def price_counters(rates: Rates, tokens: CallTokens) -> Decimal | None:
+    """Price already validated counters, linear in every counter.
+
+    Summing the counters of calls that share a model, a tier, and the set of
+    non-zero counters therefore prices them exactly as pricing each call would.
+    """
+    one_hour = tokens.cache_write_1h or 0
     parts = (
         (tokens.uncached_input, rates.input),
         (tokens.cache_read, rates.cache_read),

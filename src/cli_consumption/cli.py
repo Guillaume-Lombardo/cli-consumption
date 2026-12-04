@@ -1522,6 +1522,24 @@ def quick_command(
         raise typer.Exit(code=2)
 
 
+@app.command(
+    "statusline",
+    context_settings={
+        "allow_extra_args": True,
+        "ignore_unknown_options": True,
+        "help_option_names": [],
+    },
+    add_help_option=False,
+)
+def statusline_command(ctx: typer.Context) -> None:
+    """Print a Claude Code status line from stdin JSON (see --help)."""
+    # The console entry point dispatches this command before importing Typer; this
+    # registration lists it in the help and serves programmatic invocations.
+    from cli_consumption.statusline import main as statusline
+
+    raise typer.Exit(code=statusline(ctx.args))
+
+
 class _UnsupportedDatabaseUrl(Exception):
     """A SQLite URI filename, which ``report`` refuses."""
 

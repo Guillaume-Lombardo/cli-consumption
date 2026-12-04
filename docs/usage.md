@@ -4,6 +4,21 @@ This guide expands the quick start with collection, reporting, storage, and cent
 sync details. Read the [privacy boundary](privacy.md) before copying provider data or
 sharing any output.
 
+## Collect from a relocated CLI store
+
+Run collection in the environment you use for the CLI. For example, when
+`CODEX_HOME` points to a different directory, `collect --provider codex` and `quick`
+discover its sessions there. The [provider support ledger](provider-support.md#local-directory-overrides)
+lists each supported variable, its precedence, and the expected store layout.
+
+An explicit `--source` takes precedence. Without it, discovery uses the first
+nonblank variable for each store, followed by its default when no override is set.
+An invalid, missing, or inaccessible override skips the affected store. `providers`
+reports `provider_home_unavailable`, and `collect` and `quick` warn on stderr while
+other detected stores continue. With `--json`, `providers` puts the code in its
+optional `warning` field. Collection and quick reports keep their JSON on stdout.
+Environment values and the selected paths stay private.
+
 ## Collect trusted offline copies
 
 `--source [LABEL=]PATH` points to a provider home directory and can be repeated. With
@@ -486,13 +501,13 @@ before rerunning `sync` or `upload-db` with the updated client.
 
 ## Diagnostics and automation
 
-`providers` reads the canonical adapter registry and can inspect local default stores:
+`providers` reads the canonical adapter registry and can inspect local stores, including supported directory overrides:
 
 ```bash
 uv run cli-consumption providers --json
 ```
 
-Results are deterministic and contain only provider names, support metadata, and fixed
+Results are deterministic and contain only provider names, support metadata, fixed warning codes, and
 compatibility states: `no-data`, `detected`, `compatible`, `degraded`, or
 `unsupported-schema`. They never expose paths, identifiers, record content, counts, or
 parser errors.

@@ -55,19 +55,19 @@ class _Session:
     digest: str
 
 
-def _session_paths(
-    home: Path, sort: Callable[[Iterable[Path]], list[Path]]
-) -> list[Path]:
-    sessions = home / "sessions"
-    if not sessions.is_dir():
-        raise ValueError(f"Missing Pi sessions directory: {sessions}")
-    return sort(sessions.rglob("*.jsonl"))
-
-
 class PiAdapter:
     """Read Pi session metadata while discarding conversation content."""
 
     name = "pi"
+
+    @staticmethod
+    def _session_paths(
+        home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+    ) -> list[Path]:
+        sessions = home / "sessions"
+        if not sessions.is_dir():
+            raise ValueError(f"Missing Pi sessions directory: {sessions}")
+        return sort(sessions.rglob("*.jsonl"))
 
     def collect(
         self,
@@ -79,7 +79,7 @@ class PiAdapter:
             (
                 (machine, path)
                 for machine, home in sources
-                for path in _session_paths(home, budget.sorted_paths)
+                for path in self._session_paths(home, budget.sorted_paths)
             ),
             project_mappings or [],
             budget,
@@ -95,7 +95,7 @@ class PiAdapter:
         return iter_source_batches(
             self.name,
             sources,
-            lambda home: _session_paths(home, bounded_sorted_paths),
+            lambda home: self._session_paths(home, bounded_sorted_paths),
             lambda candidates: self._collect_batch(candidates, mappings),
             candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
         )
@@ -353,6 +353,16 @@ class PiAdapter:
                 **totals,
             }
         )
+
+
+class PiSessionDirectoryAdapter(PiAdapter):
+    """Read files directly in the directory selected by Pi's session override."""
+
+    @staticmethod
+    def _session_paths(
+        home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+    ) -> list[Path]:
+        return sort(home.glob("*.jsonl"))
 
 
 def _read_session(

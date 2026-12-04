@@ -9,8 +9,6 @@ from cli_consumption.adapters.registry import (
     ADAPTER_SPECS,
     AdapterQualification,
     AdapterSpec,
-    default_source_path,
-    default_source_paths,
     diagnose_provider,
     has_provider_data,
     resolve_adapter_spec,
@@ -156,35 +154,6 @@ def test_every_registered_adapter_has_a_synthetic_privacy_canary_contract() -> N
 
 def test_adapter_specs_are_immutable() -> None:
     assert AdapterSpec.__dataclass_params__.frozen
-
-
-def test_default_source_path_handles_relative_and_absolute_homes(
-    tmp_path: Path,
-) -> None:
-    codex = resolve_adapter_spec("codex")
-    plandex = resolve_adapter_spec("plandex")
-    assert codex is not None
-    assert plandex is not None
-
-    assert default_source_path(codex, tmp_path) == (tmp_path / ".codex").resolve()
-    assert default_source_path(plandex, tmp_path) == Path("/plandex-server")
-
-
-def test_default_source_paths_ignore_overrides_for_explicit_home_and_blank_values(
-    tmp_path: Path, monkeypatch
-) -> None:
-    kimi = resolve_adapter_spec("kimi")
-    assert kimi is not None
-    override = tmp_path / "override"
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("KIMI_CODE_HOME", str(override))
-
-    defaults = (tmp_path / ".kimi", tmp_path / ".kimi-code")
-    assert default_source_paths(kimi, tmp_path) == defaults
-    assert default_source_paths(kimi) == (defaults[0], override)
-
-    monkeypatch.setenv("KIMI_CODE_HOME", " \t ")
-    assert default_source_paths(kimi) == defaults
 
 
 def test_provider_markers_support_direct_paths_and_globs(tmp_path: Path) -> None:

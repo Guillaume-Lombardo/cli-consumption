@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,6 +53,28 @@ class _Conversation:
     modified_at: datetime | None
 
 
+def _source_directories(
+    sources: list[tuple[str, Path]],
+) -> Iterator[tuple[str, Path | None, Path | None]]:
+    """Pair separately configured project's transcripts and chat metadata."""
+    detected: dict[str, dict[str, Path]] = {}
+    for machine, home in sources:
+        projects = home / "projects"
+        chats = home / "chats"
+        if home.name == "projects" and any(home.glob("*/agent-transcripts")):
+            detected.setdefault(machine, {})["projects"] = home
+        elif projects.is_dir() or chats.is_dir():
+            yield machine, projects, chats
+        elif home.name == "chats" and home.is_dir():
+            detected.setdefault(machine, {})["chats"] = home
+        else:
+            raise ValueError(
+                f"Missing Cursor CLI projects or chats directory under: {home}"
+            )
+    for machine, stores in detected.items():
+        yield machine, stores.get("projects"), stores.get("chats")
+
+
 class CursorAdapter:
     """Read Cursor CLI metadata while discarding transcript content."""
 
@@ -65,18 +88,11 @@ class CursorAdapter:
         budget = ProviderInputBudget()
         selected: dict[str, _Conversation] = {}
         duplicates = malformed = 0
-        for machine, home in sources:
-            projects = home / "projects"
-            chats = home / "chats"
-            if not projects.is_dir() and not chats.is_dir():
-                raise ValueError(
-                    f"Missing Cursor CLI projects or chats directory under: {home}"
-                )
-
-            metas, invalid = _read_metas(chats, budget)
+        for machine, projects, chats in _source_directories(sources):
+            metas, invalid = _read_metas(chats, budget) if chats else ({}, 0)
             malformed += invalid
             seen: set[str] = set()
-            if projects.is_dir():
+            if projects is not None and projects.is_dir():
                 pattern = "*/agent-transcripts/*/*.jsonl"
                 for path in budget.sorted_paths(projects.glob(pattern)):
                     try:

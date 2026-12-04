@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from typer.testing import CliRunner
 
 from cli_consumption import cli as cli_module
-from cli_consumption.adapters.registry import resolve_adapter_spec
+from cli_consumption.adapters.registry import LocalSources, resolve_adapter_spec
 from cli_consumption.cli import CollectionFailure, app
 from cli_consumption.storage import (
     Conversation,
@@ -390,7 +390,11 @@ def test_quick_collects_detected_providers_then_reports_daily(
     spec = resolve_adapter_spec("codex")
     assert spec is not None
     monkeypatch.setattr(cli_module, "ADAPTER_SPECS", (spec,))
-    monkeypatch.setattr(cli_module, "default_source_paths", lambda _: [codex_home])
+    monkeypatch.setattr(
+        cli_module,
+        "detect_local_sources",
+        lambda _, **_kwargs: LocalSources((codex_home,)),
+    )
     database = tmp_path / "quick" / "usage.sqlite"
 
     first = runner.invoke(
@@ -446,7 +450,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
     monkeypatch.setattr(
         cli_module,
         "_collection_inputs",
-        lambda *_args: ([(spec, [("m", tmp_path)]) for spec in specs], []),
+        lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)]) for spec in specs], []),
     )
 
     def collect(spec, _sources, _mappings, **_kwargs):
@@ -511,7 +515,7 @@ def test_quick_reports_invalid_snapshots_with_a_fixed_code(
     monkeypatch.setattr(
         cli_module,
         "_collection_inputs",
-        lambda *_args: ([(spec, [("m", tmp_path)])], []),
+        lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)])], []),
     )
     monkeypatch.setattr(
         cli_module, "_collect_adapter", lambda *_args, **_kwargs: snapshot
@@ -598,7 +602,7 @@ def test_quick_ingestion_failures_never_print_sql_or_parameters(
     monkeypatch.setattr(
         cli_module,
         "_collection_inputs",
-        lambda *_args: ([(spec, [("m", tmp_path)])], []),
+        lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)])], []),
     )
     monkeypatch.setattr(
         cli_module, "_collect_adapter", lambda *_args, **_kwargs: snapshot
@@ -669,7 +673,9 @@ def test_database_driver_import_errors_use_fixed_codes(
 
     monkeypatch.setattr(cli_module, "create_database_engine", missing)
     if command == "quick":
-        monkeypatch.setattr(cli_module, "_collection_inputs", lambda *_: ([], []))
+        monkeypatch.setattr(
+            cli_module, "_collection_inputs", lambda *_, **_kwargs: ([], [])
+        )
     arguments = [command, "--database", "postgresql+psycopg2://localhost/usage"]
     payload = runner.invoke(app, [*arguments, "--json"])
     text = runner.invoke(app, arguments)
@@ -684,7 +690,9 @@ def _quick_providers(monkeypatch: pytest.MonkeyPatch, homes: dict[str, Path]) ->
     specs = tuple(resolve_adapter_spec(name) for name in homes)
     monkeypatch.setattr(cli_module, "ADAPTER_SPECS", specs)
     monkeypatch.setattr(
-        cli_module, "default_source_paths", lambda spec: [homes[spec.name]]
+        cli_module,
+        "detect_local_sources",
+        lambda spec, **_kwargs: LocalSources((homes[spec.name],)),
     )
 
 

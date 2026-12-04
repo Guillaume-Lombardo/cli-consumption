@@ -5,7 +5,7 @@
 | Aider | `aider` | — | `supported` | `~/.aider/analytics.jsonl` | `additive` |
 | Amazon Q Developer CLI | `amazon-q` | — | `supported` | `~/.local/share/amazon-q/data.sqlite3` | `unavailable` |
 | Amp | `amp` | — | `supported` | `~/.local/share/amp/threads/` | `additive` |
-| Claude Code | `claude` | `claude-code` | `supported` | `~/.claude/projects/` | `additive` |
+| Claude Code | `claude` | `claude-code` | `supported` | `~/.config/claude/projects/ and ~/.claude/projects/` | `additive` |
 | Cline CLI | `cline` | — | `supported` | `~/.cline/data/sessions/sessions.db` | `additive` |
 | Codex | `codex` | — | `supported` | `~/.codex/sessions/` | `additive` |
 | Continue CLI | `continue` | — | `supported` | `~/.continue/sessions/` | `additive` |
@@ -30,7 +30,8 @@ It does not mean that token counters are equivalent to invoices.
 
 `--provider all` detects every supported provider from its expected data directory and
 ingests each metadata-only snapshot independently. With no explicit source it checks
-the local default homes; repeated `--source` paths are filtered by detected format.
+local stores using the directory precedence below. Repeated `--source` paths are
+filtered by detected format.
 
 Provider metadata is maintained in one registry: canonical name, aliases, adapter,
 default home, detection markers, support state, and token semantics. `providers --json`
@@ -44,12 +45,16 @@ compatibility status is one of:
 - `no-data`: no registered detection marker was found;
 - `detected`: a store was recognized but contained no supported conversation;
 - `compatible`: supported conversations parsed without malformed records;
-- `degraded`: inspection failed safely or some records were malformed;
+- `degraded`: inspection failed safely, some records were malformed, or the only
+  configured stores were unavailable;
 - `unsupported-schema`: the provider format was recognized but its schema is outside
   the adapter's supported range.
 
 The diagnostic is deliberately coarse: it does not persist collected records or emit
-local paths, provider identifiers, record counts, malformed values, or parser errors.
+local paths, environment values, provider identifiers, record counts, malformed
+values, or parser errors. The optional JSON field `warning` has the fixed value
+`provider_home_unavailable` when a configured directory could not be resolved or
+accessed. A provider with another usable store can still report `compatible`.
 
 Collection failures expose only the canonical provider name and a fixed code:
 `provider_limit_exceeded` for an input or snapshot safety bound,
@@ -57,6 +62,40 @@ Collection failures expose only the canonical provider name and a fixed code:
 `invalid_snapshot` when normalized metadata violates the provider-neutral contract.
 Unexpected adapter failures use `provider_collection_failed`. Exception messages,
 paths, and record values are never included.
+
+## Local directory overrides
+
+Explicit `--source` values take priority over environment discovery. For each store
+below, the first nonblank variable selects the source. When none is set, the default
+in the matrix applies. A home can be an absolute directory or a directory symlink that
+resolves to an accessible target. Tilde expansion must yield an absolute path.
+Unavailable overrides are skipped with a fixed warning. Other configured stores
+remain eligible, including the other entries in a Claude list or the other Kimi
+generation. A shared root may exist before a CLI creates its store.
+
+| Provider | Directory precedence and layout | Upstream source |
+| --- | --- | --- |
+| Aider | Use `--source` with a directory containing `analytics.jsonl`. `AIDER_ANALYTICS_LOG` selects a file, outside directory discovery. | [Options reference](https://aider.chat/docs/config/options#analytics) |
+| Amazon Q | `Q_CLI_DATA_DIR`, then `XDG_DATA_HOME/amazon-q` on Linux. | [Data directory and database path](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/agent/src/agent/util/directories.rs#L26-L48) |
+| Amp | `XDG_DATA_HOME/amp` on platforms other than macOS and Windows. | [Amp CLI 0.0.1796328042-g1050db distribution](https://www.npmjs.com/package/@ampcode/cli-linux-x64/v/0.0.1796328042-g1050db) |
+| Claude Code | `CLAUDE_CONFIG_DIR` replaces both defaults and accepts a comma-separated list of config homes. Otherwise read `XDG_CONFIG_HOME/claude` (defaults to `~/.config/claude`) together with `~/.claude`. | [Settings directory](https://code.claude.com/docs/en/settings), [upstream changelog](https://github.com/anthropics/claude-code/blob/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50/CHANGELOG.md#L12336), [ccusage list and fallback conventions](https://github.com/ccusage/ccusage/blob/main/docs/guide/claude/index.md) |
+| Cline | `CLINE_DATA_DIR`, then `CLINE_DIR/data`. | [SDK storage paths](https://github.com/cline/cline/blob/2a0f0485807a95c181bf8077da5689101f8b3cb1/sdk/packages/shared/src/storage/paths.ts#L158-L192) |
+| Codex | `CODEX_HOME` selects the common root of `sessions/` and `archived_sessions/`. | [Home resolution](https://github.com/openai/codex/blob/2f761ae8210082c21cdd471131fa2118680a6059/codex-rs/core/src/config/mod.rs#L5040-L5050) |
+| Continue | `CONTINUE_GLOBAL_DIR` selects the parent of `sessions/`. | [CLI session storage](https://github.com/continuedev/continue/blob/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/cli/src/session.ts#L47-L54) |
+| Crush | `CRUSH_GLOBAL_DATA`, then `XDG_DATA_HOME/crush`, selects the global registry. Per-project directories recorded by Crush, including ones configured via `CRUSH_DATA_DIR`, are read through that registry. | [Global data precedence](https://github.com/charmbracelet/crush/blob/v0.105.0/internal/config/load.go#L1649-L1660), [project registry](https://github.com/charmbracelet/crush/blob/v0.105.0/internal/projects/projects.go#L38-L41), [configuration reference](https://github.com/charmbracelet/crush/blob/v0.105.0/docs/configuration/01-index.md#L177-L194) |
+| Cursor CLI | `CURSOR_CONFIG_DIR`, then `XDG_CONFIG_HOME/cursor`, for `chats/`. Independently, `CURSOR_DATA_DIR` for `projects/`. Both stores default to `~/.cursor` as their parent. | [Cursor CLI 2026.12.02-8b70b6c distribution](https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/x64/agent-cli-package.tar.gz) |
+| Gemini CLI | `GEMINI_CLI_HOME/.gemini`. | [Gemini configuration](https://geminicli.com/docs/reference/configuration/#environment-variables) |
+| GitHub Copilot CLI | `COPILOT_HOME` selects the parent of `session-state/`. | [Configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference) |
+| Goose | `GOOSE_PATH_ROOT/data/sessions`, then `XDG_DATA_HOME/goose/sessions`. | [Path resolution](https://github.com/aaif-goose/goose/blob/v1.61.1/crates/goose/src/config/paths.rs), [session database location](https://github.com/aaif-goose/goose/blob/v1.61.1/documentation/docs/tutorials/clawmetry.md#L44) |
+| Grok Build | `GROK_HOME` selects the parent of `sessions/`. | [Session documentation](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md#L18) |
+| Kilo Code | `XDG_DATA_HOME/kilo`. The adapter expects the standard `kilo.db` filename. | [Session history](https://github.com/Kilo-Org/kilocode/blob/v7.8.40/packages/kilo-docs/pages/code-with-ai/agents/session-history.md#L154) |
+| Kimi | `KIMI_SHARE_DIR` selects the legacy home. Independently, `KIMI_CODE_HOME` selects the 2.x home. | [Legacy share directory](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/share.py), [2.x bootstrap](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/app/bootstrap/bootstrap.ts#L208) |
+| Mistral Vibe | `VIBE_HOME` selects the base containing `logs/session/`. | [Vibe home](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/utils/vibe_home.py), [session log path](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/paths/_vibe_home.py#L18) |
+| OpenCode | `XDG_DATA_HOME/opencode`. The adapter expects the standard `opencode.db` filename. | [Database location](https://opencode.ai/docs/cli/providers/) |
+| OpenHands CLI | `OPENHANDS_CONVERSATIONS_DIR` points directly to conversations. Otherwise use `OPENHANDS_PERSISTENCE_DIR/conversations`. | [CLI locations](https://github.com/OpenHands/OpenHands-CLI/blob/1.16.0/openhands_cli/locations.py#L4-L22) |
+| Pi | `PI_CODING_AGENT_SESSION_DIR` points directly to session files. Otherwise use `PI_CODING_AGENT_DIR/sessions`. | [Environment variables](https://github.com/earendil-works/pi/blob/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/docs/environment-variables.md#L81-L82) |
+| Plandex | `PLANDEX_BASE_DIR` selects the self-hosted store layout. Use a trusted offline copy. | [Self-hosted storage](https://github.com/plandex-ai/plandex/blob/e2d772072efadbe41d2946d97d79be55532dbab5/docs/docs/hosting/self-hosting/advanced-self-hosting.md#L63-L73) |
+| Qwen Code | `QWEN_RUNTIME_DIR`, then `QWEN_HOME`, for the root of `projects/`. | [Runtime and global homes](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/config/storage.ts#L165-L203), [project directory](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/config/storage.ts#L615-L623) |
 
 ## Qualification ledger
 
@@ -191,7 +230,7 @@ A Codex source path is the Codex home (`~/.codex/` by default). The adapter read
 rollout JSONL from `<home>/sessions/`, which must exist, and from
 `<home>/archived_sessions/` when that directory exists, plus the optional
 `<home>/state_5.sqlite` subagent graph. Passing `sessions/` or `archived_sessions/`
-itself as a source is rejected, and `CODEX_HOME` is not consulted. At the qualified
+itself as a source is rejected. At the qualified
 Codex commit (`fcff6f6`), archiving moves the rollout files of a thread and of its
 archived descendant threads from the dated `sessions/YYYY/MM/DD/` tree to a flat
 `archived_sessions/` directory, and unarchiving moves them back; Codex's own rollout
@@ -320,8 +359,8 @@ The internal formats can change without notice, and local events are not billing
 
 ## Continue CLI
 
-Continue CLI reads session JSON files from `~/.continue/sessions/`. A custom
-`CONTINUE_GLOBAL_DIR` must be passed with `--source`. The adapter was qualified against
+Continue CLI reads session JSON files from `sessions/` under its selected home.
+The adapter was qualified against
 the current session format used by Continue CLI, rechecked in December 2026. It extracts visible
 user turns, assistant model labels, per-response token usage when present, the
 cumulative session token snapshot, and function-call names while discarding titles,
@@ -365,10 +404,10 @@ The SQLite schema is internal and can change without notice.
 
 ## Claude Code
 
-Claude Code reads sessions from `~/.claude/projects/<project>/<session-id>.jsonl` and
+Claude Code reads sessions from `projects/<project>/<session-id>.jsonl` under each
+selected home, and
 subagent transcripts from `<session-id>/subagents/**/agent-<id>.jsonl` or legacy
-`<project>/agent-<id>.jsonl` files. A custom `CLAUDE_CONFIG_DIR` must be passed with
-`--source`. It extracts turns, models, token usage, tool names, and compaction
+`<project>/agent-<id>.jsonl` files. It extracts turns, models, token usage, tool names, and compaction
 timestamps while discarding prompts, responses, tool inputs/results, paths, branches,
 and arbitrary metadata. Streaming fragments are deduplicated by request or message
 identifier. A resumed or forked session copies earlier responses into its new
@@ -573,8 +612,9 @@ Kilo Code reports uncached input, cache reads, cache writes, visible output, and
 reasoning separately. Normalized input and output totals include their respective
 components. The adapter does not read the legacy IDE extension's task files, cloud-only
 sessions, `session_message` queue records, child-session relationships, context-window
-sizes, costs, snapshots, or provider-reported generation metrics. `KILO_DB` can select
-a non-default database, which must be passed explicitly with `--source`. Kilo Code's
+sizes, costs, snapshots, or provider-reported generation metrics. To collect an offline
+copy of a database selected through `KILO_DB`, name the copy `kilo.db` and pass its
+directory with `--source`. Kilo Code's
 SQLite schema can change without notice, and its local token events are not billing
 data.
 
@@ -590,8 +630,8 @@ same session file.
 
 Pi reports uncached input, cache reads, cache writes, output, and optional reasoning
 tokens. Normalized input includes all three input components; reasoning is retained as
-a subset of output rather than added twice. This adapter does not collect custom
-session directories automatically, context-window sizes, costs, branch relationships,
+a subset of output rather than added twice. This adapter does not collect context-window
+sizes, costs, branch relationships,
 or provider-reported durations. Pi's JSONL schema can change without notice, and its
 local token events are not billing data.
 
@@ -626,8 +666,7 @@ are not billing records.
 ## Qwen Code
 
 Qwen Code reads active session transcripts from
-`~/.qwen/projects/<project-id>/chats/<session-id>.jsonl`. A custom `QWEN_HOME` must
-be passed with `--source`. It
+`projects/<project-id>/chats/<session-id>.jsonl` under the selected home. It
 follows the latest `uuid`/`parentUuid` branch so turns abandoned by rewind are not
 counted, and extracts user turns, assistant model calls, token usage, context-window
 sizes, function-call names, and chat-compression timestamps. Prompts, responses,

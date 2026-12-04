@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 from cli_consumption.adapters._shared import (
     ProviderFileTypeError,
     ProviderInputBudget,
+    glob_provider_files,
     provider_file_present,
     read_bounded_bytes,
 )
@@ -52,6 +54,15 @@ class OpenHandsAdapter:
 
     name = "openhands"
 
+    @staticmethod
+    def _conversation_paths(home: Path) -> Iterable[Path]:
+        conversations = home / "conversations"
+        if not conversations.is_dir():
+            raise ValueError(
+                f"Missing OpenHands conversations directory: {conversations}"
+            )
+        return conversations.iterdir()
+
     def collect(
         self,
         sources: list[tuple[str, Path]],
@@ -61,12 +72,7 @@ class OpenHandsAdapter:
         selected: dict[str, _Conversation] = {}
         duplicates = malformed = 0
         for machine, home in sources:
-            conversations = home / "conversations"
-            if not conversations.is_dir():
-                raise ValueError(
-                    f"Missing OpenHands conversations directory: {conversations}"
-                )
-            for path in budget.sorted_paths(conversations.iterdir()):
+            for path in budget.sorted_paths(self._conversation_paths(home)):
                 if not path.is_dir():
                     continue
                 candidate, invalid = _read_conversation(path, machine, budget)
@@ -304,6 +310,16 @@ class OpenHandsAdapter:
                 "content_hash": source.digest,
                 **totals,
             }
+        )
+
+
+class OpenHandsConversationDirectoryAdapter(OpenHandsAdapter):
+    """Read conversations directly in the directory selected by OpenHands."""
+
+    @staticmethod
+    def _conversation_paths(home: Path) -> Iterable[Path]:
+        return (
+            state.parent for state in glob_provider_files(home, "*/base_state.json")
         )
 
 

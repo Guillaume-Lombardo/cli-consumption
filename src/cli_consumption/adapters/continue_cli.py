@@ -15,16 +15,17 @@ from cli_consumption.adapters._incremental import (
     charge_candidates,
     iter_source_batches,
 )
+from cli_consumption.adapters._session_files import collect_session_files
 from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
 from cli_consumption.adapters._shared import (
-    SAFE_BASIC_LABEL as SAFE_LABEL,
-)
-from cli_consumption.adapters._shared import (
-    ProviderFileTypeError,
+    MAX_PROVIDER_JSON_BYTES,
     ProviderInputBudget,
     read_bounded_bytes,
+)
+from cli_consumption.adapters._shared import (
+    SAFE_BASIC_LABEL as SAFE_LABEL,
 )
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
@@ -39,7 +40,6 @@ from cli_consumption.adapters._shared import (
     mapping as _mapping,
 )
 from cli_consumption.adapters.base import CollectionBatch
-from cli_consumption.copy_rank import prefer_candidate
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -114,40 +114,19 @@ class ContinueAdapter:
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
-        selected: dict[str, _Session] = {}
-        duplicates = malformed = 0
-        for machine, path in candidates:
-            if path.name == "sessions.json":
-                continue
-            try:
-                candidate, invalid = _read_session(path, machine, budget)
-            except ProviderFileTypeError:
-                malformed += 1
-                continue
-            malformed += invalid
-            if candidate is None:
-                continue
-            previous = selected.get(candidate.external_id)
-            if previous is None:
-                selected[candidate.external_id] = candidate
-                continue
-            duplicates += 1
-            if prefer_candidate(
-                candidate,
-                previous,
-                lambda snapshot, value: self._normalize(snapshot, value, mappings),
-                self.name,
-            ):
-                selected[candidate.external_id] = candidate
-
-        snapshot = Snapshot(
-            provider=self.name,
-            duplicate_conversations=duplicates,
-            malformed_records=malformed,
+        return collect_session_files(
+            self.name,
+            (
+                (machine, path)
+                for machine, path in candidates
+                if path.name != "sessions.json"
+            ),
+            mappings,
+            budget,
+            MAX_PROVIDER_JSON_BYTES,
+            _read_session,
+            self._normalize,
         )
-        for session in sorted(selected.values(), key=lambda value: value.external_id):
-            self._normalize(snapshot, session, mappings)
-        return snapshot
 
     def _normalize(
         self,

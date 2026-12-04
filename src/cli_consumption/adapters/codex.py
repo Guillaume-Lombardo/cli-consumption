@@ -7,12 +7,13 @@ import os
 import re
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from cli_consumption import models
 from cli_consumption.adapters._codex_zstd import (
@@ -27,6 +28,7 @@ from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
 from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSONL_BYTES,
     ProviderFileDisappearedError,
     ProviderFileTypeError,
     ProviderInputBudget,
@@ -36,6 +38,11 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.copy_rank import snapshot_copy_rank
+from cli_consumption.file_parse_cache import (
+    ACTIVE_FILE_CACHE,
+    ACTIVE_NORMALIZATION_VERSION,
+    FileProbe,
+)
 from cli_consumption.models import (
     TOKEN_FIELDS,
     Snapshot,
@@ -261,18 +268,23 @@ _ROLLOUT_COLLECTIONS = (
 
 
 def _load_rollout(
-    path: Path, budget: ProviderInputBudget
+    path: Path,
+    budget: ProviderInputBudget,
+    observe_raw: Callable[[bytes], None] | None = None,
 ) -> tuple[list[dict[str, Any]], str, str, int]:
     digest = hashlib.sha256()
     events: list[dict[str, Any]] = []
     malformed = 0
     conversation_id = ""
-    read_lines = (
-        iter_rollout_zstd_lines
-        if path.name.endswith(COMPRESSED_ROLLOUT_SUFFIX)
-        else iter_bounded_jsonl_bytes
-    )
-    for raw_line in read_lines(path, budget):
+    if path.name.endswith(COMPRESSED_ROLLOUT_SUFFIX):
+        lines = (
+            iter_rollout_zstd_lines(path, budget, observe_raw)
+            if observe_raw is not None
+            else iter_rollout_zstd_lines(path, budget)
+        )
+    else:
+        lines = iter_bounded_jsonl_bytes(path, budget)
+    for raw_line in lines:
         digest.update(raw_line)
         try:
             event = json.loads(raw_line)
@@ -295,14 +307,27 @@ def _load_rollout(
     return events, content_hash, conversation_id or f"content-{content_hash}", malformed
 
 
+@dataclass(slots=True)
+class _LoadedRollout:
+    conversation_id: str
+    rank: tuple[int, str]
+    malformed: int
+    events: list[dict[str, Any]] | None = None
+    records: Snapshot | None = None
+    probe: FileProbe | None = None
+    path: Path | None = None
+    raw_digest: str = ""
+    read_cost: int = 0
+
+
 def _load_candidate(
     candidate: _RolloutCandidate,
-    budget: ProviderInputBudget,
     plain_reads: set[_ListedCopies],
-) -> tuple[list[dict[str, Any]], str, str, int] | None:
+    load: Callable[[Path], _LoadedRollout],
+) -> _LoadedRollout | None:
     path = candidate.path
     try:
-        return _load_rollout(path, budget)
+        return load(path)
     except (FileNotFoundError, ProviderFileDisappearedError):
         copies = candidate.listed_copies
         # The listed plain candidate precedes its compressed sibling.
@@ -311,7 +336,7 @@ def _load_candidate(
         ):
             return None
         try:
-            return _load_rollout(_rollout_sibling(path), budget)
+            return load(_rollout_sibling(path))
         except FileNotFoundError:
             raise FileNotFoundError("provider_rollout_read_failed") from None
 
@@ -471,7 +496,16 @@ class CodexAdapter:
             if charge_candidates:
                 budget.item()
             try:
-                rollout = _load_candidate(candidate, budget, plain_reads)
+                rollout = _load_candidate(
+                    candidate,
+                    plain_reads,
+                    partial(
+                        self._load_file,
+                        machine=machine,
+                        mappings=mappings,
+                        budget=budget,
+                    ),
+                )
             except (InvalidCompressedRollout, ProviderFileTypeError):
                 malformed += 1
                 continue
@@ -480,23 +514,42 @@ class CodexAdapter:
             copies = candidate.listed_copies
             if copies is not None and candidate.path.name.endswith(".jsonl"):
                 plain_reads.add(copies)
-            events, content_hash, conversation_id, invalid = rollout
-            del rollout
-            malformed += invalid
-            rank = (len(events), content_hash)
+            conversation_id, rank = rollout.conversation_id, rollout.rank
+            malformed += rollout.malformed
             previous = selected.get(conversation_id)
             previous_size = 0
             if previous is not None:
                 duplicates += 1
                 if rank[0] < previous[0][0]:
-                    del events
                     continue
                 previous_size = sum(
                     len(getattr(previous[1], name)) for name in _ROLLOUT_COLLECTIONS
                 )
-            records = Snapshot(provider=self.name)
-            self._read_rollout(records, machine, events, rank, mappings)
-            del events
+            records = rollout.records
+            if records is None:
+                records = Snapshot(provider=self.name)
+                self._read_rollout(
+                    records,
+                    machine,
+                    cast(list[dict[str, Any]], rollout.events),
+                    rank,
+                    mappings,
+                )
+                rollout.events = None
+                cache = ACTIVE_FILE_CACHE.get()
+                if (
+                    cache is not None
+                    and rollout.probe is not None
+                    and rollout.path is not None
+                ):
+                    cache.remember(
+                        rollout.probe,
+                        rollout.path,
+                        rollout.raw_digest,
+                        rollout.read_cost,
+                        records,
+                        read_malformed=rollout.malformed,
+                    )
             if previous is not None and snapshot_copy_rank(
                 records
             ) <= snapshot_copy_rank(previous[1]):
@@ -512,6 +565,46 @@ class CodexAdapter:
                     getattr(previous[1], name).clear()
             selected[conversation_id] = (rank, records)
         return [records for _, records in selected.values()], duplicates, malformed
+
+    def _load_file(
+        self,
+        path: Path,
+        machine: str,
+        mappings: list[tuple[str, str]],
+        budget: ProviderInputBudget,
+    ) -> _LoadedRollout:
+        cache = ACTIVE_FILE_CACHE.get()
+        probe = None
+        raw_digest = None
+        if cache is not None:
+            probe = cache.probe(
+                self.name, ACTIVE_NORMALIZATION_VERSION.get(), machine, path, mappings
+            )
+            hit = cache.lookup(probe, path, budget, MAX_PROVIDER_JSONL_BYTES)
+            if hit is not None:
+                record = hit.snapshot.conversations[0]
+                return _LoadedRollout(
+                    record["external_id"],
+                    (record["event_count"], record["content_hash"]),
+                    hit.read_malformed,
+                    records=hit.snapshot,
+                )
+            if path.name.endswith(COMPRESSED_ROLLOUT_SUFFIX):
+                raw_digest = hashlib.sha256()
+        before = budget.file_bytes
+        events, digest, conversation_id, malformed = _load_rollout(
+            path, budget, raw_digest.update if raw_digest is not None else None
+        )
+        return _LoadedRollout(
+            conversation_id,
+            (len(events), digest),
+            malformed,
+            events=events,
+            probe=probe,
+            path=path,
+            raw_digest=raw_digest.hexdigest() if raw_digest is not None else digest,
+            read_cost=budget.file_bytes - before,
+        )
 
     def _read_rollout(
         self,

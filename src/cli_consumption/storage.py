@@ -16,6 +16,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     Select,
     String,
     Text,
@@ -289,6 +290,21 @@ class DashboardLayout(Base):
     revision: Mapped[int] = mapped_column(BigInteger)
 
 
+class FileParseCache(Base):
+    """Disposable local normalization fragments, excluded from reporting tables."""
+
+    __tablename__ = "file_parse_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stamp: Mapped[str] = mapped_column(String(64))
+    digest: Mapped[str] = mapped_column(String(64))
+    read_bytes: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+FILE_CACHE_SALT_KEY = "salt"
+
+
 TABLES = {
     "conversations": Conversation,
     "turns": Turn,
@@ -310,6 +326,7 @@ SCHEMA_TABLES = {
     "subagent_scopes": SubagentScope,
     "sync_receipts": SyncReceipt,
     "dashboard_layouts": DashboardLayout,
+    "file_parse_cache": FileParseCache,
 }
 
 
@@ -321,12 +338,13 @@ class IngestionResult:
     skipped: int
 
 
-def normalize_database_url(value: str | Path) -> str:
+def normalize_database_url(value: str | Path, *, create_parent: bool = True) -> str:
     raw = str(value)
     if "://" in raw:
         return raw
     path = Path(raw).expanduser().resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if create_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{path}"
 
 
@@ -900,7 +918,11 @@ def validate_snapshot(snapshot: Snapshot) -> Snapshot:
         payload = SnapshotPayload.model_validate(snapshot.to_dict())
     except Exception as error:
         raise SnapshotValidationError() from error
+    return validate_snapshot_payload(payload)
 
+
+def validate_snapshot_payload(payload: SnapshotPayload) -> Snapshot:
+    """Validate relationships in a snapshot whose fields are already validated."""
     from cli_consumption.adapters.registry import resolve_adapter_spec
 
     if resolve_adapter_spec(payload.provider) is None:

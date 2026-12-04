@@ -240,10 +240,9 @@ incremental snapshots, including those sent by `sync` or saved by `snapshot crea
 Database snapshots transfer the version stored with each conversation, so an
 extracted legacy row cannot claim to have been reparsed.
 
-Current adapters use their usual metadata-only collection and do not have a
-persistent unchanged-file cache. Any future cache must key its entries by adapter
-normalization version as well as file identity. Recollect available sources to
-rebuild history. If a transcript has expired, its stored conversation and children
+The local file cache described below keys fragments by adapter normalization version
+and file identity. Recollect available sources to rebuild history. If a transcript
+has expired, its stored conversation and children
 remain available with the last known counters. The normalized data cannot recover
 Qwen's original token-counter composition or Claude's missing response keys reliably.
 
@@ -443,6 +442,23 @@ keeps its already collected snapshot. `--no-incremental` disables the switch and
 `--incremental` forces batches. Non-strict batches commit independently and rerun
 safely; strict mode stages every validated batch before opening the database. Output
 reports the trigger, a per-provider `batched` flag, and aggregate counters only.
+
+The local SQLite `collect` cache memoizes normalized file fragments before duplicate
+selection. A lookup uses a database-salted key over the provider, source-machine
+label, path, ordered project mappings, database revision, snapshot schema, and
+provider normalization version. Reuse requires the same device, inode, size,
+nanosecond modification and change times, and a matching full digest of the bytes.
+The safe shared reader checks the file type and descriptor identity. Operational
+limits use the original parse's read cost, including decompression, and the original
+malformed counters are replayed. Cache hits go through regular ranking, validation,
+and SQL ingestion. An unsupported, missing, oversized, or invalid fragment is
+parsed normally. Fragment writes are best effort and follow successful collection.
+
+The cache is internal to local SQLite collection and limited to 50,000 entries
+and 128 MiB of compressed fragments. A fragment can contain at most 64 MiB of
+uncompressed metadata and 8 MiB compressed. Codex subagent SQLite state is read
+normally. Claude Code subagent replay processing still reads all relevant
+transcripts because it depends on message identifiers that are discarded.
 
 In one collection, a Claude Code session transcript interacts with other transcripts
 only through its selection key, its session ID. A subagent transcript interacts

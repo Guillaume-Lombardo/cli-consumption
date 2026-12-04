@@ -5,6 +5,7 @@ import json
 import math
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,8 +16,8 @@ from cli_consumption.adapters._shared import (
     ProviderFileTypeError,
     ProviderInputBudget,
     ensure_provider_sqlite_fields,
+    glob_provider_files,
     open_provider_sqlite,
-    provider_file_present,
 )
 from cli_consumption.adapters._shared import (
     add_tokens as _add_tokens,
@@ -46,6 +47,8 @@ from cli_consumption.models import Snapshot, empty_tokens
 _ESCAPED_MESSAGE_ID = re.compile(r"msg_(?:[A-Za-z0-9_.:/+-]|%[0-9A-Fa-f]{2})+")
 _TOKEN_KEYS = ("input", "output", "reasoning", "total")
 _CACHE_TOKEN_KEYS = ("read", "write")
+DATABASE_MARKERS = ("opencode.db", "opencode-?*.db")
+_USAGE_EVENT_TYPE = "session.usage.recorded.1"
 
 
 @dataclass(slots=True)
@@ -76,18 +79,43 @@ class _Conversation:
     created_at: datetime | None
     updated_at: datetime | None
     messages: list[_Message]
+    event_usage: list[tuple[datetime | None, dict[str, int]]]
     digest: str
     version_two: bool
 
     @property
     def event_count(self) -> int:
-        return len(self.messages)
+        return len(self.messages) + len(self.event_usage)
+
+
+def _databases(home: Path) -> Iterator[Path]:
+    for marker in DATABASE_MARKERS:
+        yield from glob_provider_files(home, marker)
+
+
+def validate_database_override(path: Path) -> None:
+    """Check that the configured file is a readable OpenCode SQLite store."""
+    with open_provider_sqlite(path, ProviderInputBudget()) as connection:
+        connection.row_factory = sqlite3.Row
+        if not any(
+            {"id", "time_created", "time_updated"} <= _columns(connection, table)
+            for table in ("session_v2", "session")
+        ):
+            raise UnsupportedProviderFormat("Unsupported OpenCode database schema")
 
 
 class OpenCodeAdapter:
     """Read metadata from OpenCode 1.x and 2.x SQLite stores."""
 
     name = "opencode"
+
+    def _source_databases(
+        self, source: Path, budget: ProviderInputBudget
+    ) -> list[Path]:
+        databases = budget.sorted_paths(_databases(source))
+        if not databases:
+            raise ValueError("Missing OpenCode database")
+        return databases
 
     def collect(
         self,
@@ -98,15 +126,25 @@ class OpenCodeAdapter:
         mappings = project_mappings or []
         selected: dict[str, _Conversation] = {}
         duplicates = malformed = 0
-        for machine, home in sources:
-            database = budget.candidate(home / "opencode.db")
-            if not provider_file_present(database):
-                raise ValueError(f"Missing OpenCode database: {database}")
+        read_error: OSError | ValueError | None = None
+        readable = False
+        databases = (
+            (machine, database)
+            for machine, source in sources
+            for database in self._source_databases(source, budget)
+        )
+        for machine, database in databases:
             try:
                 conversations, invalid = _read_database(database, machine, budget)
             except ProviderFileTypeError:
                 malformed += 1
                 continue
+            except (OSError, ValueError) as error:
+                # Another channel may still contain readable sessions.
+                read_error = read_error or error
+                malformed += 1
+                continue
+            readable = True
             malformed += invalid
             for candidate in conversations:
                 previous = selected.get(candidate.external_id)
@@ -121,6 +159,9 @@ class OpenCodeAdapter:
                     self.name,
                 ):
                     selected[candidate.external_id] = candidate
+
+        if not readable and read_error is not None:
+            raise read_error
 
         snapshot = Snapshot(
             provider=self.name,
@@ -257,6 +298,13 @@ class OpenCodeAdapter:
         if active is not None:
             _finish_turn(turns[active], ended_at or source.updated_at)
 
+        for timestamp, tokens in source.event_usage:
+            # Title and generate have no projected message, model or turn reference.
+            calls.append((None, timestamp, "unknown", tokens))
+            timestamps.append(timestamp)
+            if timestamp is not None and (ended_at is None or timestamp > ended_at):
+                ended_at = timestamp
+
         totals = empty_tokens()
         models: set[str] = set()
         for sequence, (turn_key, timestamp, model, tokens) in enumerate(calls, 1):
@@ -352,6 +400,15 @@ class OpenCodeAdapter:
         )
 
 
+class OpenCodeDatabaseAdapter(OpenCodeAdapter):
+    """Use a single configured database file, regardless of its filename."""
+
+    def _source_databases(
+        self, source: Path, budget: ProviderInputBudget
+    ) -> list[Path]:
+        return [budget.candidate(source)]
+
+
 def _read_database(
     path: Path, machine: str, budget: ProviderInputBudget
 ) -> tuple[list[_Conversation], int]:
@@ -405,6 +462,14 @@ def _read_sessions(
         raise UnsupportedProviderFormat(unsupported)
 
     version_two = table == "session_v2"
+    usage_events = version_two and {
+        "id",
+        "aggregate_id",
+        "seq",
+        "created",
+        "type",
+        "data",
+    } <= _columns(connection, "event")
     message_columns = _columns(connection, "message")
     part_columns = set() if version_two else _columns(connection, "part")
     required_message = {"id", "session_id", "time_created", "time_updated", "data"}
@@ -487,6 +552,12 @@ def _read_sessions(
                 _recover_v1_compaction_usage(
                     connection, row["id"], budget, digest, messages
                 )
+        event_usage = []
+        if usage_events:
+            event_usage, invalid_events = _read_event_usage(
+                connection, row["id"], budget, digest
+            )
+            invalid += invalid_events
         malformed += invalid
         conversations.append(
             _Conversation(
@@ -498,11 +569,51 @@ def _read_sessions(
                 created_at=created_at,
                 updated_at=_timestamp(row["time_updated"]),
                 messages=messages,
+                event_usage=event_usage,
                 digest=digest.hexdigest(),
                 version_two=version_two,
             )
         )
     return conversations, malformed
+
+
+def _read_event_usage(
+    connection: sqlite3.Connection,
+    session_id: object,
+    budget: ProviderInputBudget,
+    digest: Any,
+) -> tuple[list[tuple[datetime | None, dict[str, int]]], int]:
+    rows = budget.rows(
+        connection.execute(
+            "SELECT CASE WHEN typeof(created) = 'integer' THEN created END AS created, "
+            "CASE WHEN length(CAST(data AS BLOB)) <= ? "
+            "THEN CAST(data AS BLOB) END AS data FROM event "
+            "WHERE aggregate_id = ? AND type = ? ORDER BY seq, id",
+            (MAX_PROVIDER_SQLITE_FIELD_BYTES, session_id, _USAGE_EVENT_TYPE),
+        )
+    )
+    usage = []
+    malformed = 0
+    for row in rows:
+        data = _json_object(budget.json_field(row["data"]))
+        if data is None or data.get("sessionID") != session_id:
+            malformed += 1
+            continue
+        # Compaction already has its own message and recovery path.
+        if data.get("source") not in ("title", "generate"):
+            continue
+        tokens = _mapping(data.get("tokens"))
+        if not _has_numeric_token_counter(tokens):
+            malformed += 1
+            continue
+        created = row["created"]
+        timestamp = (
+            _timestamp(created) if type(created) is int and created > 0 else None
+        )
+        normalized = _usage(tokens)
+        digest.update(repr((_iso(timestamp), normalized)).encode())
+        usage.append((timestamp, normalized))
+    return usage, malformed
 
 
 def _recover_v1_compaction_usage(

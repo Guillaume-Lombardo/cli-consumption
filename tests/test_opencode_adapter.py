@@ -3,18 +3,22 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 from storage_helpers import read_table
+from typer.testing import CliRunner
 
+from cli_consumption.adapters import _shared
 from cli_consumption.adapters._shared import (
     MAX_PROVIDER_SQLITE_FIELD_BYTES,
     ProviderDataLimitError,
 )
 from cli_consumption.adapters.opencode import OpenCodeAdapter, _timestamp
 from cli_consumption.adapters.registry import diagnose_provider, resolve_adapter_spec
+from cli_consumption.cli import app
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.exporting import export_csv
 from cli_consumption.storage import (
@@ -390,7 +394,15 @@ def v2_database(home: Path) -> Path:
                 data TEXT NOT NULL,
                 PRIMARY KEY (message_id, ordinal)
             );
-            CREATE TABLE event (type TEXT NOT NULL, data TEXT NOT NULL);
+            CREATE TABLE event (
+                id TEXT PRIMARY KEY,
+                aggregate_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                created INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                data TEXT NOT NULL,
+                UNIQUE (aggregate_id, seq)
+            );
             """
         )
         assistant = json.loads(
@@ -428,12 +440,192 @@ def v2_database(home: Path) -> Path:
             "UPDATE session_message SET data = ? WHERE id = 'msg_compaction'",
             (json.dumps({"status": "completed", "summary": CANARY, "tokens": usage}),),
         )
-        connection.execute(
-            "INSERT INTO event VALUES ('session.usage.recorded.1', ?)",
-            (json.dumps({"source": "compaction", "tokens": usage, "extra": CANARY}),),
-        )
+        _usage_event(connection, 1, "compaction", usage)
     connection.close()
     return path
+
+
+def _usage_event(
+    connection: sqlite3.Connection,
+    sequence: int,
+    source: str,
+    tokens: dict[str, Any],
+    *,
+    session: str = "ses_test",
+) -> None:
+    data = {
+        "sessionID": session,
+        "source": source,
+        "tokens": tokens,
+        "cost": 123.45,
+        "extra": CANARY,
+        "model": {"id": CANARY},
+    }
+    connection.execute(
+        "INSERT INTO event VALUES (?, ?, ?, ?, 'session.usage.recorded.1', ?)",
+        (
+            f"event_{sequence}",
+            session,
+            sequence,
+            1_777_114_820_000 + sequence,
+            json.dumps(data),
+        ),
+    )
+
+
+@pytest.mark.parametrize("with_messages", [False, True])
+def test_v2_counts_title_and_generate_without_recounting_compaction(
+    tmp_path: Path, with_messages: bool
+) -> None:
+    path = v2_database(tmp_path)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        if not with_messages:
+            connection.execute("DELETE FROM session_message")
+        # Two distinct operations may report identical usage.
+        tokens = {
+            "input": 7,
+            "output": 3,
+            "reasoning": 1,
+            "cache": {"read": 2, "write": 3},
+        }
+        _usage_event(connection, 2, "title", tokens)
+        _usage_event(connection, 3, "generate", tokens)
+        _usage_event(connection, 4, "generate", tokens, session="ses_unrelated")
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    conversation = snapshot.conversations[0]
+    assert conversation["total_tokens"] == (188 if with_messages else 0) + 32
+    assert conversation["model_calls"] == (3 if with_messages else 0) + 2
+    assert conversation["ended_at"] == "2026-04-25T11:00:20.003000+00:00"
+    assert snapshot.malformed_records == 0
+    for call in snapshot.model_calls[-2:]:
+        assert call["model"] == "unknown"
+        assert call["turn_id"] is None
+        assert call["input_tokens"] == 12
+        assert call["output_tokens"] == 4
+    if with_messages:
+        assert snapshot.turns[0]["total_tokens"] == 185
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_v2_ignores_invalid_and_unrelated_usage_events(tmp_path: Path) -> None:
+    path = v2_database(tmp_path)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        _usage_event(
+            connection, 2, "title", {"input": True, "output": -1, "reasoning": "3"}
+        )
+        _usage_event(connection, 3, "generate", {"input": 25}, session="ses_unrelated")
+        connection.execute("UPDATE event SET aggregate_id = 'ses_test' WHERE seq = 3")
+        _usage_event(connection, 4, CANARY, {"input": 25})
+        _usage_event(connection, 5, "title", {"input": 25})
+        connection.execute("UPDATE event SET data = ? WHERE seq = 5", (b"\xff",))
+        _usage_event(connection, 6, "generate", {"input": 25})
+        connection.execute(
+            "UPDATE event SET type = 'session.usage.recorded.99' WHERE seq = 6"
+        )
+        _usage_event(connection, 7, "generate", {"input": 0})
+        connection.execute("UPDATE event SET created = 0 WHERE seq = 7")
+        _usage_event(connection, 8, "title", {"input": 25})
+        connection.execute(
+            "UPDATE event SET data = zeroblob(?) WHERE seq = 8",
+            (MAX_PROVIDER_SQLITE_FIELD_BYTES + 1,),
+        )
+        _usage_event(connection, 9, "title", {"input": 1})
+        connection.execute(
+            "UPDATE event SET created = CAST(x'FF' AS TEXT) WHERE seq = 9"
+        )
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert snapshot.malformed_records == 4
+    assert snapshot.conversations[0]["total_tokens"] == 189
+    assert snapshot.conversations[0]["model_calls"] == 5
+    assert [call["timestamp"] for call in snapshot.model_calls[-2:]] == [None, None]
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+def test_channel_copies_keep_the_complete_conversation_and_stable_id(
+    tmp_path: Path,
+) -> None:
+    stable = v2_database(tmp_path)
+    beta = v2_database(tmp_path / "copy").rename(tmp_path / "opencode-beta.db")
+    with closing(sqlite3.connect(beta)) as connection, connection:
+        _usage_event(connection, 2, "title", {"input": 9})
+    adapter = OpenCodeAdapter()
+    snapshot = adapter.collect([("machine", tmp_path)])
+    assert snapshot.duplicate_conversations == 1
+    assert [row["id"] for row in snapshot.conversations] == ["opencode:ses_test"]
+    assert snapshot.conversations[0]["total_tokens"] == 197
+    stable.unlink()
+    only_channel = adapter.collect([("machine", tmp_path)])
+    assert only_channel.conversations == snapshot.conversations
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "compatible"
+
+
+@pytest.mark.parametrize("failure", ["corrupt", "unsupported", "access"])
+def test_bad_channel_preserves_readable_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    stable = v2_database(tmp_path)
+    channel = tmp_path / "opencode-preview.db"
+    if failure == "unsupported":
+        with closing(sqlite3.connect(channel)) as connection, connection:
+            connection.execute("CREATE TABLE session (id TEXT PRIMARY KEY)")
+    else:
+        channel.write_text(CANARY)
+    if failure == "access":
+        open_descriptor = _shared._open_provider_descriptor
+
+        def open_readable_candidates(path: Path) -> int:
+            if path == channel:
+                raise PermissionError(CANARY)
+            return open_descriptor(path)
+
+        monkeypatch.setattr(
+            _shared, "_open_provider_descriptor", open_readable_candidates
+        )
+
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert snapshot.conversations[0]["total_tokens"] == 188
+    assert snapshot.malformed_records == 1
+    assert CANARY not in json.dumps(snapshot.to_dict())
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert diagnose_provider(spec, tmp_path).status == "degraded"
+    stable.unlink()
+    expected = "unsupported-schema" if failure == "unsupported" else "degraded"
+    assert diagnose_provider(spec, tmp_path).status == expected
+
+
+def test_opencode_collection_converges_with_and_without_file_cache(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "provider"
+    path = v2_database(home)
+    args = ["collect", "--provider", "opencode", "--source", f"machine={home}"]
+    regular = tmp_path / "regular.sqlite"
+    full = tmp_path / "full.sqlite"
+    runner = CliRunner()
+    initial = runner.invoke(app, [*args, "--database", str(regular)])
+    assert initial.exit_code == 0, initial.output
+    with closing(sqlite3.connect(path)) as connection, connection:
+        _usage_event(connection, 2, "generate", {"input": 12})
+    for database_path, flags in ((regular, []), (regular, []), (full, ["--full"])):
+        result = runner.invoke(app, [*args, "--database", str(database_path), *flags])
+        assert result.exit_code == 0, result.output
+
+    regular_engine = create_database_engine(regular)
+    full_engine = create_database_engine(full)
+    try:
+        conversations = read_table(regular_engine, "conversations")
+        assert conversations[0]["total_tokens"] == 200
+        assert conversations[0]["normalization_version"] == 2
+        for table in ("conversations", "turns", "model_calls"):
+            assert read_table(regular_engine, table) == read_table(full_engine, table)
+    finally:
+        regular_engine.dispose()
+        full_engine.dispose()
 
 
 def test_collects_legacy_projection_usage_tools_turns_and_compactions(
@@ -974,7 +1166,10 @@ def test_privacy_canary_is_absent_from_storage_and_exports(
     tmp_path: Path, build: Callable[[Path], Path]
 ) -> None:
     home = tmp_path / "opencode"
-    build(home)
+    path = build(home)
+    if build is v2_database:
+        with closing(sqlite3.connect(path)) as connection, connection:
+            _usage_event(connection, 2, "generate", {"input": 12})
     snapshot = OpenCodeAdapter().collect([("machine", home)])
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:

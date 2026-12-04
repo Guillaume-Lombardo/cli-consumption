@@ -23,6 +23,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Copilot CLI collection restores linked journal archives under one session ID
   and excludes replayed activity from usage totals.
+- Count OpenCode title and generate usage recorded in SQLite events. Discover
+  channel databases and honor `OPENCODE_DB` during local discovery.
 
 - Discover relocated provider stores from documented directory environment
   variables. Report unavailable overrides without exposing paths or interrupting

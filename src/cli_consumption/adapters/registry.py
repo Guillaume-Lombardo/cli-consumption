@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,11 @@ from cli_consumption.adapters._incremental import (
     MAX_INCREMENTAL_BATCHES,
     is_batchable_limit,
 )
-from cli_consumption.adapters._shared import ProviderDataLimitError, glob_provider_files
+from cli_consumption.adapters._shared import (
+    ProviderDataLimitError,
+    ProviderFileTypeError,
+    glob_provider_files,
+)
 from cli_consumption.adapters.aider import AiderAdapter
 from cli_consumption.adapters.amazon_q import AmazonQAdapter
 from cli_consumption.adapters.amp import AmpAdapter
@@ -33,7 +38,14 @@ from cli_consumption.adapters.grok import GrokAdapter
 from cli_consumption.adapters.kilo import KiloAdapter
 from cli_consumption.adapters.kimi import KimiAdapter
 from cli_consumption.adapters.mistral_vibe import MistralVibeAdapter
-from cli_consumption.adapters.opencode import OpenCodeAdapter
+from cli_consumption.adapters.opencode import (
+    DATABASE_MARKERS as OPENCODE_DATABASE_MARKERS,
+)
+from cli_consumption.adapters.opencode import (
+    OpenCodeAdapter,
+    OpenCodeDatabaseAdapter,
+    validate_database_override,
+)
 from cli_consumption.adapters.openhands import (
     OpenHandsAdapter,
     OpenHandsConversationDirectoryAdapter,
@@ -143,6 +155,7 @@ class ProviderDiagnostic:
 
 PROVIDER_HOME_UNAVAILABLE = "provider_home_unavailable"
 _CLAUDE_HOME = HomeOverride("CLAUDE_CONFIG_DIR", comma_separated=True)
+_OPENCODE_HOME = HomeOverride("XDG_DATA_HOME", "opencode")
 _QUALIFIED_ON = "2026-12-03"
 
 
@@ -486,16 +499,18 @@ ADAPTER_SPECS = (
         "opencode",
         OpenCodeAdapter,
         ".local/share/opencode",
-        ("opencode.db",),
-        documented_source="~/.local/share/opencode/opencode.db",
-        home_overrides=(HomeOverride("XDG_DATA_HOME", "opencode"),),
+        OPENCODE_DATABASE_MARKERS,
+        documented_source="~/.local/share/opencode/",
+        home_overrides=(_OPENCODE_HOME,),
         token_semantics="additive",
+        normalization_version=2,
         qualification=_qualification(
             "opencode",
             "CLI 2.4.4 session_v2 and CLI 1.18.23 tables",
-            "SQLite session plus current message/part or projection records",
+            "SQLite sessions with message/part, projection, and usage-event records",
             "https://github.com/anomalyco/opencode/tree/v2.4.4",
-            "No pre-v2 JSON, event-only usage, context windows, or costs.",
+            "No pre-v2 JSON, context windows, or costs. "
+            "Event-only usage has no model or turn.",
         ),
     ),
     AdapterSpec(
@@ -630,6 +645,11 @@ def detect_local_sources(
     spec: AdapterSpec, *, for_collection: bool = False
 ) -> LocalSources:
     """Detect stores while keeping environment values and path errors private."""
+    if spec.adapter_type is OpenCodeAdapter:
+        value = os.environ.get("OPENCODE_DB")
+        if value is not None:
+            return _detect_opencode_database(spec, value)
+
     # Canonical identity deduplicates aliases. Keep the original leaf for stores
     # whose adapter distinguishes layouts by directory name.
     paths: dict[tuple[Path, tuple[str, ...]], Path] = {}
@@ -671,6 +691,34 @@ def detect_local_sources(
             except (OSError, RuntimeError, ValueError):
                 continue
     return LocalSources(tuple(paths.values()), home_unavailable, adapter_type)
+
+
+def _detect_opencode_database(spec: AdapterSpec, value: str) -> LocalSources:
+    if not value.strip() or value == ":memory:":
+        return LocalSources((), home_unavailable=True)
+    try:
+        path = Path(value)
+        if not path.is_absolute():
+            candidates = _override_values(_OPENCODE_HOME)
+            home = (
+                _override_path(candidates[0], _OPENCODE_HOME.suffix)
+                if candidates
+                else Path.home() / spec.default_home
+            )
+            if home is None:
+                return LocalSources((), home_unavailable=True)
+            path = home / path
+        path = Path(os.path.abspath(path))
+        # Keep the database leaf unresolved so the shared reader can reject links.
+        validate_database_override(path)
+    except ProviderFileTypeError:
+        return LocalSources((), home_unavailable=True)
+    except ProviderDataLimitError:
+        # Collection applies the same limits and error codes to every source.
+        return LocalSources((path,), adapter_type=OpenCodeDatabaseAdapter)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        return LocalSources((), home_unavailable=True)
+    return LocalSources((path,), adapter_type=OpenCodeDatabaseAdapter)
 
 
 def has_provider_data(

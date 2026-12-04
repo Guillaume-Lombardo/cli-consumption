@@ -33,7 +33,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.adapters.registry import ADAPTER_SPECS, resolve_adapter_spec
 from cli_consumption.dashboard import share_safe_labels
-from cli_consumption.pricing import CallTokens, PriceTable, bundled_pricing
+from cli_consumption.pricing import PriceTable, bundled_pricing, estimate_stored_call
 from cli_consumption.reporting import (
     DATE_VALUE,
     ExportWindow,
@@ -50,7 +50,6 @@ REPORT_SCHEMA = "cli-consumption/usage-report"
 REPORT_SCHEMA_VERSION = 1
 BILLING_NOTICE = "Token counters are local usage metadata, not billing data."
 UNAVAILABLE = "unavailable"
-ADDITIVE = "additive"
 COST_QUANTUM = Decimal("0.000001")
 UNTIMED_SEMANTICS = ("conversation-aggregate", "context-snapshot")
 _TOKEN_COLUMNS = (
@@ -780,21 +779,7 @@ class _Aggregation:
 
     def _call_cost(self, row: Any, semantics: str) -> Decimal | None:
         """Price one call; only additive token counters measure per-call usage."""
-        if semantics != ADDITIVE:
-            return None
-        one_hour = row["cache_write_1h_input_tokens"]
-        tokens = CallTokens(
-            input=int(row["input_tokens"]),
-            cache_read=int(row["cached_input_tokens"]),
-            cache_write=int(row["cache_write_input_tokens"]),
-            uncached_input=int(row["uncached_input_tokens"]),
-            output=int(row["output_tokens"]),
-            reasoning=int(row["reasoning_output_tokens"]),
-            visible_output=int(row["visible_output_tokens"]),
-            unattributed=int(row["unattributed_tokens"]),
-            cache_write_1h=None if one_hour is None else int(one_hour),
-        )
-        return self.pricing.call_cost(row["model"], tokens)
+        return estimate_stored_call(self.pricing, semantics, row)
 
     # Helpers.
 

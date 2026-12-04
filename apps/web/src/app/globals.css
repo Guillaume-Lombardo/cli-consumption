@@ -827,6 +827,26 @@ th {
   text-transform: uppercase;
 }
 
+.cost-breakdown {
+  margin-top: 1.25rem;
+}
+.cost-breakdown-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: space-between;
+}
+.cost-breakdown-head h3 {
+  font-size: 0.95rem;
+  margin: 0;
+}
+.cost-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 0.35rem 0 0.6rem;
+}
+
 td button {
   min-height: 2rem;
   padding: 0.3rem 0.65rem;

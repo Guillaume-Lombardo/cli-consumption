@@ -8,10 +8,18 @@ import {
   type DashboardDatasetV1,
   type DashboardWidgetType,
 } from "@cli-consumption/contracts";
-import { formatDuration, formatPercent } from "@cli-consumption/ui";
+import {
+  costBasis,
+  costHelp,
+  formatConversationCost,
+  formatCostSummary,
+  formatDuration,
+  formatPercent,
+} from "@cli-consumption/ui";
 import {
   ActivityCatalog,
   Bars,
+  CostBreakdown,
   DashboardLayoutGrid,
   Metric,
   Section,
@@ -161,6 +169,8 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const metrics = calculations.metrics(slice);
   const calls = calculations.semanticTokenCalls(slice);
   const catalog = calculations.chartCatalog(slice, range);
+  const cost = calculations.costSummary(slice.calls);
+  const currency = data.meta.pricing?.currency;
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,
@@ -224,11 +234,21 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           value={formatPercent(metrics.pressureP95)}
         />
         <Metric label="Model calls" value={number(slice.calls.length)} />
+        <Metric
+          label="Est. cost"
+          value={formatCostSummary(cost, currency)}
+          help={costHelp(cost)}
+        />
       </section>
     ),
     activity: (
       <Section title="Activity" note="52 UTC weeks · missing days are not zero">
-        <ActivityCatalog catalog={catalog} />
+        <ActivityCatalog catalog={catalog} currency={currency} />
+        <CostBreakdown
+          currency={currency}
+          dimensions={["provider", "project", "model"]}
+          rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
+        />
       </Section>
     ),
     tools: (
@@ -237,8 +257,13 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens">
+      <Section title="Models" note="provider-reported tokens · estimated cost">
         <Bars rows={catalog.rankings.models} value={short} />
+        <CostBreakdown
+          currency={currency}
+          dimensions={["model"]}
+          rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
+        />
       </Section>
     ),
     "turn-performance": (
@@ -348,6 +373,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                 <th>Models</th>
                 <th>Turns</th>
                 <th>Tokens</th>
+                <th>Est. cost</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -361,6 +387,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                   <td>{conversation.models.join(", ") || "Unknown"}</td>
                   <td>{number(conversation.turns)}</td>
                   <td>{short(conversation.total_tokens)}</td>
+                  <td>{formatConversationCost(conversation, currency)}</td>
                   <td>
                     <button
                       className="secondary inspect"
@@ -387,6 +414,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
               <Metric label="Model calls" value={number(selected.modelCalls)} />
               <Metric label="Tool calls" value={number(selected.toolCalls)} />
               <Metric label="Compactions" value={number(selected.compactions)} />
+              <Metric
+                label="Est. cost"
+                value={formatConversationCost(selected, currency)}
+                help={costHelp({ unpricedCalls: selected.unpricedCalls ?? 0 })}
+              />
             </div>
           </section>
         ) : null}
@@ -485,6 +517,12 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           Token events are local usage metadata, not billing data. Detailed reports
           contain operational labels and timestamps. Share-safe reports pseudonymize
           labels, group tools, and round timestamps.
+        </p>
+        <p id="costNotice">
+          {costBasis(data.meta.pricing)} Subscription usage is shown as its
+          API-equivalent value. Calls without a list price (unknown model, non-additive
+          token semantics, missing or unattributed tokens) show n/a and are never
+          counted as zero; a sum that leaves them out is marked partial.
         </p>
       </details>
       <footer>

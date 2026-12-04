@@ -50,6 +50,10 @@ export interface ConversationSummary {
   tokenSemantics: string;
   total_tokens: number;
   turns: number;
+  /** Optional, additive cost fields; null or absent is "unavailable", never zero. */
+  estimatedCost?: number | null;
+  pricedCalls?: number;
+  unpricedCalls?: number;
 }
 
 export interface ConversationPage {

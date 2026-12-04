@@ -1,4 +1,5 @@
 import type {
+  ActivityDay,
   ActivityMetric,
   DashboardChartCatalog,
   TokenBreakdownDimension,
@@ -11,23 +12,44 @@ import {
   useEffect,
   useState,
 } from "react";
+import { COST_ESTIMATE_LABEL, formatCost, formatCostSummary } from "./index";
 
 const ACTIVITY_LABELS: Record<ActivityMetric, string> = {
   tokens: "Tokens",
+  cost: "Est. cost",
   turns: "Turns",
   conversations: "Conversations",
   duration: "Turn duration",
 };
 
 /** Format an exact daily value with the unit exposed by the selected metric. */
-function activityValue(metric: ActivityMetric, value: number) {
+function activityValue(
+  metric: ActivityMetric,
+  row: ActivityDay,
+  currency: string | undefined,
+) {
+  const value = row.values[metric];
+  if (metric === "cost") {
+    const unpriced = row.unpricedCalls ?? 0;
+    const calls = `${unpriced.toLocaleString("en")} unpriced call${unpriced === 1 ? "" : "s"}`;
+    if (value === undefined) return `cost n/a (${calls}; not a zero cost)`;
+    const amount = `${formatCost(value, currency)} estimated cost`;
+    return unpriced ? `${amount} (partial; ${calls} excluded)` : amount;
+  }
+  const measured = value ?? 0;
   return metric === "duration"
-    ? `${Math.round(value / 60000).toLocaleString("en")} min`
-    : `${value.toLocaleString("en")} ${ACTIVITY_LABELS[metric].toLowerCase()}`;
+    ? `${Math.round(measured / 60000).toLocaleString("en")} min`
+    : `${measured.toLocaleString("en")} ${ACTIVITY_LABELS[metric].toLowerCase()}`;
 }
 
 /** Shared chart catalog renderer: the same data and semantics are used online/offline. */
-export function ActivityCatalog({ catalog }: { catalog: DashboardChartCatalog }) {
+export function ActivityCatalog({
+  catalog,
+  currency,
+}: {
+  catalog: DashboardChartCatalog;
+  currency?: string;
+}) {
   const [selected, setSelected] = useState<ActivityMetric>(
     catalog.availableMetrics[0] ?? "turns",
   );
@@ -47,8 +69,12 @@ export function ActivityCatalog({ catalog }: { catalog: DashboardChartCatalog })
       ? breakdown
       : "overall";
   useEffect(() => setFocusIndex(lastObservedIndex), [lastObservedIndex]);
+  // Costs are fractional amounts; counts and durations keep a floor of one unit.
   const maximum = metric
-    ? Math.max(...catalog.days.map((row) => row.values[metric] ?? 0), 1)
+    ? Math.max(
+        ...catalog.days.map((row) => row.values[metric] ?? 0),
+        metric === "cost" ? Number.MIN_VALUE : 1,
+      )
     : 1;
   const breakdownBuckets: Array<
     TokenSeriesBucket | { id: "overall"; label: "Overall"; kind: "overall" }
@@ -143,12 +169,16 @@ export function ActivityCatalog({ catalog }: { catalog: DashboardChartCatalog })
             <fieldset className="activity-calendar">
               <legend className="sr-only">{`${ACTIVITY_LABELS[metric]} activity, 52 UTC weeks`}</legend>
               {catalog.days.map((row, index) => {
-                const value = row.values[metric] ?? 0;
-                const level = row.observed
-                  ? Math.min(4, Math.ceil((4 * value) / maximum))
-                  : -1;
+                const measured = row.values[metric];
+                // An unpriced day has no cost value: it is missing, not zero.
+                const missing = metric === "cost" && measured === undefined;
+                const value = measured ?? 0;
+                const level =
+                  row.observed && !missing
+                    ? Math.min(4, Math.ceil((4 * value) / maximum))
+                    : -1;
                 const description = row.observed
-                  ? activityValue(metric, value)
+                  ? activityValue(metric, row, currency)
                   : "not in selected range";
                 return (
                   <button
@@ -205,7 +235,7 @@ export function ActivityCatalog({ catalog }: { catalog: DashboardChartCatalog })
                     .map((row) => (
                       <tr key={row.date}>
                         <th scope="row">{row.date}</th>
-                        <td>{activityValue(metric, row.values[metric] ?? 0)}</td>
+                        <td>{activityValue(metric, row, currency)}</td>
                       </tr>
                     ))
                 : null}
@@ -402,6 +432,104 @@ export function DashboardLayoutGrid({
           <div className="dashboard-widget-content">{renderWidget(widget.type)}</div>
         </div>
       ))}
+    </div>
+  );
+}
+
+export interface CostRow {
+  label: string;
+  kind: "label" | "remainder";
+  amount: number | null;
+  pricedCalls: number;
+  unpricedCalls: number;
+  partial: boolean;
+}
+
+export type CostBreakdownDimension = "provider" | "project" | "model";
+
+const COST_DIMENSION_LABELS: Record<CostBreakdownDimension, string> = {
+  provider: "Provider",
+  project: "Project",
+  model: "Model",
+};
+
+/**
+ * Render an estimated-cost breakdown. Unpriced rows read "n/a", partial sums are
+ * marked, and the estimate label is always visible next to the values.
+ */
+export function CostBreakdown({
+  currency,
+  dimensions,
+  rowsFor,
+}: {
+  currency: string | undefined;
+  dimensions: readonly CostBreakdownDimension[];
+  rowsFor: (dimension: CostBreakdownDimension) => CostRow[];
+}) {
+  const [selected, setSelected] = useState<CostBreakdownDimension>(
+    dimensions[0] ?? "provider",
+  );
+  const dimension = dimensions.includes(selected) ? selected : dimensions[0];
+  if (!dimension) return null;
+  const rows = rowsFor(dimension);
+  const caption = `Estimated cost by ${COST_DIMENSION_LABELS[dimension].toLowerCase()}`;
+  return (
+    <div className="cost-breakdown">
+      <div className="cost-breakdown-head">
+        <h3>{caption}</h3>
+        {dimensions.length > 1 ? (
+          <label>
+            Break down by{" "}
+            <select
+              aria-label="Cost breakdown dimension"
+              value={dimension}
+              onChange={(event) =>
+                setSelected(event.target.value as CostBreakdownDimension)
+              }
+            >
+              {dimensions.map((option) => (
+                <option key={option} value={option}>
+                  {COST_DIMENSION_LABELS[option]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </div>
+      <p className="cost-label">{COST_ESTIMATE_LABEL} · not an invoice</p>
+      {rows.length ? (
+        <section
+          className="table-scroll"
+          aria-label={`Scrollable ${caption.toLowerCase()}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
+          tabIndex={0}
+        >
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{COST_DIMENSION_LABELS[dimension]}</th>
+                <th scope="col">Est. cost</th>
+                <th scope="col">Priced calls</th>
+                <th scope="col">Unpriced calls</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={`${row.kind}:${row.label}`}>
+                  <th scope="row" title={row.label}>
+                    {row.label}
+                  </th>
+                  <td>{formatCostSummary(row, currency)}</td>
+                  <td>{row.pricedCalls.toLocaleString("en")}</td>
+                  <td>{row.unpricedCalls.toLocaleString("en")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : (
+        <p className="empty">No model calls in this selection.</p>
+      )}
     </div>
   );
 }

@@ -8,8 +8,9 @@ import tempfile
 import time as time_module
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from functools import cache
 from html import escape
 from importlib.resources import files
@@ -25,6 +26,7 @@ from cli_consumption.dashboard_layouts import (
     DashboardLayoutV1,
     revalidate_dashboard_layout,
 )
+from cli_consumption.pricing import PriceTable, bundled_pricing, estimate_stored_call
 from cli_consumption.reporting import (
     ExportWindow,
     ReportEstimate,
@@ -59,6 +61,8 @@ PY_MAPPING_ENTRY_BYTES = 160
 PY_SET_ENTRY_BYTES = 128
 PY_SORTED_REFERENCE_BYTES = 16
 PY_CONTEXT_BASE_BYTES = 1_024
+PY_LIST_REFERENCE_BYTES = 8
+PY_CONVERSATION_COST_BYTES = 256
 DASHBOARD_SECTIONS = (
     ("conversations", "conversations"),
     ("turns", "turns"),
@@ -120,6 +124,7 @@ def generate_dashboard(
     timeout_seconds: float | None = None,
     layout: DashboardLayoutV1 | None = None,
     theme: Literal["dark", "light"] | None = None,
+    pricing: PriceTable | None = None,
 ) -> None:
     if theme not in (None, "dark", "light"):
         raise ValueError("invalid_dashboard_theme")
@@ -134,6 +139,7 @@ def generate_dashboard(
             share_safe=share_safe,
             window=window or ExportWindow(),
             filters=filters or ReportFilters(),
+            pricing=pricing,
         )
         _atomic_write(
             output,
@@ -154,6 +160,7 @@ def build_dashboard_dataset(
     window: ExportWindow | None = None,
     filters: ReportFilters | None = None,
     timeout_seconds: float | None = None,
+    pricing: PriceTable | None = None,
 ) -> dict[str, Any]:
     """Build one bounded dashboard dataset from a coherent database snapshot."""
     initialize_database(engine)
@@ -168,6 +175,7 @@ def build_dashboard_dataset(
             share_safe=share_safe,
             window=active_window,
             filters=active_filters,
+            pricing=pricing,
             _connection=connection,
         )
 
@@ -305,6 +313,19 @@ class _DashboardContext:
     models: dict[str, str]
     roles: dict[str, str]
     token_semantics: dict[str, str]
+    pricing: PriceTable
+    # Token semantics of each selected conversation, indexed by conversation key.
+    conversation_semantics: list[str] = field(default_factory=list)
+    conversation_costs: dict[int, _ConversationCost] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class _ConversationCost:
+    """Estimated cost of one conversation's deduplicated calls (ADR 0008)."""
+
+    amount: Decimal = Decimal(0)
+    priced: int = 0
+    unpriced: int = 0
 
 
 class _IndexBudget:
@@ -354,6 +375,12 @@ class _IndexBudget:
     def charge_token_semantics(self, entries: int) -> None:
         self._add(entries * PY_MAPPING_ENTRY_BYTES)
 
+    def charge_conversation_semantics(self) -> None:
+        self._add(PY_LIST_REFERENCE_BYTES)
+
+    def charge_conversation_cost(self) -> None:
+        self._add(PY_CONVERSATION_COST_BYTES)
+
 
 def _python_string_size(value: str) -> int:
     raw = PY_STRING_BASE_BYTES + len(value.encode("utf-8"))
@@ -366,8 +393,14 @@ def _dashboard_context(
     share_safe: bool,
     window: ExportWindow,
     filters: ReportFilters,
+    pricing: PriceTable | None = None,
 ) -> _DashboardContext:
     budget = _IndexBudget()
+    token_semantics: dict[str, str] = {
+        spec.name: spec.token_semantics for spec in ADAPTER_SPECS
+    }
+    budget.charge_token_semantics(len(token_semantics))
+    conversation_semantics: list[str] = []
     conversation_keys: dict[str, int] = {}
     external_keys: dict[tuple[str, str, str], int] = {}
     turn_keys: dict[str, int] = {}
@@ -383,8 +416,12 @@ def _dashboard_context(
             str(row["external_id"]),
         )
         budget.charge_conversation(identifier, external)
+        budget.charge_conversation_semantics()
         conversation_keys[identifier] = index
         external_keys[external] = index
+        conversation_semantics.append(
+            token_semantics.get(str(row["provider"]), "unavailable")
+        )
         if share_safe:
             for model in json.loads(row["models_json"]):
                 _add_bounded_model(model_names, str(model), budget)
@@ -403,10 +440,16 @@ def _dashboard_context(
             connection, "turn_settings", "model", window, filters
         ):
             _add_bounded_model(model_names, model, budget)
-    token_semantics: dict[str, str] = {
-        spec.name: spec.token_semantics for spec in ADAPTER_SPECS
-    }
-    budget.charge_token_semantics(len(token_semantics))
+    prices = pricing or bundled_pricing()
+    conversation_costs = _conversation_costs(
+        connection,
+        window,
+        filters,
+        prices,
+        conversation_keys,
+        conversation_semantics,
+        budget,
+    )
     return _DashboardContext(
         window=window,
         filters=filters,
@@ -456,7 +499,54 @@ def _dashboard_context(
             else {}
         ),
         token_semantics=token_semantics,
+        pricing=prices,
+        conversation_semantics=conversation_semantics,
+        conversation_costs=conversation_costs,
     )
+
+
+def _conversation_costs(
+    connection: Connection,
+    window: ExportWindow,
+    filters: ReportFilters,
+    prices: PriceTable,
+    conversation_keys: dict[str, int],
+    conversation_semantics: list[str],
+    budget: _IndexBudget,
+) -> dict[int, _ConversationCost]:
+    """Sum each conversation's priced calls; unpriced calls are counted, never 0."""
+    costs: dict[int, _ConversationCost] = {}
+    for row in iter_report_rows(
+        connection, "model_calls", window, filters=filters, include_unreported=True
+    ):
+        key = conversation_keys.get(str(row["conversation_id"]))
+        if key is None:
+            continue
+        totals = costs.get(key)
+        if totals is None:
+            budget.charge_conversation_cost()
+            totals = costs[key] = _ConversationCost()
+        cost = estimate_stored_call(prices, conversation_semantics[key], row)
+        if cost is None:
+            totals.unpriced += 1
+        else:
+            totals.priced += 1
+            totals.amount += cost
+    return costs
+
+
+def pricing_metadata(prices: PriceTable) -> dict[str, Any]:
+    """Describe the prices behind every dashboard estimate (no label or path)."""
+    return {
+        "currency": prices.currency,
+        "version": prices.version,
+        "effectiveDate": prices.effective_date.isoformat(),
+        "overrideVersion": prices.override_version,
+    }
+
+
+def _cost_value(amount: Decimal | None) -> float | None:
+    return None if amount is None else float(amount)
 
 
 @dataclass(frozen=True, slots=True)
@@ -574,6 +664,7 @@ def _dashboard_payload(
     share_safe: bool = False,
     window: ExportWindow | None = None,
     filters: ReportFilters | None = None,
+    pricing: PriceTable | None = None,
     _connection: Connection | None = None,
 ) -> dict[str, Any]:
     """Materialize a small payload for tests and direct library callers."""
@@ -586,6 +677,7 @@ def _dashboard_payload(
                 share_safe=share_safe,
                 window=active_window,
                 filters=filters,
+                pricing=pricing,
                 _connection=connection,
             )
     context = _dashboard_context(
@@ -593,6 +685,7 @@ def _dashboard_payload(
         share_safe=share_safe,
         window=active_window,
         filters=filters or ReportFilters(),
+        pricing=pricing,
     )
     payload: dict[str, Any] = {
         "contractVersion": DASHBOARD_CONTRACT_VERSION,
@@ -606,6 +699,7 @@ def _dashboard_payload(
                 table_name,
                 active_window,
                 filters=context.filters,
+                include_unreported=table_name == "model_calls",
             )
         ]
     return payload
@@ -644,6 +738,8 @@ def _stream_dashboard(
             table_name,
             context.window,
             filters=context.filters,
+            # The one-hour cache-write split prices a call; it is never published.
+            include_unreported=table_name == "model_calls",
         ):
             encoded = _encode_json(_transform_row(table_name, row, context))
             if not first:
@@ -691,7 +787,10 @@ def _encode_json(value: Any) -> str:
 
 
 def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
-    metadata: dict[str, Any] = {"shareSafe": context.share_safe}
+    metadata: dict[str, Any] = {
+        "shareSafe": context.share_safe,
+        "pricing": pricing_metadata(context.pricing),
+    }
     if context.window.bounded:
         metadata["exportWindow"] = context.window.metadata(
             day_precision=context.share_safe
@@ -725,8 +824,10 @@ def _transform_row(
         return {field: int(row[field]) for field in TOKEN_FIELDS}
 
     if table_name == "conversations":
+        key = context.conversation_keys[str(row["id"])]
+        cost = context.conversation_costs.get(key)
         return {
-            "key": context.conversation_keys[str(row["id"])],
+            "key": key,
             "provider": row["provider"],
             "tokenSemantics": context.token_semantics.get(
                 str(row["provider"]), "unavailable"
@@ -745,6 +846,11 @@ def _transform_row(
             "toolCalls": row["tool_calls"],
             "compactions": row["compactions"],
             **tokens(),
+            "estimatedCost": _cost_value(
+                cost.amount if cost is not None and cost.priced else None
+            ),
+            "pricedCalls": 0 if cost is None else cost.priced,
+            "unpricedCalls": 0 if cost is None else cost.unpriced,
         }
     conversation_key = context.conversation_keys.get(str(row.get("conversation_id")))
     turn_key = context.turn_keys.get(str(row.get("turn_id")))
@@ -762,12 +868,21 @@ def _transform_row(
             **tokens(),
         }
     if table_name == "model_calls":
+        semantics = (
+            "unavailable"
+            if conversation_key is None
+            else context.conversation_semantics[conversation_key]
+        )
         return {
             "conversationKey": conversation_key,
             "turnKey": turn_key,
             "timestamp": timestamp(row["timestamp"]),
             "model": alias(context.models, row["model"], "model"),
             **tokens(),
+            # Priced from the real model name before share-safe pseudonymization.
+            "estimatedCost": _cost_value(
+                estimate_stored_call(context.pricing, semantics, row)
+            ),
         }
     if table_name == "tool_calls":
         return {

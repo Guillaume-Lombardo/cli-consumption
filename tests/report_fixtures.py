@@ -6,6 +6,7 @@ import json
 import tempfile
 from collections import defaultdict
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,12 @@ from cli_consumption.storage import (
     create_database_engine,
     ingest_snapshot,
 )
-from cli_consumption.usage_report import UsageQuery, aggregate_usage
+from cli_consumption.usage_report import (
+    Breakdown,
+    UsageMetrics,
+    UsageQuery,
+    aggregate_usage,
+)
 
 CANARY = "report-canary-7f3a"
 PATH_CANARY = "/home/report-canary-user/private/workspace"
@@ -568,6 +574,136 @@ def microsecond_snapshots() -> list[Snapshot]:
     ]
 
 
+def priced_snapshots() -> list[Snapshot]:
+    """Calls to bundled-price models covering every priced and unpriced cause."""
+    build = _Builder()
+    codex = build.conversation(
+        "codex",
+        "priced-codex",
+        project="alpha",
+        machine="laptop",
+        models=["gpt-5", "gpt-5-mini"],
+        started_at="2026-08-03T10:00:00+00:00",
+        ended_at="2026-08-04T12:00:00+00:00",
+    )
+    for timestamp, model, usage in (
+        ("2026-08-03T10:00:00+00:00", "gpt-5", tokens(1_000, 4_000, 0, 300, 200)),
+        ("2026-08-04T09:00:00+00:00", "gpt-5-mini", tokens(2_000, 0, 0, 100)),
+        # gpt-5 has no cache-write list price: the call stays unpriced.
+        ("2026-08-04T10:00:00+00:00", "gpt-5", tokens(500, 0, 200, 50)),
+        # Unattributed tokens have no defined price.
+        ("2026-08-04T11:00:00+00:00", "gpt-5", tokens(100, 0, 0, 10, 0, 5)),
+        # An undated call to a dated alias is still priced.
+        (None, "gpt-5-2025-08-07", tokens(3_000)),
+    ):
+        build.call(
+            "codex", codex, turn_id=None, timestamp=timestamp, model=model, usage=usage
+        )
+
+    claude = build.conversation(
+        "claude",
+        "priced-claude",
+        project="beta",
+        machine="desktop",
+        models=["claude-opus-4-5", "claude-haiku-4-5", "claude-sonnet-4-5"],
+        started_at="2026-08-04T12:00:00+00:00",
+        ended_at="2026-08-05T12:00:00+00:00",
+    )
+    claude_turn = build.turn(
+        "claude", claude, "turn-1", started_at="2026-08-04T12:00:00+00:00"
+    )
+    build.call(
+        "claude",
+        claude,
+        turn_id=claude_turn,
+        timestamp="2026-08-04T12:00:00+00:00",
+        model="claude-opus-4-5",
+        usage={
+            **tokens(500, 20_000, 3_000, 800),
+            "cache_write_1h_input_tokens": 1_000,
+        },
+    )
+    for timestamp, model, usage in (
+        # A routing prefix resolves to the bundled model.
+        (
+            "2026-08-04T13:00:00+00:00",
+            "anthropic/claude-haiku-4-5",
+            tokens(100, 0, 0, 50),
+        ),
+        # Above the long-context threshold without a verified tier price.
+        ("2026-08-05T09:00:00+00:00", "claude-sonnet-4-5", tokens(250_000, 0, 0, 100)),
+        ("2026-08-05T10:00:00+00:00", "claude-mystery", tokens(100, 0, 0, 10)),
+        # A call without any counter is not a free call.
+        ("2026-08-05T11:00:00+00:00", "claude-opus-4-5", ZERO),
+    ):
+        build.call(
+            "claude",
+            claude,
+            turn_id=None,
+            timestamp=timestamp,
+            model=model,
+            usage=usage,
+        )
+
+    gemini = build.conversation(
+        "gemini",
+        "priced-gemini",
+        project="gamma",
+        machine="laptop",
+        models=["gemini-3.1-pro-preview"],
+        started_at="2026-08-06T08:00:00+00:00",
+        ended_at="2026-08-06T09:00:00+00:00",
+    )
+    # A long-context call priced at the verified tier rates.
+    build.call(
+        "gemini",
+        gemini,
+        turn_id=None,
+        timestamp="2026-08-06T08:30:00+00:00",
+        model="gemini-3.1-pro-preview",
+        usage=tokens(250_000, 0, 0, 1_000),
+    )
+
+    # Known models under non-additive or unavailable token semantics stay unpriced.
+    copilot = build.conversation(
+        "copilot",
+        "priced-copilot",
+        project="beta",
+        machine="laptop",
+        models=["gpt-5"],
+        started_at="2026-08-04T15:00:00+00:00",
+        ended_at="2026-08-04T16:00:00+00:00",
+    )
+    build.call(
+        "copilot",
+        copilot,
+        turn_id=None,
+        timestamp=None,
+        model="gpt-5",
+        usage=tokens(6_000, 2_000, 0, 700),
+    )
+    cursor = build.conversation(
+        "cursor",
+        "priced-cursor",
+        project="gamma",
+        machine="desktop",
+        models=["claude-opus-4-5"],
+        started_at="2026-08-06T10:00:00+00:00",
+        ended_at="2026-08-06T10:30:00+00:00",
+    )
+    build.call(
+        "cursor",
+        cursor,
+        turn_id=None,
+        timestamp="2026-08-06T10:01:00+00:00",
+        model="claude-opus-4-5",
+        usage=ZERO,
+    )
+    return [
+        Snapshot.from_dict(snapshot.to_dict()) for snapshot in build.snapshots.values()
+    ]
+
+
 FIXED_INGESTION_TIME = "2026-09-01T00:00:00.000000+00:00"
 
 
@@ -582,6 +718,7 @@ def seed_crosscheck_database(engine: Engine, name: str) -> None:
         "all-dateless": lambda: dateless_untimed_snapshots(with_dated=False),
         "intraday": intraday_snapshots,
         "microsecond": microsecond_snapshots,
+        "priced": priced_snapshots,
     }[name]()
     for snapshot in snapshots:
         ingest_snapshot(engine, snapshot)
@@ -749,7 +886,69 @@ CROSSCHECK_CASES: tuple[
         {},
         False,
     ),
+    ("priced-all", "priced", None, None, ReportFilters(), {}, False),
+    ("priced-share-safe", "priced", None, None, ReportFilters(), {}, True),
+    (
+        "priced-window-provider",
+        "priced",
+        "2026-08-04T00:00:00+00:00",
+        "2026-08-05T00:00:00+00:00",
+        ReportFilters(providers=("claude",)),
+        {"provider": "claude"},
+        False,
+    ),
+    (
+        "priced-model-filter",
+        "priced",
+        None,
+        None,
+        ReportFilters(models=("gpt-5",)),
+        {"model": "gpt-5"},
+        False,
+    ),
 )
+
+
+def _cost(metrics: UsageMetrics) -> dict[str, Any]:
+    amount = metrics.estimated_cost
+    return {
+        "amount": None if amount is None else float(amount),
+        "pricedCalls": metrics.priced_calls,
+        "unpricedCalls": metrics.unpriced_calls,
+    }
+
+
+def _cost_breakdown(
+    engine: Engine, query: UsageQuery, breakdown: Breakdown
+) -> dict[str, dict[str, Any]]:
+    """Sum one report breakdown over every period, keeping exact decimal totals."""
+    report = aggregate_usage(
+        engine,
+        UsageQuery(
+            window=query.window,
+            filters=query.filters,
+            share_safe=query.share_safe,
+            breakdown=breakdown,
+        ),
+    )
+    totals: dict[str, list[Any]] = {}
+    for row in report.rows:
+        for item in row.breakdown:
+            entry = totals.setdefault(item.label, [Decimal(0), 0, 0])
+            if item.metrics.estimated_cost is not None:
+                entry[0] += item.metrics.estimated_cost
+            entry[1] += item.metrics.priced_calls
+            entry[2] += item.metrics.unpriced_calls
+    return {
+        label: {
+            "amount": float(amount) if priced else None,
+            "pricedCalls": priced,
+            "unpricedCalls": unpriced,
+        }
+        for label, (amount, priced, unpriced) in sorted(totals.items())
+        # Labels with conversation activity but no call carry no cost row.
+        if priced or unpriced
+    }
 
 
 def crosscheck_case(
@@ -771,10 +970,8 @@ def crosscheck_case(
     )
     # Ingestion runs are ordered by random identifiers; their order is irrelevant.
     dataset["ingestionRuns"].sort(key=lambda run: json.dumps(run, sort_keys=True))
-    report = aggregate_usage(
-        engine,
-        UsageQuery(window=window, filters=filters, share_safe=share_safe),
-    )
+    query = UsageQuery(window=window, filters=filters, share_safe=share_safe)
+    report = aggregate_usage(engine, query)
     totals = report.totals
     assert totals.tokens is not None
     rate = totals.cache_rate
@@ -798,6 +995,16 @@ def crosscheck_case(
             "reasoningTokens": totals.tokens.reasoning,
             "totalTokens": totals.tokens.total,
             "cacheRatePercent": None if rate is None else round(100 * rate, 6),
+            "cost": _cost(totals),
+            "costBreakdown": {
+                breakdown.value: _cost_breakdown(engine, query, breakdown)
+                for breakdown in (
+                    Breakdown.PROVIDER,
+                    Breakdown.PROJECT,
+                    Breakdown.MODEL,
+                )
+            },
+            "pricingVersion": report.pricing.version,
         },
     }
 
@@ -838,7 +1045,7 @@ def render_crosscheck_fixture(directory: Path) -> str:
         "description": (
             "Generated by tests/report_fixtures.py from synthetic records. The "
             "analytics tests check that dashboard calculations over each dataset "
-            "equal the terminal report totals."
+            "equal the terminal report totals, estimated costs included."
         ),
         "cases": cases,
     }

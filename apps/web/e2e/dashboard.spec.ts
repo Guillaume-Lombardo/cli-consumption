@@ -26,6 +26,16 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   await expect(
     page.getByRole("heading", { name: "Conversation explorer" }),
   ).toBeVisible();
+  const costMetric = page
+    .locator('[data-widget-type="headline-metrics"] .metric-card')
+    .filter({ hasText: "Est. cost" });
+  await expect(costMetric).toContainText("$0.01");
+  await expect(costMetric).toContainText("not an invoice");
+  await expect(
+    page.getByText(
+      "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
+    ),
+  ).toBeVisible();
   const layoutWidgets = page.locator("[data-widget-type]");
   await expect(layoutWidgets).toHaveCount(12);
   expect(

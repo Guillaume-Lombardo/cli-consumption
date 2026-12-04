@@ -8,6 +8,7 @@ import {
   type DashboardDatasetV1,
   type DashboardChartCatalog,
   type DashboardModelCall,
+  type DashboardPricing,
   type DashboardSubagent,
   type DashboardToolCall,
   type DashboardTurn,
@@ -46,6 +47,32 @@ export interface DashboardSlice {
 }
 
 export const ACTIVITY_CALENDAR_DAYS = 364;
+export const MAX_COST_BREAKDOWN_ROWS = 10;
+
+/**
+ * Estimated cost of a set of calls at public API list prices (ADR 0008). `amount`
+ * sums the priced calls only and is null when none could be priced: an unpriced
+ * call is never a zero cost. `partial` marks a sum that leaves unpriced calls out.
+ */
+export interface CostSummary {
+  amount: number | null;
+  pricedCalls: number;
+  unpricedCalls: number;
+  partial: boolean;
+}
+
+export type CostDimension = "provider" | "project" | "model";
+
+export interface CostBreakdownRow extends CostSummary {
+  label: string;
+  kind: "label" | "remainder";
+}
+
+const COST_REMAINDER_LABELS: Record<CostDimension, string> = {
+  provider: "Other providers",
+  project: "Other projects",
+  model: "Other models",
+};
 
 /** Compare strings by UTF-16 code units, independent of host locale and ICU data. */
 function compareCodeUnits(left: string, right: string): number {
@@ -89,6 +116,93 @@ export function createDashboardCalculations(input: unknown) {
     );
   const ratio = (numerator: number, denominator: number) =>
     denominator ? (100 * numerator) / denominator : 0;
+  const pricing: DashboardPricing | null = data.meta.pricing ?? null;
+
+  /** Return one call's estimate, or null when it is unpriced or has no pricing. */
+  function callCost(call: DashboardModelCall): number | null {
+    const value = call.estimatedCost;
+    return pricing !== null &&
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= 0
+      ? value
+      : null;
+  }
+
+  /** Sum priced calls; unpriced calls are counted and flag the sum as partial. */
+  function costSummary(calls: readonly DashboardModelCall[]): CostSummary {
+    let amount = 0;
+    let pricedCalls = 0;
+    let unpricedCalls = 0;
+    for (const call of calls) {
+      const cost = callCost(call);
+      if (cost === null) unpricedCalls += 1;
+      else {
+        amount += cost;
+        pricedCalls += 1;
+      }
+    }
+    return {
+      amount: pricedCalls ? amount : null,
+      pricedCalls,
+      unpricedCalls,
+      partial: pricedCalls > 0 && unpricedCalls > 0,
+    };
+  }
+
+  /** Label one call by provider, project, or model, as the terminal report does. */
+  function costLabel(call: DashboardModelCall, dimension: CostDimension) {
+    if (dimension === "model") return call.model || "unknown";
+    const conversation = conversationByKey[call.conversationKey];
+    return (
+      (dimension === "provider" ? conversation?.provider : conversation?.project) ||
+      "unknown"
+    );
+  }
+
+  /**
+   * Break the slice's estimated cost down by one dimension. Rows are ordered by
+   * priced amount, unpriced-only rows last, and bounded with a remainder row.
+   */
+  function costBreakdown(
+    slice: DashboardSlice,
+    dimension: CostDimension,
+    limit: number = MAX_COST_BREAKDOWN_ROWS,
+  ): CostBreakdownRow[] {
+    const groups = new Map<string, DashboardModelCall[]>();
+    for (const call of slice.calls) {
+      const label = costLabel(call, dimension);
+      const calls = groups.get(label) ?? [];
+      calls.push(call);
+      groups.set(label, calls);
+    }
+    const rows = [...groups].map(
+      ([label, calls]): CostBreakdownRow => ({
+        label,
+        kind: "label",
+        ...costSummary(calls),
+      }),
+    );
+    rows.sort(
+      (left, right) =>
+        (right.amount ?? -1) - (left.amount ?? -1) ||
+        right.unpricedCalls - left.unpricedCalls ||
+        compareCodeUnits(left.label, right.label),
+    );
+    if (rows.length <= limit) return rows;
+    const kept = rows.slice(0, Math.max(0, limit - 1));
+    const rest = new Set(rows.slice(kept.length).map((row) => row.label));
+    return [
+      ...kept,
+      {
+        label: COST_REMAINDER_LABELS[dimension],
+        kind: "remainder",
+        ...costSummary(
+          slice.calls.filter((call) => rest.has(costLabel(call, dimension))),
+        ),
+      },
+    ];
+  }
 
   /** Return a linearly interpolated percentile, or null without measurements. */
   function percentile(values: readonly unknown[], probability: number) {
@@ -553,6 +667,31 @@ export function createDashboardCalculations(input: unknown) {
     timedTokenCalls.forEach((call) => {
       add(call.timestamp, "tokens", call.total_tokens);
     });
+    // A day's cost sums its priced calls; a day whose calls are all unpriced has
+    // no cost value at all, so it renders as unavailable rather than as zero.
+    let pricedTimedCalls = 0;
+    if (pricing !== null) {
+      const pricedByDate = new Map<string, number>();
+      byDate.forEach((row) => {
+        if (row.observed) row.values.cost = 0;
+      });
+      for (const call of timedTokenCalls) {
+        if (!validDate(call.timestamp)) continue;
+        const date = new Date(call.timestamp).toISOString().slice(0, 10);
+        const row = byDate.get(date);
+        if (!row?.observed) continue;
+        const cost = callCost(call);
+        if (cost === null) row.unpricedCalls = (row.unpricedCalls ?? 0) + 1;
+        else {
+          row.values.cost = (row.values.cost ?? 0) + cost;
+          pricedByDate.set(date, (pricedByDate.get(date) ?? 0) + 1);
+          pricedTimedCalls += 1;
+        }
+      }
+      byDate.forEach((row, date) => {
+        if (row.unpricedCalls && !pricedByDate.get(date)) delete row.values.cost;
+      });
+    }
     const tokenSeriesValues = (timedTokenCalls.length ? [...byDate.values()] : [])
       .filter((row) => row.observed)
       .map((row) => ({
@@ -608,6 +747,7 @@ export function createDashboardCalculations(input: unknown) {
       availableBreakdowns.push("model");
     const availableMetrics: ActivityMetric[] = [];
     if (timedTokenCalls.length) availableMetrics.push("tokens");
+    if (pricedTimedCalls) availableMetrics.push("cost");
     if (visibleTurns.length) availableMetrics.push("turns");
     if (visibleConversations.length) availableMetrics.push("conversations");
     if (visibleTurns.some((turn) => turn.durationMs !== null))
@@ -864,14 +1004,18 @@ export function createDashboardCalculations(input: unknown) {
   return Object.freeze({
     activeMs,
     chartCatalog,
+    callCost,
     cohortComparison,
     compareMetric,
     conversationByKey,
+    costBreakdown,
+    costSummary,
     day,
     inRange,
     maxConcurrent,
     metrics,
     percentile,
+    pricing,
     rangeFor,
     ratio,
     selectSlice,

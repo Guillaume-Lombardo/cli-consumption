@@ -1,0 +1,302 @@
+"""Estimated cost in the dashboard dataset, the offline HTML, and CSV exports."""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections.abc import Iterator
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from report_fixtures import CANARY, PATH_CANARY
+from sqlalchemy.engine import Engine
+from test_report_cost import PRICED_MODEL, UNKNOWN_MODEL, _snapshots
+from typer.testing import CliRunner
+
+from cli_consumption.api import create_app
+from cli_consumption.cli import app
+from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
+from cli_consumption.exporting import MODEL_CALL_COST_COLUMNS, export_csv
+from cli_consumption.pricing import bundled_pricing, load_pricing
+from cli_consumption.storage import create_database_engine, ingest_snapshot
+from cli_consumption.usage_report import UsageQuery, aggregate_usage
+
+runner = CliRunner()
+DATASET_PREFIX = "globalThis.__CLI_CONSUMPTION_DATASET__="
+
+
+@pytest.fixture
+def engine(tmp_path: Path) -> Iterator[Engine]:
+    engine = create_database_engine(tmp_path / "cost.sqlite")
+    for snapshot in _snapshots():
+        ingest_snapshot(engine, snapshot)
+    yield engine
+    engine.dispose()
+
+
+def _override(tmp_path: Path) -> Path:
+    path = tmp_path / "prices.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "cli-consumption/pricing-override",
+                "schema_version": 1,
+                "version": "team-1",
+                "currency": "USD",
+                "models": {UNKNOWN_MODEL: {"rates": {"input": 1000, "output": 1000}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _embedded_dataset(html: str) -> dict[str, Any]:
+    start = html.index(DATASET_PREFIX) + len(DATASET_PREFIX)
+    dataset, _ = json.JSONDecoder().raw_decode(html, start)
+    return dataset
+
+
+def _costs(dataset: dict[str, Any]) -> list[float | None]:
+    return [call["estimatedCost"] for call in dataset["modelCalls"]]
+
+
+def test_dataset_prices_each_call_and_never_turns_unavailable_into_zero(
+    engine: Engine,
+) -> None:
+    dataset = build_dashboard_dataset(engine)
+    prices = bundled_pricing()
+
+    assert dataset["meta"]["pricing"] == {
+        "currency": "USD",
+        "version": prices.version,
+        "effectiveDate": prices.effective_date.isoformat(),
+        "overrideVersion": None,
+    }
+    costs = {call["model"]: call["estimatedCost"] for call in dataset["modelCalls"]}
+    assert costs[PRICED_MODEL] == pytest.approx(0.041)
+    assert costs["gpt-6.2-sol"] == pytest.approx(0.079)
+    # Unknown models and non-additive providers stay unavailable, never zero.
+    assert costs[UNKNOWN_MODEL] is None
+    assert costs["gpt-5"] is None
+    report = aggregate_usage(engine, UsageQuery()).to_dict()
+    priced = [cost for cost in _costs(dataset) if cost is not None]
+    assert sum(priced) == pytest.approx(report["totals"]["estimated_cost"])
+
+    conversations = {
+        row["provider"]: (
+            row["estimatedCost"],
+            row["pricedCalls"],
+            row["unpricedCalls"],
+        )
+        for row in dataset["conversations"]
+    }
+    assert conversations["claude"] == (pytest.approx(0.041), 1, 1)
+    assert conversations["codex"] == (pytest.approx(0.079), 1, 0)
+    assert conversations["copilot"] == (None, 0, 1)
+
+
+def test_dataset_cost_uses_override_and_reports_its_version(
+    engine: Engine, tmp_path: Path
+) -> None:
+    dataset = build_dashboard_dataset(engine, pricing=load_pricing(_override(tmp_path)))
+
+    assert dataset["meta"]["pricing"]["overrideVersion"] == "team-1"
+    costs = {call["model"]: call["estimatedCost"] for call in dataset["modelCalls"]}
+    assert costs[UNKNOWN_MODEL] == pytest.approx(1.01)
+    assert costs["gpt-5"] is None
+    assert str(tmp_path) not in json.dumps(dataset)
+
+
+def test_share_safe_dataset_keeps_estimates_without_private_labels(
+    engine: Engine,
+) -> None:
+    detailed = build_dashboard_dataset(engine)
+    dataset = build_dashboard_dataset(engine, share_safe=True)
+    text = json.dumps(dataset)
+
+    assert CANARY not in text
+    assert PRICED_MODEL not in text
+    assert UNKNOWN_MODEL not in text
+    # Aliasing happens after pricing, so estimates match the detailed dataset.
+    assert sorted(_costs(dataset), key=str) == sorted(_costs(detailed), key=str)
+    assert set(dataset["meta"]["pricing"]) == {
+        "currency",
+        "version",
+        "effectiveDate",
+        "overrideVersion",
+    }
+    cost_fields = {"estimatedCost", "pricedCalls", "unpricedCalls"}
+    for conversation in dataset["conversations"]:
+        assert cost_fields <= set(conversation)
+    for call in dataset["modelCalls"]:
+        assert "cache_write_1h_input_tokens" not in call
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_offline_html_embeds_the_same_estimates(
+    engine: Engine, tmp_path: Path, share_safe: bool
+) -> None:
+    output = tmp_path / "dashboard.html"
+    generate_dashboard(engine, output, share_safe=share_safe)
+    html = output.read_text(encoding="utf-8")
+    embedded = _embedded_dataset(html)
+    built = build_dashboard_dataset(engine, share_safe=share_safe)
+
+    assert embedded["meta"]["pricing"] == built["meta"]["pricing"]
+    assert _costs(embedded) == _costs(built)
+    assert [row["estimatedCost"] for row in embedded["conversations"]] == [
+        row["estimatedCost"] for row in built["conversations"]
+    ]
+    if share_safe:
+        assert CANARY not in html
+        assert PRICED_MODEL not in html
+
+
+def test_csv_model_calls_carry_estimates_and_leave_unavailable_empty(
+    engine: Engine, tmp_path: Path
+) -> None:
+    export_csv(engine, tmp_path / "csv")
+    with (tmp_path / "csv" / "model_calls.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        reader = csv.DictReader(handle)
+        fieldnames = list(reader.fieldnames or [])
+        rows = {row["model"]: row for row in reader}
+
+    assert fieldnames[-len(MODEL_CALL_COST_COLUMNS) :] == list(MODEL_CALL_COST_COLUMNS)
+    assert "cache_write_1h_input_tokens" not in fieldnames
+    assert Decimal(rows[PRICED_MODEL]["estimated_cost"]) == Decimal("0.041")
+    assert Decimal(rows["gpt-6.2-sol"]["estimated_cost"]) == Decimal("0.079")
+    assert rows[UNKNOWN_MODEL]["estimated_cost"] == ""
+    assert rows["gpt-5"]["estimated_cost"] == ""
+    for row in rows.values():
+        assert row["pricing_currency"] == "USD"
+        assert row["pricing_version"] == bundled_pricing().version
+        assert row["pricing_override_version"] == ""
+    # Other tables keep their stored columns only.
+    with (tmp_path / "csv" / "conversations.csv").open(
+        newline="", encoding="utf-8"
+    ) as handle:
+        assert "estimated_cost" not in (csv.DictReader(handle).fieldnames or [])
+
+
+def test_export_command_applies_pricing_override(
+    engine: Engine, tmp_path: Path
+) -> None:
+    output = tmp_path / "out"
+    result = runner.invoke(
+        app,
+        [
+            "export",
+            "--database",
+            str(tmp_path / "cost.sqlite"),
+            "--output",
+            str(output),
+            "--csv",
+            "--pricing",
+            str(_override(tmp_path)),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    with (output / "model_calls.csv").open(newline="", encoding="utf-8") as handle:
+        rows = {row["model"]: row for row in csv.DictReader(handle)}
+    assert Decimal(rows[UNKNOWN_MODEL]["estimated_cost"]) == Decimal("1.01")
+    assert rows[UNKNOWN_MODEL]["pricing_override_version"] == "team-1"
+    dataset = _embedded_dataset((output / "dashboard.html").read_text(encoding="utf-8"))
+    assert dataset["meta"]["pricing"]["overrideVersion"] == "team-1"
+    assert str(tmp_path) not in (output / "dashboard.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("json_output", [True, False])
+def test_export_command_rejects_bad_overrides_without_echo(
+    engine: Engine, tmp_path: Path, json_output: bool
+) -> None:
+    path = tmp_path / f"{CANARY}-prices.json"
+    path.write_text(f'{{"secret": "{CANARY}"}}', encoding="utf-8")
+    output = tmp_path / "out"
+    arguments = [
+        "export",
+        "--database",
+        str(tmp_path / "cost.sqlite"),
+        "--output",
+        str(output),
+        "--pricing",
+        str(path),
+    ]
+    if json_output:
+        arguments.append("--json")
+
+    result = runner.invoke(app, arguments)
+
+    assert result.exit_code == 2
+    assert CANARY not in result.output
+    assert PATH_CANARY not in result.output
+    assert not (output / "dashboard.html").exists()
+    if json_output:
+        assert json.loads(result.stdout) == {"error": {"code": "pricing_file_invalid"}}
+
+
+def _api_query(profile: str) -> dict[str, object]:
+    return {
+        "version": 1,
+        "window": {"since": "2026-11-01T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
+        "filters": {"providers": [], "machines": [], "projects": [], "models": []},
+        "profile": profile,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("profile", ["detailed", "share-safe"])
+async def test_reporting_api_serves_estimates_in_every_response(
+    engine: Engine, profile: str
+) -> None:
+    read_value = "-".join(("read", "cost"))
+    headers = {"Authorization": f"Bearer {read_value}"}
+    transport = httpx.ASGITransport(app=create_app(engine, read_token=read_value))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://collector.test"
+    ) as client:
+        dashboard = await client.post(
+            "/api/v1/reporting/dashboard", json=_api_query(profile), headers=headers
+        )
+        page = await client.post(
+            "/api/v1/reporting/conversations",
+            json={
+                "query": _api_query(profile),
+                "sort": "provider",
+                "direction": "asc",
+                "pageSize": 10,
+                "cursor": None,
+            },
+            headers=headers,
+        )
+        reference = page.json()["items"][0]["conversationRef"]
+        detail = await client.post(
+            "/api/v1/reporting/conversation",
+            json={"query": _api_query(profile), "conversationRef": reference},
+            headers=headers,
+        )
+
+    assert dashboard.status_code == page.status_code == detail.status_code == 200
+    assert dashboard.json()["meta"]["pricing"]["version"] == bundled_pricing().version
+    assert sorted(_costs(dashboard.json()), key=str) == sorted(
+        [pytest.approx(0.041), pytest.approx(0.079), None, None], key=str
+    )
+    items = {item["provider"]: item for item in page.json()["items"]}
+    assert items["claude"]["estimatedCost"] == pytest.approx(0.041)
+    assert (items["claude"]["pricedCalls"], items["claude"]["unpricedCalls"]) == (1, 1)
+    assert items["copilot"]["estimatedCost"] is None
+    assert detail.json()["conversation"]["estimatedCost"] == pytest.approx(0.041)
+    assert sorted(
+        (call["estimatedCost"] for call in detail.json()["modelCalls"]), key=str
+    ) == [pytest.approx(0.041), None]
+    for response in (dashboard, page, detail):
+        if profile == "share-safe":
+            assert CANARY not in response.text
+            assert PRICED_MODEL not in response.text
+            assert UNKNOWN_MODEL not in response.text

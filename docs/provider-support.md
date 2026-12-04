@@ -946,9 +946,9 @@ Every `usage.record` is post-import usage, so the original session, which its ow
 provider still collects, is never counted twice. A wire with no post-import record
 yields no conversation, and a legacy subagent without post-import activity yields
 no relationship. Runtime records of an import-copy type written before the first
-resumed prompt are skipped with the copy. They carry no usage. A marker other than
-`true` or a source name, such as `"yes"` or `""`, is ambiguous: the session is read
-as imported and counted once as malformed. Forks copy the source's wires and
+resumed prompt are skipped with the copy. They carry no usage. Any other marker value
+except `false` or `null`, such as `"yes"`, `0`, or an unknown source, is ambiguous:
+the session is read as imported and counted once as malformed. Forks copy the source's wires and
 `custom` object
 ([fork](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/project/sessionLifecycle/sessionLifecycleService.ts#L1305-L1387)),
 so a fork of an imported session (`forkedFrom` with an import marker) is still

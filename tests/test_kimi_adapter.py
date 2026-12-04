@@ -551,6 +551,8 @@ def test_kimi_code_import_of_a_collected_session_is_not_counted_twice(
     assert rows["kimi-1"]["total_tokens"] == 19
     assert rows["code:ses_kimi-1"]["total_tokens"] == 57
     assert sum(row["total_tokens"] for row in snapshot.model_calls) == 19 + 57
+    if "imported_from" in custom:
+        return  # Claude Code and Codex originals are collected by their providers.
 
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
@@ -570,6 +572,8 @@ def test_kimi_code_import_of_a_collected_session_is_not_counted_twice(
     [
         {"imported_from_kimi_cli": "yes"},
         {"imported_from_kimi_cli": 1},
+        {"imported_from_kimi_cli": 0},
+        {"imported_from": "yes"},
         {"imported_from": ""},
         {"imported_from": ["codex"]},
         {"imported_from": f"https://host/{CANARY}"},

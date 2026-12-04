@@ -49,6 +49,8 @@ _IMPORTED_RECORDS = frozenset(
         "tools.update_store",
     )
 )
+# SessionSource in Kimi Code's session-import package.
+_IMPORT_SOURCES = frozenset(("claude-code", "codex"))
 _CHILD_RECORDS = (
     "turns",
     "model_calls",
@@ -204,12 +206,12 @@ def _import_marker(custom: dict[str, Any]) -> str | None:
 
     Kimi Code marks a migrated kimi-cli session with ``imported_from_kimi_cli: true``
     and a Claude Code or Codex import with ``imported_from: <source>``. Any other
-    value of either key is ambiguous and is handled like an import.
+    value of either key, except false or null, is ambiguous and handled as an import.
     """
     legacy, source = custom.get("imported_from_kimi_cli"), custom.get("imported_from")
-    if legacy is True or (isinstance(source, str) and _identifier(source)):
+    if legacy is True or (type(source) is str and source in _IMPORT_SOURCES):
         return "imported"
-    if legacy not in (None, False) or source is not None:
+    if not (legacy is None or legacy is False) or source is not None:
         return "ambiguous"
     return None
 

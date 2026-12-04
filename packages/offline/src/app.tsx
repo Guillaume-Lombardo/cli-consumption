@@ -37,6 +37,7 @@ import {
   Section,
   ThemeGlyph,
   tokenTrend,
+  TokenCount,
   tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
@@ -132,7 +133,9 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{formatTokenCount(row.tokensP50)}</td>
+                  <td>
+                    <TokenCount value={row.tokensP50} />
+                  </td>
                   <td>{row.toolsPerTurn.toFixed(1)}</td>
                   <td>{formatPercent(row.pressureP95)}</td>
                   <td>{formatPercent(row.abortRate)}</td>
@@ -497,7 +500,9 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                   <td>{conversation.project}</td>
                   <td>{conversation.models.join(", ") || "Unknown"}</td>
                   <td className="num">{number(conversation.turns)}</td>
-                  <td className="num">{formatTokenCount(conversation.total_tokens)}</td>
+                  <td className="num">
+                    <TokenCount value={conversation.total_tokens} />
+                  </td>
                   <td className="num">
                     {formatConversationCost(conversation, currency)}
                   </td>
@@ -525,7 +530,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             provider: conversation.provider,
             selected: conversation.key === selectedConversation,
             started: started(conversation.startedAt),
-            tokens: formatTokenCount(conversation.total_tokens),
+            tokens: conversation.total_tokens,
             turns: number(conversation.turns),
           }))}
           onInspect={(id) => setSelectedConversation(Number(id))}

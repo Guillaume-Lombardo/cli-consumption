@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ActivityCatalog,
   CompletionGauge,
+  ConversationCards,
   PressureGauge,
   wholePercentages,
 } from "../src/react";
@@ -72,7 +73,7 @@ describe("token mix ring", () => {
     expect(
       legend.map(
         (node) =>
-          `${node.querySelector(".token-label")?.textContent} ${node.querySelector("b > [aria-hidden]")?.textContent} ${node.querySelector(".token-share")?.textContent}`,
+          `${node.querySelector(".token-label")?.textContent} ${node.querySelector("b [aria-hidden]")?.textContent} ${node.querySelector(".token-share")?.textContent}`,
       ),
     ).toEqual([
       "Input 47.0k 29%",
@@ -80,8 +81,11 @@ describe("token mix ring", () => {
       "Output 17.3k 11%",
       "Reasoning 4.90k 3%",
     ]);
-    expect(legend[1]?.querySelector("b")).toHaveAttribute("title", "93,000 tokens");
-    expect(legend[1]?.querySelector("b .sr-only")).toHaveTextContent("93,000");
+    expect(legend[1]?.querySelector("b [aria-hidden]")).toHaveAttribute(
+      "title",
+      "93,000 tokens",
+    );
+    expect(legend[1]?.querySelector("b .sr-only")).toHaveTextContent("93,000 tokens");
   });
 
   it("draws no sector for an empty part and keeps every count in the legend", () => {
@@ -150,12 +154,48 @@ describe("token rankings", () => {
       }),
     );
     const bars = [...container.querySelectorAll(".catalog-rankings .bar")];
-    expect(bars.map((bar) => bar.querySelector("b")?.textContent)).toEqual([
-      "4.56M",
-      "950",
-    ]);
-    expect(bars[0]).toHaveAttribute("aria-label", "codex: 4,560,000 tokens");
-    expect(bars[0]?.querySelector("b")).toHaveAttribute("title", "4,560,000 tokens");
+    // The eye reads the compact value; assistive technology reads the exact one,
+    // once: the row has no separate name.
+    expect(
+      bars.map((bar) => bar.querySelector("b [aria-hidden]")?.textContent),
+    ).toEqual(["4.56M", "950"]);
+    expect(bars[0]).not.toHaveAttribute("aria-label");
+    expect(bars[0]?.querySelector("b [aria-hidden]")).toHaveAttribute(
+      "title",
+      "4,560,000 tokens",
+    );
+    expect(bars[0]?.querySelector("b .sr-only")).toHaveTextContent("4,560,000 tokens");
+    expect(bars[0]?.querySelector("b")?.querySelectorAll("[title]")).toHaveLength(1);
+  });
+});
+
+describe("conversation cards", () => {
+  it("write a conversation's tokens compactly and keep the exact count", () => {
+    const { container } = render(
+      createElement(ConversationCards, {
+        items: [
+          {
+            cost: "$0.01",
+            id: "c1",
+            machine: "laptop",
+            models: "gpt-5.4",
+            project: "demo-api",
+            provider: "codex",
+            started: "13 Aug 2026",
+            tokens: 21_600,
+            turns: "3",
+          },
+        ],
+        onInspect: () => undefined,
+      }),
+    );
+    const tokens = container.querySelectorAll(".conversation-card dd")[1];
+    expect(tokens?.querySelector("[aria-hidden]")).toHaveTextContent("21.6k");
+    expect(tokens?.querySelector("[aria-hidden]")).toHaveAttribute(
+      "title",
+      "21,600 tokens",
+    );
+    expect(tokens?.querySelector(".sr-only")).toHaveTextContent("21,600 tokens");
   });
 });
 

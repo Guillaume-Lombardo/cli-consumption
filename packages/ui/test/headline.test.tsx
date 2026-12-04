@@ -240,8 +240,12 @@ describe("headline metrics", () => {
     ).toEqual(["· 21 d", "· 21 d"]);
     const hero = container.querySelector(".metric-hero");
     // The figure reads compactly; its exact value is its title and accessible text.
-    expect(hero?.querySelector("strong > [aria-hidden]")).toHaveTextContent(/^162k$/);
-    expect(hero?.querySelector("strong")).toHaveAttribute("title", "162,200 tokens");
+    expect(hero?.querySelector("strong [aria-hidden]")).toHaveTextContent(/^162k$/);
+    expect(hero?.querySelector("strong [aria-hidden]")).toHaveAttribute(
+      "title",
+      "162,200 tokens",
+    );
+    expect(hero?.querySelector("strong")).not.toHaveAttribute("title");
     expect(hero?.querySelector("strong .sr-only")).toHaveTextContent("162,200 tokens");
     expect(hero).toHaveTextContent("−19% vs prior 21 d");
     expect(hero).toHaveTextContent("not billing data");

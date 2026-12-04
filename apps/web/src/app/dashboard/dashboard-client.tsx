@@ -39,6 +39,7 @@ import {
   Section,
   ThemeGlyph,
   tokenTrend,
+  TokenCount,
   tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
@@ -638,7 +639,9 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{formatTokenCount(row.tokensP50)}</td>
+                  <td>
+                    <TokenCount value={row.tokensP50} />
+                  </td>
                   <td>{formatPercent(row.abortRate)}</td>
                 </tr>
               ))}
@@ -788,7 +791,7 @@ function ConversationExplorer({
                     <td>{conversation.models.join(", ") || "Unknown"}</td>
                     <td className="num">{number(conversation.turns)}</td>
                     <td className="num">
-                      {formatTokenCount(conversation.total_tokens)}
+                      <TokenCount value={conversation.total_tokens} />
                     </td>
                     <td className="num">
                       {formatConversationCost(conversation, currency)}
@@ -819,7 +822,7 @@ function ConversationExplorer({
               provider: conversation.provider,
               selected: selected === conversation.conversationRef,
               started: started(conversation.startedAt),
-              tokens: formatTokenCount(conversation.total_tokens),
+              tokens: conversation.total_tokens,
               turns: number(conversation.turns),
             }))}
             onInspect={(id) => {

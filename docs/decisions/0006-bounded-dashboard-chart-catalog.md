@@ -69,9 +69,10 @@ written beside its mark, and each chart has a table or text alternative:
 
 Token counts in the headline, readouts, chart labels, legends, rankings and explorer
 cards read in three significant digits with a unit through the shared
-`formatTokenCount` (950, 124k, 4.56M, 3.41B; a value rounding to 1000 of a unit moves
-to the next, so 999,950 reads 1.00M). The exact count stays in the figure's title and
-accessible text, and the detail tables keep exact values.
+`formatTokenCount` (950, 124k, 4.56M, 3.41B; the value is rounded once, a value
+rounding to 1000 of a unit moves to the next, so 999,950 reads 1.00M, and past 999T it
+reads in powers of ten, 1.00e15). The exact count is the compact text's title and the
+only accessible text, read once; the detail tables keep exact values.
 
 `npm run check:contrast` measures every mark colour against its surface at 3:1 and
 every text pair at 4.5:1 in both themes.

@@ -1941,6 +1941,11 @@ footer p {
   color: var(--muted);
 }
 
+/* Anchors the hidden exact value of a compact count to the count itself. */
+.exact-value {
+  position: relative;
+}
+
 .sr-only {
   clip: rect(0, 0, 0, 0);
   clip-path: inset(50%);

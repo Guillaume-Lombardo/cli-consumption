@@ -30,6 +30,18 @@ describe("formatTokenCount", () => {
     expect(formatTokenCount(999_500_000)).toBe("1.00B");
   });
 
+  it("rounds a median once, from its own value", () => {
+    // The median of 999,499 and 999,500 tokens.
+    expect(formatTokenCount(999_499.5)).toBe("999k");
+    expect(formatExactCount(999_499.5)).toBe("999,499.5");
+  });
+
+  it("reads past 999T in powers of ten", () => {
+    expect(formatTokenCount(999_499_999_999_999)).toBe("999T");
+    expect(formatTokenCount(999_500_000_000_000)).toBe("1.00e15");
+    expect(formatTokenCount(Number.MAX_VALUE)).toBe("1.80e308");
+  });
+
   it("keeps a sign and reads missing values as unavailable", () => {
     expect(formatTokenCount(-4_560_000)).toBe("-4.56M");
     expect(formatTokenCount(null)).toBe("—");

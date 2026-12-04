@@ -103,36 +103,45 @@ export const INSIGHTS_LABEL =
 export const SIGNAL_RULE =
   "A signal the adapter reports counts 0 when none occurred; n/a means it is not reported, or a rate has nothing to divide.";
 
-const TOKEN_UNITS = ["k", "M", "B", "T"] as const;
+const TOKEN_UNITS = ["", "k", "M", "B", "T"] as const;
 
 /**
  * A token count in three significant digits and a unit: 950, 1.23k, 124k, 4.56M,
- * 3.41B. A value that rounds up to 1000 of a unit moves to the next one (999,950
- * reads 1.00M, not 1000k). Missing or non-finite values read "—".
+ * 3.41B. The value itself is rounded once, so a median of 999,499.5 reads 999k,
+ * and a value that rounds up to 1000 of a unit moves to the next one (999,950
+ * reads 1.00M, not 1000k). Past 999T it reads in powers of ten (1.00e15).
+ * Missing or non-finite values read "—".
  */
 export function formatTokenCount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   const sign = value < 0 ? "-" : "";
-  const whole = Math.round(Math.abs(value));
-  if (whole < 1000) return `${sign}${whole}`;
-  // Round to three significant digits on integers first, so a boundary such as
-  // 999,500 never depends on a binary fraction.
-  let exponent = Math.floor(Math.log10(whole));
-  if (10 ** exponent > whole) exponent -= 1;
-  else if (10 ** (exponent + 1) <= whole) exponent += 1;
-  const step = 10 ** (exponent - 2);
-  const rounded = Math.round(whole / step) * step;
-  if (rounded >= 10 ** (exponent + 1)) exponent += 1;
-  const unit = Math.min(Math.floor(exponent / 3), TOKEN_UNITS.length);
-  const digits = Math.max(0, 2 - (exponent - 3 * unit));
-  return `${sign}${(rounded / 1000 ** unit).toFixed(digits)}${TOKEN_UNITS[unit - 1]}`;
+  const size = Math.abs(value);
+  if (size < 999.5) return `${sign}${Math.round(size)}`;
+  let exponent = Math.floor(Math.log10(size));
+  if (10 ** exponent > size) exponent -= 1;
+  else if (10 ** (exponent + 1) <= size) exponent += 1;
+  // Three significant digits of the value; rounding may reach the next power.
+  const rounded = Math.round(size / 10 ** (exponent - 2));
+  if (rounded >= 1000) exponent += 1;
+  const unit = Math.floor(exponent / 3);
+  if (unit >= TOKEN_UNITS.length) {
+    const [mantissa, power] = size.toExponential(2).split("e+");
+    return `${sign}${mantissa}e${power}`;
+  }
+  const digits = 2 - (exponent - 3 * unit);
+  const scaled =
+    (rounded >= 1000 ? rounded / 10 : rounded) * 10 ** (exponent - 2 - 3 * unit);
+  return `${sign}${scaled.toFixed(digits)}${TOKEN_UNITS[unit]}`;
 }
 
-/** The exact count behind a compact one, for its title and accessible name. */
+/**
+ * The exact count behind a compact one, for its title and accessible text: whole
+ * counts as they are, a median with its fraction (999,499.5).
+ */
 export function formatExactCount(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value)
     ? "—"
-    : Intl.NumberFormat("en").format(Math.round(value));
+    : Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(value);
 }
 
 /** Format an insight fraction as a percentage; null is unavailable, never zero. */

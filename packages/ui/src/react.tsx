@@ -673,7 +673,9 @@ function TokenComposition({
               <li key={label}>
                 <i className={`token-segment-${index}`} aria-hidden="true" />
                 <span className="token-label">{label}</span>
-                <TokenCount value={value} />
+                <b>
+                  <TokenCount value={value} />
+                </b>
                 <span className="token-share">{percent(value, index)}</span>
               </li>
             ))}
@@ -687,7 +689,9 @@ function TokenComposition({
               <li key={label}>
                 <i className={`token-segment-${index}`} aria-hidden="true" />
                 <span className="token-label">{label}</span>
-                <TokenCount value={value} />
+                <b>
+                  <TokenCount value={value} />
+                </b>
               </li>
             ))}
           </ul>
@@ -898,14 +902,7 @@ export function Metric({
       title={title}
     >
       <span>{label}</span>
-      {exact && exact !== value ? (
-        <strong title={exact}>
-          <span aria-hidden="true">{value}</span>
-          <span className="sr-only">{exact}</span>
-        </strong>
-      ) : (
-        <strong>{value}</strong>
-      )}
+      <strong>{exact ? <ExactValue exact={exact} value={value} /> : value}</strong>
       {delta ? (
         <Delta change={delta} label={deltaLabel} />
       ) : reserveDelta ? (
@@ -992,13 +989,26 @@ const maybeTokensExact = (count: number | null | undefined) =>
  * A token count written compactly (4.56M) with its exact value as its title and
  * accessible text, so a reader and a screen reader both get the full number.
  */
-export function TokenCount({ value }: { value: number }) {
-  const exact = formatExactCount(value);
+export function TokenCount({ value }: { value: number | null | undefined }) {
+  const exact = maybeTokensExact(value);
+  if (!exact) return <>{formatTokenCount(value)}</>;
+  return <ExactValue exact={exact} value={formatTokenCount(value)} />;
+}
+
+/**
+ * A compact value shown to the eye with its exact value as the only accessible
+ * text: the title sits on the hidden compact text, so it is never read twice. The
+ * wrapper anchors the hidden text, so it never escapes a scrolling table or card.
+ */
+function ExactValue({ exact, value }: { exact: string; value: string }) {
+  if (exact === value) return <>{value}</>;
   return (
-    <b title={tokensExact(value)}>
-      <span aria-hidden="true">{formatTokenCount(value)}</span>
+    <span className="exact-value">
+      <span aria-hidden="true" title={exact}>
+        {value}
+      </span>
       <span className="sr-only">{exact}</span>
-    </b>
+    </span>
   );
 }
 
@@ -1611,13 +1621,13 @@ export function Bars({
   return (
     <ul className="bars">
       {rows.slice(0, 10).map(([label, count]) => (
-        <li className="bar" key={label} aria-label={`${label}: ${exact(count)}`}>
+        <li className="bar" key={label}>
           <span title={label}>{label}</span>
           <div className="track" aria-hidden="true">
             <div className="fill" style={{ width: `${(100 * count) / maximum}%` }} />
           </div>
-          <b title={exact(count) === value(count) ? undefined : exact(count)}>
-            {value(count)}
+          <b>
+            <ExactValue exact={exact(count)} value={value(count)} />
           </b>
         </li>
       ))}
@@ -2235,7 +2245,7 @@ export interface ConversationCardItem {
   provider: string;
   selected?: boolean;
   started: ReactNode;
-  tokens: string;
+  tokens: number | null;
   turns: string;
 }
 
@@ -2275,7 +2285,9 @@ export function ConversationCards({
             </div>
             <div>
               <dt>Tokens</dt>
-              <dd>{item.tokens}</dd>
+              <dd>
+                <TokenCount value={item.tokens} />
+              </dd>
             </div>
             <div>
               <dt>Est. cost</dt>

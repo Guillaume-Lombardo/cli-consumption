@@ -18,6 +18,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "desktop",
@@ -26,6 +27,7 @@
               "claude-a"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -36,6 +38,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -44,6 +47,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "laptop",
@@ -53,6 +57,7 @@
               "gpt-y"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -63,6 +68,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           },
           {
@@ -71,12 +77,14 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "laptop",
             "modelCalls": 0,
             "models": [],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -87,6 +95,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -95,6 +104,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 3,
             "machine": "laptop",
@@ -103,6 +113,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -113,6 +124,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -121,6 +133,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-12T16:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 4,
             "machine": "laptop",
@@ -129,6 +142,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -139,6 +153,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -147,6 +162,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 5,
             "machine": "desktop",
@@ -155,6 +171,7 @@
               "crush-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "gamma",
             "provider": "crush",
             "reasoning_output_tokens": 0,
@@ -165,6 +182,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -173,6 +191,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-21T11:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 6,
             "machine": "laptop",
@@ -181,6 +200,7 @@
               "unknown"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "gamma",
             "provider": "cursor",
             "reasoning_output_tokens": 0,
@@ -191,6 +211,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -242,6 +263,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -249,6 +276,7 @@
             "cache_write_input_tokens": 3000,
             "cached_input_tokens": 20000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 23500,
             "model": "claude-a",
             "output_tokens": 800,
@@ -264,6 +292,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "gpt-x",
             "output_tokens": 500,
@@ -279,6 +308,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "gpt-x",
             "output_tokens": 100,
@@ -294,6 +324,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "gpt-y",
             "output_tokens": 500,
@@ -309,6 +340,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "gpt-y",
             "output_tokens": 1000,
@@ -324,6 +356,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "gpt-y",
             "output_tokens": 0,
@@ -339,6 +372,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 2000,
             "conversationKey": 4,
+            "estimatedCost": null,
             "input_tokens": 8000,
             "model": "copilot-m",
             "output_tokens": 700,
@@ -354,6 +388,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 5,
+            "estimatedCost": null,
             "input_tokens": 9000,
             "model": "crush-m",
             "output_tokens": 0,
@@ -369,6 +404,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 6,
+            "estimatedCost": null,
             "input_tokens": 0,
             "model": "unknown",
             "output_tokens": 0,
@@ -562,8 +598,92 @@
         "cacheWriteTokens": 3500,
         "calls": 9,
         "conversations": 6,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 9
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-a": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            },
+            "gpt-y": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            },
+            "unknown": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 5
+            },
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            },
+            "gamma": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 5
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "cursor": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 167677,
         "outputTokens": 3600,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 171282,
         "turns": 8
@@ -588,6 +708,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "local",
@@ -596,6 +717,7 @@
               "claude-a"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "parity",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -606,6 +728,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -614,6 +737,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-03T23:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "local",
@@ -622,6 +746,7 @@
               "claude-a"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "parity",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -632,6 +757,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -656,6 +782,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -663,6 +795,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 10,
             "model": "claude-a",
             "output_tokens": 0,
@@ -678,6 +811,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 3,
             "model": "claude-a",
             "output_tokens": 0,
@@ -693,6 +827,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 7,
             "model": "claude-a",
             "output_tokens": 0,
@@ -790,8 +925,37 @@
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 2,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-a": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "project": {
+            "parity": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          }
+        },
         "inputTokens": 20,
         "outputTokens": 0,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 20,
         "turns": 3
@@ -816,6 +980,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "desktop",
@@ -824,6 +989,7 @@
               "claude-a"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -834,6 +1000,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -842,6 +1009,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "laptop",
@@ -851,6 +1019,7 @@
               "gpt-y"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -861,6 +1030,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           },
           {
@@ -869,6 +1039,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-12T16:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "laptop",
@@ -877,6 +1048,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -887,6 +1059,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -896,6 +1069,12 @@
             "since": "2026-08-04T00:00:00.000000+00:00",
             "until": "2026-08-13T00:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -903,6 +1082,7 @@
             "cache_write_input_tokens": 3000,
             "cached_input_tokens": 20000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 23500,
             "model": "claude-a",
             "output_tokens": 800,
@@ -918,6 +1098,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "gpt-x",
             "output_tokens": 500,
@@ -933,6 +1114,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "gpt-x",
             "output_tokens": 100,
@@ -948,6 +1130,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "gpt-y",
             "output_tokens": 500,
@@ -963,6 +1146,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "gpt-y",
             "output_tokens": 1000,
@@ -978,6 +1162,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "gpt-y",
             "output_tokens": 0,
@@ -993,6 +1178,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 2000,
             "conversationKey": 2,
+            "estimatedCost": null,
             "input_tokens": 8000,
             "model": "copilot-m",
             "output_tokens": 700,
@@ -1126,8 +1312,67 @@
         "cacheWriteTokens": 3000,
         "calls": 5,
         "conversations": 3,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 5
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-a": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-y": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            },
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 75400,
         "outputTokens": 3100,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 78505,
         "turns": 4
@@ -1152,6 +1397,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -1161,6 +1407,7 @@
               "gpt-y"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -1171,6 +1418,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           }
         ],
@@ -1190,6 +1438,12 @@
             "since": "2026-08-04T06:00:00.000000+00:00",
             "until": null
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -1197,6 +1451,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "gpt-x",
             "output_tokens": 500,
@@ -1212,6 +1467,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "gpt-x",
             "output_tokens": 100,
@@ -1227,6 +1483,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "gpt-y",
             "output_tokens": 500,
@@ -1242,6 +1499,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "gpt-y",
             "output_tokens": 1000,
@@ -1257,6 +1515,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "gpt-y",
             "output_tokens": 0,
@@ -1342,8 +1601,42 @@
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-y": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          }
+        },
         "inputTokens": 43900,
         "outputTokens": 1600,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 45505,
         "turns": 2
@@ -1368,6 +1661,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "desktop",
@@ -1376,6 +1670,7 @@
               "claude-a"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -1386,6 +1681,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -1394,6 +1690,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "laptop",
@@ -1403,6 +1700,7 @@
               "gpt-y"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -1413,6 +1711,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           }
         ],
@@ -1422,6 +1721,12 @@
             "since": null,
             "until": "2026-08-11T00:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -1429,6 +1734,7 @@
             "cache_write_input_tokens": 3000,
             "cached_input_tokens": 20000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 23500,
             "model": "claude-a",
             "output_tokens": 800,
@@ -1444,6 +1750,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "gpt-x",
             "output_tokens": 500,
@@ -1459,6 +1766,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "gpt-x",
             "output_tokens": 100,
@@ -1474,6 +1782,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "gpt-y",
             "output_tokens": 500,
@@ -1489,6 +1798,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "gpt-y",
             "output_tokens": 1000,
@@ -1504,6 +1814,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "gpt-y",
             "output_tokens": 0,
@@ -1617,8 +1928,57 @@
         "cacheWriteTokens": 3500,
         "calls": 5,
         "conversations": 2,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 5
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-a": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            },
+            "gpt-y": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 4
+            },
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 4
+            }
+          }
+        },
         "inputTokens": 72900,
         "outputTokens": 2900,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 75805,
         "turns": 4
@@ -1643,6 +2003,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -1652,6 +2013,7 @@
               "gpt-y"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -1662,6 +2024,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           }
         ],
@@ -1713,6 +2076,15 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "selectedModels": [
+            "gpt-y"
+          ],
           "shareSafe": false
         },
         "modelCalls": [
@@ -1720,6 +2092,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "gpt-x",
             "output_tokens": 500,
@@ -1735,6 +2108,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "gpt-x",
             "output_tokens": 100,
@@ -1750,6 +2124,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "gpt-y",
             "output_tokens": 500,
@@ -1765,6 +2140,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "gpt-y",
             "output_tokens": 1000,
@@ -1780,6 +2156,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "gpt-y",
             "output_tokens": 0,
@@ -1865,8 +2242,37 @@
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-y": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          }
+        },
         "inputTokens": 120777,
         "outputTokens": 1500,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 122282,
         "turns": 1
@@ -1891,6 +2297,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-12T16:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -1899,6 +2306,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -1909,6 +2317,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -1960,6 +2369,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -1967,6 +2382,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 2000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 8000,
             "model": "copilot-m",
             "output_tokens": 700,
@@ -2012,8 +2428,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 8000,
         "outputTokens": 700,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 8700,
         "turns": 1
@@ -2038,6 +2483,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "machine-1",
@@ -2046,6 +2492,7 @@
               "model-1"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-2",
             "provider": "claude",
             "reasoning_output_tokens": 0,
@@ -2056,6 +2503,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -2064,6 +2512,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "machine-2",
@@ -2073,6 +2522,7 @@
               "model-5"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -2083,6 +2533,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           },
           {
@@ -2091,12 +2542,14 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "machine-2",
             "modelCalls": 0,
             "models": [],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -2107,6 +2560,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -2115,6 +2569,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 3,
             "machine": "machine-2",
@@ -2123,6 +2578,7 @@
               "model-4"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -2133,6 +2589,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -2141,6 +2598,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-12T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 4,
             "machine": "machine-2",
@@ -2149,6 +2607,7 @@
               "model-2"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-2",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -2159,6 +2618,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -2167,6 +2627,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 5,
             "machine": "machine-1",
@@ -2175,6 +2636,7 @@
               "model-3"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-3",
             "provider": "crush",
             "reasoning_output_tokens": 0,
@@ -2185,6 +2647,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -2193,6 +2656,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-21T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 6,
             "machine": "machine-2",
@@ -2201,6 +2665,7 @@
               "model-6"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-3",
             "provider": "cursor",
             "reasoning_output_tokens": 0,
@@ -2211,6 +2676,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -2262,6 +2728,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": true
         },
         "modelCalls": [
@@ -2269,6 +2741,7 @@
             "cache_write_input_tokens": 3000,
             "cached_input_tokens": 20000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 23500,
             "model": "model-1",
             "output_tokens": 800,
@@ -2284,6 +2757,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "model-4",
             "output_tokens": 500,
@@ -2299,6 +2773,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "model-4",
             "output_tokens": 100,
@@ -2314,6 +2789,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "model-5",
             "output_tokens": 500,
@@ -2329,6 +2805,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "model-5",
             "output_tokens": 1000,
@@ -2344,6 +2821,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "model-5",
             "output_tokens": 0,
@@ -2359,6 +2837,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 2000,
             "conversationKey": 4,
+            "estimatedCost": null,
             "input_tokens": 8000,
             "model": "model-2",
             "output_tokens": 700,
@@ -2374,6 +2853,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 5,
+            "estimatedCost": null,
             "input_tokens": 9000,
             "model": "model-3",
             "output_tokens": 0,
@@ -2389,6 +2869,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 6,
+            "estimatedCost": null,
             "input_tokens": 0,
             "model": "model-6",
             "output_tokens": 0,
@@ -2582,8 +3063,92 @@
         "cacheWriteTokens": 3500,
         "calls": 9,
         "conversations": 6,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 9
+        },
+        "costBreakdown": {
+          "model": {
+            "model-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-2": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-3": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-4": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            },
+            "model-5": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            },
+            "model-6": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "project-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 5
+            },
+            "project-2": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            },
+            "project-3": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 5
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "cursor": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 167677,
         "outputTokens": 3600,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 171282,
         "turns": 8
@@ -2608,6 +3173,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-05T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "machine-1",
@@ -2617,6 +3183,7 @@
               "model-2"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -2627,6 +3194,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 5,
             "visible_output_tokens": 0
           }
         ],
@@ -2636,6 +3204,12 @@
             "since": "2026-08-04T00:00:00.000000+00:00",
             "until": "2026-08-06T00:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": true
         },
         "modelCalls": [
@@ -2643,6 +3217,7 @@
             "cache_write_input_tokens": 500,
             "cached_input_tokens": 4000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 5500,
             "model": "model-1",
             "output_tokens": 500,
@@ -2658,6 +3233,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 900,
             "model": "model-1",
             "output_tokens": 100,
@@ -2673,6 +3249,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 1000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 3000,
             "model": "model-2",
             "output_tokens": 500,
@@ -2688,6 +3265,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 30000,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 40000,
             "model": "model-2",
             "output_tokens": 1000,
@@ -2703,6 +3281,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 77777,
             "model": "model-2",
             "output_tokens": 0,
@@ -2788,8 +3367,42 @@
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "model-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-2": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "project-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          }
+        },
         "inputTokens": 43900,
         "outputTokens": 1600,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 45505,
         "turns": 2
@@ -2814,6 +3427,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T10:00:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -2822,6 +3436,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -2832,6 +3447,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -2840,6 +3456,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "laptop",
@@ -2848,6 +3465,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -2858,6 +3476,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -2866,6 +3485,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "desktop",
@@ -2874,6 +3494,7 @@
               "crush-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "gamma",
             "provider": "crush",
             "reasoning_output_tokens": 0,
@@ -2884,6 +3505,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -2917,6 +3539,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -2924,6 +3552,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 20,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "copilot-m",
             "output_tokens": 20,
@@ -2939,6 +3568,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 2,
+            "estimatedCost": null,
             "input_tokens": 300,
             "model": "crush-m",
             "output_tokens": 0,
@@ -2984,8 +3614,52 @@
         "cacheWriteTokens": 0,
         "calls": 2,
         "conversations": 3,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 2
+        },
+        "costBreakdown": {
+          "model": {
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gamma": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 380,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 400,
         "turns": 1
@@ -3010,6 +3684,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3018,6 +3693,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -3028,6 +3704,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -3043,6 +3720,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -3050,6 +3733,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 20,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "copilot-m",
             "output_tokens": 20,
@@ -3074,8 +3758,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 80,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
         "turns": 0
@@ -3100,6 +3813,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "machine-2",
@@ -3108,6 +3822,7 @@
               "model-3"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -3118,6 +3833,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
             "visible_output_tokens": 0
           },
           {
@@ -3126,6 +3842,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "machine-2",
@@ -3134,6 +3851,7 @@
               "model-1"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-2",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -3144,6 +3862,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -3152,6 +3871,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "machine-1",
@@ -3160,6 +3880,7 @@
               "model-2"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-3",
             "provider": "crush",
             "reasoning_output_tokens": 0,
@@ -3170,6 +3891,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
@@ -3203,6 +3925,12 @@
           }
         ],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": true
         },
         "modelCalls": [
@@ -3210,6 +3938,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 20,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "model-1",
             "output_tokens": 20,
@@ -3225,6 +3954,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 2,
+            "estimatedCost": null,
             "input_tokens": 300,
             "model": "model-2",
             "output_tokens": 0,
@@ -3270,8 +4000,52 @@
         "cacheWriteTokens": 0,
         "calls": 2,
         "conversations": 3,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 2
+        },
+        "costBreakdown": {
+          "model": {
+            "model-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-2": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "project-2": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "project-3": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 380,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 400,
         "turns": 1
@@ -3296,6 +4070,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3304,6 +4079,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -3314,6 +4090,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -3322,6 +4099,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 1,
             "machine": "laptop",
@@ -3330,6 +4108,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -3340,6 +4119,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           },
           {
@@ -3348,6 +4128,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 2,
             "machine": "desktop",
@@ -3356,6 +4137,7 @@
               "crush-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "gamma",
             "provider": "crush",
             "reasoning_output_tokens": 0,
@@ -3366,11 +4148,18 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
         "ingestionRuns": [],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -3378,6 +4167,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 50,
             "model": "gpt-x",
             "output_tokens": 0,
@@ -3393,6 +4183,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 20,
             "conversationKey": 1,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "copilot-m",
             "output_tokens": 20,
@@ -3408,6 +4199,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 2,
+            "estimatedCost": null,
             "input_tokens": 300,
             "model": "crush-m",
             "output_tokens": 0,
@@ -3453,8 +4245,67 @@
         "cacheWriteTokens": 0,
         "calls": 3,
         "conversations": 3,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gamma": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "crush": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 430,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 450,
         "turns": 1
@@ -3479,6 +4330,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": null,
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3487,6 +4339,7 @@
               "copilot-m"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "beta",
             "provider": "copilot",
             "reasoning_output_tokens": 0,
@@ -3497,11 +4350,21 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
             "visible_output_tokens": 0
           }
         ],
         "ingestionRuns": [],
         "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "selectedModels": [
+            "copilot-m"
+          ],
           "shareSafe": false
         },
         "modelCalls": [
@@ -3509,6 +4372,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 20,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "copilot-m",
             "output_tokens": 20,
@@ -3533,8 +4397,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "copilot-m": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 80,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
         "turns": 0
@@ -3559,6 +4452,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T14:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3567,6 +4461,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -3577,6 +4472,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -3586,6 +4482,12 @@
             "since": "2026-08-10T13:00:00.000000+00:00",
             "until": "2026-08-10T22:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -3593,6 +4495,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -3608,6 +4511,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -3673,8 +4577,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 150,
         "outputTokens": 50,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 200,
         "turns": 1
@@ -3699,6 +4632,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T00:00:00+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "machine-1",
@@ -3707,6 +4641,7 @@
               "model-1"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "project-1",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -3717,6 +4652,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -3726,6 +4662,12 @@
             "since": "2026-08-10T00:00:00.000000+00:00",
             "until": "2026-08-11T00:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": true
         },
         "modelCalls": [
@@ -3733,6 +4675,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "model-1",
             "output_tokens": 20,
@@ -3748,6 +4691,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "model-1",
             "output_tokens": 50,
@@ -3813,8 +4757,37 @@
         "cacheWriteTokens": 0,
         "calls": 2,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 2
+        },
+        "costBreakdown": {
+          "model": {
+            "model-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "project-1": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          }
+        },
         "inputTokens": 230,
         "outputTokens": 70,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 300,
         "turns": 2
@@ -3839,6 +4812,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3847,6 +4821,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -3857,6 +4832,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -3876,6 +4852,12 @@
             "since": "2026-08-10T12:00:00.000000+00:00",
             "until": null
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -3883,6 +4865,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -3898,6 +4881,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -3963,8 +4947,37 @@
         "cacheWriteTokens": 0,
         "calls": 2,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 2
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 2
+            }
+          }
+        },
         "inputTokens": 230,
         "outputTokens": 70,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 300,
         "turns": 2
@@ -3989,6 +5002,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -3997,6 +5011,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -4007,6 +5022,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -4026,6 +5042,12 @@
             "since": "2026-08-10T12:00:00.001000+00:00",
             "until": null
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -4033,6 +5055,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -4048,6 +5071,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -4113,8 +5137,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 150,
         "outputTokens": 50,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 200,
         "turns": 1
@@ -4139,6 +5192,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -4147,6 +5201,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -4157,6 +5212,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -4166,6 +5222,12 @@
             "since": "2026-08-10T11:00:00.000000+00:00",
             "until": "2026-08-10T12:00:00.001000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -4173,6 +5235,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -4188,6 +5251,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -4253,8 +5317,37 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 80,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
         "turns": 1
@@ -4279,6 +5372,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -4287,6 +5381,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -4297,6 +5392,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -4306,6 +5402,12 @@
             "since": "2026-08-10T11:00:00.000000+00:00",
             "until": "2026-08-10T12:00:00.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -4313,6 +5415,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -4328,6 +5431,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -4393,8 +5497,19 @@
         "cacheWriteTokens": 0,
         "calls": 0,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 0
+        },
+        "costBreakdown": {
+          "model": {},
+          "project": {},
+          "provider": {}
+        },
         "inputTokens": 0,
         "outputTokens": 0,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 0,
         "turns": 0
@@ -4419,6 +5534,7 @@
             "compactions": 0,
             "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
+            "estimatedCost": null,
             "input_tokens": 0,
             "key": 0,
             "machine": "laptop",
@@ -4427,6 +5543,7 @@
               "gpt-x"
             ],
             "output_tokens": 0,
+            "pricedCalls": 0,
             "project": "alpha",
             "provider": "codex",
             "reasoning_output_tokens": 0,
@@ -4437,6 +5554,7 @@
             "turns": 0,
             "unattributed_tokens": 0,
             "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
             "visible_output_tokens": 0
           }
         ],
@@ -4446,6 +5564,12 @@
             "since": null,
             "until": "2026-08-10T12:00:01.000000+00:00"
           },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
           "shareSafe": false
         },
         "modelCalls": [
@@ -4453,6 +5577,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 80,
             "model": "gpt-x",
             "output_tokens": 20,
@@ -4468,6 +5593,7 @@
             "cache_write_input_tokens": 0,
             "cached_input_tokens": 0,
             "conversationKey": 0,
+            "estimatedCost": null,
             "input_tokens": 150,
             "model": "gpt-x",
             "output_tokens": 50,
@@ -4533,14 +5659,1670 @@
         "cacheWriteTokens": 0,
         "calls": 1,
         "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-x": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
         "inputTokens": 80,
         "outputTokens": 20,
+        "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
         "turns": 2
       },
       "name": "millisecond-until-near-second"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-05T12:00:00.000000+00:00",
+            "estimatedCost": 0.05535,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "desktop",
+            "modelCalls": 0,
+            "models": [
+              "claude-opus-4-5",
+              "claude-haiku-4-5",
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 2,
+            "project": "beta",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T12:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 3,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T12:00:00.000000+00:00",
+            "estimatedCost": 0.0112,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5",
+              "gpt-5-mini"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 3,
+            "project": "alpha",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T16:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 2,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "beta",
+            "provider": "copilot",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T15:00:00.000000+00:00",
+            "tokenSemantics": "conversation-aggregate",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-06T10:30:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 3,
+            "machine": "desktop",
+            "modelCalls": 0,
+            "models": [
+              "claude-opus-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "gamma",
+            "provider": "cursor",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T10:00:00.000000+00:00",
+            "tokenSemantics": "unavailable",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-06T09:00:00.000000+00:00",
+            "estimatedCost": 1.018,
+            "input_tokens": 0,
+            "key": 4,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gemini-3.1-pro-preview"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 1,
+            "project": "gamma",
+            "provider": "gemini",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T08:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "codex",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "copilot",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "cursor",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "gemini",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "shareSafe": false
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 3000,
+            "cached_input_tokens": 20000,
+            "conversationKey": 0,
+            "estimatedCost": 0.055,
+            "input_tokens": 23500,
+            "model": "claude-opus-4-5",
+            "output_tokens": 800,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T12:00:00.000000+00:00",
+            "total_tokens": 24300,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 800
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00035,
+            "input_tokens": 100,
+            "model": "anthropic/claude-haiku-4-5",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T13:00:00.000000+00:00",
+            "total_tokens": 150,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 250000,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T09:00:00.000000+00:00",
+            "total_tokens": 250100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 250000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "claude-mystery",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T10:00:00.000000+00:00",
+            "total_tokens": 110,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "claude-opus-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T11:00:00.000000+00:00",
+            "total_tokens": 0,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 4000,
+            "conversationKey": 1,
+            "estimatedCost": 0.00675,
+            "input_tokens": 5000,
+            "model": "gpt-5",
+            "output_tokens": 500,
+            "reasoning_output_tokens": 200,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 5500,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 1000,
+            "visible_output_tokens": 300
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": 0.0007,
+            "input_tokens": 2000,
+            "model": "gpt-5-mini",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T09:00:00.000000+00:00",
+            "total_tokens": 2100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 2000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 200,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 700,
+            "model": "gpt-5",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T10:00:00.000000+00:00",
+            "total_tokens": 750,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "gpt-5",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T11:00:00.000000+00:00",
+            "total_tokens": 115,
+            "turnKey": null,
+            "unattributed_tokens": 5,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": 0.00375,
+            "input_tokens": 3000,
+            "model": "gpt-5-2025-08-07",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 3000,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 3000,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 2000,
+            "conversationKey": 2,
+            "estimatedCost": null,
+            "input_tokens": 8000,
+            "model": "gpt-5",
+            "output_tokens": 700,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 8700,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 6000,
+            "visible_output_tokens": 700
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 3,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "claude-opus-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-06T10:01:00.000000+00:00",
+            "total_tokens": 0,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 4,
+            "estimatedCost": 1.018,
+            "input_tokens": 250000,
+            "model": "gemini-3.1-pro-preview",
+            "output_tokens": 1000,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-06T08:30:00.000000+00:00",
+            "total_tokens": 251000,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 250000,
+            "visible_output_tokens": 1000
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-04T12:00:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T12:00:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 4.792627,
+        "cacheReadTokens": 26000,
+        "cacheWriteTokens": 3200,
+        "calls": 13,
+        "conversations": 5,
+        "cost": {
+          "amount": 1.08455,
+          "pricedCalls": 6,
+          "unpricedCalls": 7
+        },
+        "costBreakdown": {
+          "model": {
+            "anthropic/claude-haiku-4-5": {
+              "amount": 0.00035,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "claude-mystery": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "claude-opus-4-5": {
+              "amount": 0.055,
+              "pricedCalls": 1,
+              "unpricedCalls": 2
+            },
+            "claude-sonnet-4-5": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gemini-3.1-pro-preview": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "gpt-5": {
+              "amount": 0.00675,
+              "pricedCalls": 1,
+              "unpricedCalls": 3
+            },
+            "gpt-5-2025-08-07": {
+              "amount": 0.00375,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "gpt-5-mini": {
+              "amount": 0.0007,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": 0.0112,
+              "pricedCalls": 3,
+              "unpricedCalls": 2
+            },
+            "beta": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 4
+            },
+            "gamma": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 3
+            },
+            "codex": {
+              "amount": 0.0112,
+              "pricedCalls": 3,
+              "unpricedCalls": 2
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "cursor": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gemini": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            }
+          }
+        },
+        "inputTokens": 542500,
+        "outputTokens": 3320,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 200,
+        "totalTokens": 545825,
+        "turns": 1
+      },
+      "name": "priced-all"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-05T00:00:00+00:00",
+            "estimatedCost": 0.05535,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "machine-1",
+            "modelCalls": 0,
+            "models": [
+              "model-4",
+              "model-2",
+              "model-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 2,
+            "project": "project-2",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T00:00:00+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 3,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T00:00:00+00:00",
+            "estimatedCost": 0.0112,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "machine-2",
+            "modelCalls": 0,
+            "models": [
+              "model-7",
+              "model-9"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 3,
+            "project": "project-1",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T00:00:00+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T00:00:00+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 2,
+            "machine": "machine-2",
+            "modelCalls": 0,
+            "models": [
+              "model-7"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "project-2",
+            "provider": "copilot",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T00:00:00+00:00",
+            "tokenSemantics": "conversation-aggregate",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-06T00:00:00+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 3,
+            "machine": "machine-1",
+            "modelCalls": 0,
+            "models": [
+              "model-4"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "project-3",
+            "provider": "cursor",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T00:00:00+00:00",
+            "tokenSemantics": "unavailable",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-06T00:00:00+00:00",
+            "estimatedCost": 1.018,
+            "input_tokens": 0,
+            "key": 4,
+            "machine": "machine-2",
+            "modelCalls": 0,
+            "models": [
+              "model-6"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 1,
+            "project": "project-3",
+            "provider": "gemini",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-06T00:00:00+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00+00:00",
+            "malformed": 0,
+            "provider": "codex",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00+00:00",
+            "malformed": 0,
+            "provider": "copilot",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00+00:00",
+            "malformed": 0,
+            "provider": "cursor",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00+00:00",
+            "malformed": 0,
+            "provider": "gemini",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "shareSafe": true
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 3000,
+            "cached_input_tokens": 20000,
+            "conversationKey": 0,
+            "estimatedCost": 0.055,
+            "input_tokens": 23500,
+            "model": "model-4",
+            "output_tokens": 800,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00+00:00",
+            "total_tokens": 24300,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 800
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00035,
+            "input_tokens": 100,
+            "model": "model-1",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00+00:00",
+            "total_tokens": 150,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 250000,
+            "model": "model-5",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T00:00:00+00:00",
+            "total_tokens": 250100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 250000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "model-3",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T00:00:00+00:00",
+            "total_tokens": 110,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "model-4",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T00:00:00+00:00",
+            "total_tokens": 0,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 4000,
+            "conversationKey": 1,
+            "estimatedCost": 0.00675,
+            "input_tokens": 5000,
+            "model": "model-7",
+            "output_tokens": 500,
+            "reasoning_output_tokens": 200,
+            "timestamp": "2026-08-03T00:00:00+00:00",
+            "total_tokens": 5500,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 1000,
+            "visible_output_tokens": 300
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": 0.0007,
+            "input_tokens": 2000,
+            "model": "model-9",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00+00:00",
+            "total_tokens": 2100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 2000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 200,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 700,
+            "model": "model-7",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00+00:00",
+            "total_tokens": 750,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "model-7",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00+00:00",
+            "total_tokens": 115,
+            "turnKey": null,
+            "unattributed_tokens": 5,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": 0.00375,
+            "input_tokens": 3000,
+            "model": "model-8",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 3000,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 3000,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 2000,
+            "conversationKey": 2,
+            "estimatedCost": null,
+            "input_tokens": 8000,
+            "model": "model-7",
+            "output_tokens": 700,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 8700,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 6000,
+            "visible_output_tokens": 700
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 3,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "model-4",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-06T00:00:00+00:00",
+            "total_tokens": 0,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 4,
+            "estimatedCost": 1.018,
+            "input_tokens": 250000,
+            "model": "model-6",
+            "output_tokens": 1000,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-06T00:00:00+00:00",
+            "total_tokens": 251000,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 250000,
+            "visible_output_tokens": 1000
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-04T00:00:00+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T00:00:00+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 4.792627,
+        "cacheReadTokens": 26000,
+        "cacheWriteTokens": 3200,
+        "calls": 13,
+        "conversations": 5,
+        "cost": {
+          "amount": 1.08455,
+          "pricedCalls": 6,
+          "unpricedCalls": 7
+        },
+        "costBreakdown": {
+          "model": {
+            "model-1": {
+              "amount": 0.00035,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "model-3": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-4": {
+              "amount": 0.055,
+              "pricedCalls": 1,
+              "unpricedCalls": 2
+            },
+            "model-5": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "model-6": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "model-7": {
+              "amount": 0.00675,
+              "pricedCalls": 1,
+              "unpricedCalls": 3
+            },
+            "model-8": {
+              "amount": 0.00375,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "model-9": {
+              "amount": 0.0007,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            }
+          },
+          "project": {
+            "project-1": {
+              "amount": 0.0112,
+              "pricedCalls": 3,
+              "unpricedCalls": 2
+            },
+            "project-2": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 4
+            },
+            "project-3": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 3
+            },
+            "codex": {
+              "amount": 0.0112,
+              "pricedCalls": 3,
+              "unpricedCalls": 2
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "cursor": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "gemini": {
+              "amount": 1.018,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            }
+          }
+        },
+        "inputTokens": 542500,
+        "outputTokens": 3320,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 200,
+        "totalTokens": 545825,
+        "turns": 1
+      },
+      "name": "priced-share-safe"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": "claude"
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-05T12:00:00.000000+00:00",
+            "estimatedCost": 0.05535,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "desktop",
+            "modelCalls": 0,
+            "models": [
+              "claude-opus-4-5",
+              "claude-haiku-4-5",
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 2,
+            "project": "beta",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T12:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 3,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [],
+        "meta": {
+          "exportWindow": {
+            "since": "2026-08-04T00:00:00.000000+00:00",
+            "until": "2026-08-05T00:00:00.000000+00:00"
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "shareSafe": false
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 3000,
+            "cached_input_tokens": 20000,
+            "conversationKey": 0,
+            "estimatedCost": 0.055,
+            "input_tokens": 23500,
+            "model": "claude-opus-4-5",
+            "output_tokens": 800,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T12:00:00.000000+00:00",
+            "total_tokens": 24300,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 800
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00035,
+            "input_tokens": 100,
+            "model": "anthropic/claude-haiku-4-5",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T13:00:00.000000+00:00",
+            "total_tokens": 150,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 250000,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T09:00:00.000000+00:00",
+            "total_tokens": 250100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 250000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "claude-mystery",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T10:00:00.000000+00:00",
+            "total_tokens": 110,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "model": "claude-opus-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-05T11:00:00.000000+00:00",
+            "total_tokens": 0,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 1000,
+            "endedAt": "2026-08-04T12:00:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T12:00:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 84.745763,
+        "cacheReadTokens": 20000,
+        "cacheWriteTokens": 3000,
+        "calls": 2,
+        "conversations": 1,
+        "cost": {
+          "amount": 0.05535,
+          "pricedCalls": 2,
+          "unpricedCalls": 0
+        },
+        "costBreakdown": {
+          "model": {
+            "anthropic/claude-haiku-4-5": {
+              "amount": 0.00035,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            },
+            "claude-opus-4-5": {
+              "amount": 0.055,
+              "pricedCalls": 1,
+              "unpricedCalls": 0
+            }
+          },
+          "project": {
+            "beta": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 0
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": 0.05535,
+              "pricedCalls": 2,
+              "unpricedCalls": 0
+            }
+          }
+        },
+        "inputTokens": 23600,
+        "outputTokens": 850,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 24450,
+        "turns": 1
+      },
+      "name": "priced-window-provider"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "gpt-5",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T12:00:00.000000+00:00",
+            "estimatedCost": 0.0112,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5",
+              "gpt-5-mini"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 3,
+            "project": "alpha",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 2,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T16:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "gpt-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "beta",
+            "provider": "copilot",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T15:00:00.000000+00:00",
+            "tokenSemantics": "conversation-aggregate",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "codex",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "copilot",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "cursor",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "gemini",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "selectedModels": [
+            "gpt-5"
+          ],
+          "shareSafe": false
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 4000,
+            "conversationKey": 0,
+            "estimatedCost": 0.00675,
+            "input_tokens": 5000,
+            "model": "gpt-5",
+            "output_tokens": 500,
+            "reasoning_output_tokens": 200,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 5500,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 1000,
+            "visible_output_tokens": 300
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.0007,
+            "input_tokens": 2000,
+            "model": "gpt-5-mini",
+            "output_tokens": 100,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T09:00:00.000000+00:00",
+            "total_tokens": 2100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 2000,
+            "visible_output_tokens": 100
+          },
+          {
+            "cache_write_input_tokens": 200,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 700,
+            "model": "gpt-5",
+            "output_tokens": 50,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T10:00:00.000000+00:00",
+            "total_tokens": 750,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 500,
+            "visible_output_tokens": 50
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "gpt-5",
+            "output_tokens": 10,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T11:00:00.000000+00:00",
+            "total_tokens": 115,
+            "turnKey": null,
+            "unattributed_tokens": 5,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 10
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00375,
+            "input_tokens": 3000,
+            "model": "gpt-5-2025-08-07",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 3000,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 3000,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 2000,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 8000,
+            "model": "gpt-5",
+            "output_tokens": 700,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 8700,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 6000,
+            "visible_output_tokens": 700
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 43.478261,
+        "cacheReadTokens": 6000,
+        "cacheWriteTokens": 200,
+        "calls": 4,
+        "conversations": 2,
+        "cost": {
+          "amount": 0.00675,
+          "pricedCalls": 1,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "gpt-5": {
+              "amount": 0.00675,
+              "pricedCalls": 1,
+              "unpricedCalls": 3
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": 0.00675,
+              "pricedCalls": 1,
+              "unpricedCalls": 2
+            },
+            "beta": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "codex": {
+              "amount": 0.00675,
+              "pricedCalls": 1,
+              "unpricedCalls": 2
+            },
+            "copilot": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
+        "inputTokens": 13800,
+        "outputTokens": 1260,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 200,
+        "totalTokens": 15065,
+        "turns": 0
+      },
+      "name": "priced-model-filter"
     }
   ],
-  "description": "Generated by tests/report_fixtures.py from synthetic records. The analytics tests check that dashboard calculations over each dataset equal the terminal report totals."
+  "description": "Generated by tests/report_fixtures.py from synthetic records. The analytics tests check that dashboard calculations over each dataset equal the terminal report totals, estimated costs included."
 }

@@ -329,8 +329,20 @@ Codex-specific variants that the OpenAI pricing page does not list, Gemini model
 whose price changes on a scheduled date, and context-cache storage fees are not
 estimated.
 
-`--pricing PATH` merges a local override file over the bundled prices. The file is
-untrusted: it must be a regular file of at most 256 KiB, UTF-8 JSON without duplicate
+The dashboard, the reporting API, and `export` carry the same estimate. The offline
+and online dashboards add an `Est. cost` headline metric, an estimated-cost calendar
+metric, cost breakdowns by provider, project, and model in the Activity and Models
+widgets, and an `Est. cost` column in the conversation explorer and detail. Each
+labels the value as an estimate at public API list prices with the pricing version.
+A day, row, or conversation whose calls are all unpriced shows `n/a`, never `$0.00`,
+and a sum that leaves unpriced calls out is marked `(partial)`. `export --csv` appends
+`estimated_cost` (an exact decimal, empty when unpriced), `pricing_currency`,
+`pricing_version`, and `pricing_override_version` to `model_calls.csv`; the other CSV
+tables are unchanged. Share-safe dashboards keep the estimates under their
+pseudonymized labels.
+
+`--pricing PATH` merges a local override file over the bundled prices for `report`,
+`quick`, and `export`. The file is untrusted: it must be a regular file of at most 256 KiB, UTF-8 JSON without duplicate
 keys or non-finite numbers, in this exact shape:
 
 ```json

@@ -33,6 +33,15 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unknown models and non-additive token semantics display as `n/a`. Every output
   states that the value is an estimate, not an invoice. `--pricing PATH` merges a
   strictly validated local override file.
+- The offline and online dashboards, the reporting API, and CSV exports show the same
+  estimated cost: a headline metric, a daily calendar metric, breakdowns by provider,
+  project, and model, and a per-conversation column, each labelled as an estimate at
+  public API list prices with its pricing version. The dashboard dataset adds optional
+  `meta.pricing`, per-call `estimatedCost`, and per-conversation `estimatedCost`,
+  `pricedCalls`, and `unpricedCalls` fields within contract version 1;
+  `model_calls.csv` adds `estimated_cost` and the pricing currency and versions.
+  `export --pricing PATH` applies a local override. Unpriced values show as `n/a`,
+  never zero, and partial sums are flagged.
 
 ### Changed
 

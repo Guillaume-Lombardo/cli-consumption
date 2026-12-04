@@ -320,6 +320,109 @@ describe("persistent dashboard", () => {
     expect(screen.queryByRole("complementary", { name: "Widget catalog" })).toBeNull();
   });
 
+  it("shows labelled cost estimates and never renders unpriced calls as zero", async () => {
+    const priced = dataset();
+    priced.meta.pricing = {
+      currency: "USD",
+      effectiveDate: "2026-12-04",
+      overrideVersion: null,
+      version: "2026.12.04",
+    };
+    const [call] = priced.modelCalls;
+    if (!call) throw new Error("missing_fixture_call");
+    priced.modelCalls = [
+      { ...call, estimatedCost: 0.5 },
+      { ...call, estimatedCost: null, timestamp: "2026-08-02T01:06:00Z" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) return Response.json(priced);
+      if (url.endsWith("/conversations")) {
+        return Response.json({
+          contractVersion: 1,
+          items: [
+            {
+              compactions: 0,
+              conversationRef: "a".repeat(32),
+              durationSeconds: 3_600,
+              endedAt: "2026-08-02T02:00:00Z",
+              estimatedCost: null,
+              machine: "machine-a",
+              models: ["model-a"],
+              pricedCalls: 0,
+              project: PROJECT,
+              provider: "codex",
+              startedAt: "2026-08-02T01:00:00Z",
+              tokenSemantics: "additive",
+              total_tokens: 140,
+              turns: 1,
+              unpricedCalls: 2,
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      throw new Error("unexpected_test_request");
+    });
+    render(<DashboardClient />);
+
+    const headline = (await screen.findAllByText("Est. cost"))
+      .map((node) => node.closest(".metric-card"))
+      .find(Boolean);
+    expect(headline).toHaveTextContent("$0.50 (partial)");
+    expect(headline).toHaveTextContent("1 unpriced call excluded, not counted as zero");
+    expect(
+      screen.getByText(
+        "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Estimate at public API list prices · not an invoice").length,
+    ).toBeGreaterThan(0);
+    const explorer = screen
+      .getByRole("heading", { name: "Conversation explorer" })
+      .closest("section") as HTMLElement;
+    await waitFor(() =>
+      expect(within(explorer).getAllByText("n/a").length).toBeGreaterThan(0),
+    );
+    expect(within(explorer).queryByText("$0.00")).toBeNull();
+  });
+
+  it("narrows calls to the selected model like the terminal report", async () => {
+    const priced = dataset();
+    priced.meta.pricing = {
+      currency: "USD",
+      effectiveDate: "2026-12-04",
+      overrideVersion: null,
+      version: "2026.12.04",
+    };
+    priced.filters.models = ["model-a", "model-b"];
+    const [call] = priced.modelCalls;
+    if (!call) throw new Error("missing_fixture_call");
+    priced.modelCalls = [
+      { ...call, estimatedCost: 0.5 },
+      { ...call, estimatedCost: 0.25, model: "model-b" },
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) return Response.json(priced);
+      return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+    });
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    const headline = async () =>
+      (await screen.findAllByText("Est. cost"))
+        .map((node) => node.closest(".metric-card"))
+        .find(Boolean);
+
+    expect(await headline()).toHaveTextContent("$0.75");
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "Model" }),
+      "model-a",
+    );
+    await waitFor(async () => expect(await headline()).toHaveTextContent("$0.50"));
+  });
+
   it("keeps an undoable draft across filters and saves it with its baseline ETag", async () => {
     const requests: Array<{ body: DashboardLayoutV1; etag: string | null }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

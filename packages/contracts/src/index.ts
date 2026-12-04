@@ -225,17 +225,22 @@ export interface TokenComposition {
 
 export const MAX_TOKEN_SERIES_LABEL_BUCKETS = 5 as const;
 
-export type ActivityMetric = "tokens" | "turns" | "conversations" | "duration";
+export type ActivityMetric = "tokens" | "cost" | "turns" | "conversations" | "duration";
 export type TokenBreakdownDimension = "provider" | "model";
 export type TokenSeriesBucketId =
   | `${TokenBreakdownDimension}:label:${number}`
   | `${TokenBreakdownDimension}:remainder`;
 
-/** One calendar day; unobserved cells distinguish missing coverage from a zero. */
+/**
+ * One calendar day; unobserved cells distinguish missing coverage from a zero.
+ * `values.cost` is absent when the day has calls but none could be priced, and
+ * `unpricedCalls` counts the calls a present cost leaves out.
+ */
 export interface ActivityDay {
   date: string;
   values: Partial<Record<ActivityMetric, number>>;
   observed: boolean;
+  unpricedCalls?: number;
 }
 
 /** A bounded category in one token-series day. IDs never reuse display labels. */
@@ -272,7 +277,27 @@ export interface DashboardChartCatalog {
   };
 }
 
-export interface DashboardConversation extends TokenComposition {
+/** The prices behind every estimate of one dataset (ADR 0008). */
+export interface DashboardPricing {
+  currency: string;
+  version: string;
+  effectiveDate: string;
+  overrideVersion: string | null;
+}
+
+/**
+ * Optional, additive cost fields of contract version 1. A `null` or absent estimate
+ * means "unavailable" and is never a zero cost.
+ */
+export interface DashboardConversationCost {
+  estimatedCost?: number | null;
+  pricedCalls?: number;
+  unpricedCalls?: number;
+}
+
+export interface DashboardConversation
+  extends TokenComposition,
+    DashboardConversationCost {
   key: LocalKey;
   provider: string;
   tokenSemantics: TokenSemantics;
@@ -305,6 +330,8 @@ export interface DashboardModelCall extends TokenComposition {
   turnKey: LocalKey | null;
   timestamp: NullableTimestamp;
   model: string;
+  /** Estimate at public API list prices in `meta.pricing.currency`; null = unpriced. */
+  estimatedCost?: number | null;
 }
 
 export interface DashboardToolCall {
@@ -376,6 +403,9 @@ export interface DashboardDatasetV1 {
   meta: {
     shareSafe: boolean;
     exportWindow?: { since: NullableTimestamp; until: NullableTimestamp };
+    pricing?: DashboardPricing;
+    /** Model filter of the query that produced the dataset (aliases if share-safe). */
+    selectedModels?: string[];
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -410,6 +440,45 @@ const DATASET_SECTIONS = [
   "ingestionRuns",
 ] as const;
 
+const PRICING_KEYS = ["currency", "version", "effectiveDate", "overrideVersion"];
+const PRICING_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
+function validCost(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value) && value >= 0)
+  );
+}
+
+function validCount(value: unknown): boolean {
+  return value === undefined || (Number.isSafeInteger(value) && Number(value) >= 0);
+}
+
+/** Validate optional pricing metadata; every rendered value is a closed format. */
+function validSelectedModels(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((model) => typeof model === "string"))
+  );
+}
+
+function validPricing(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!object(value) || !exactKeys(value, PRICING_KEYS)) return false;
+  return (
+    typeof value.currency === "string" &&
+    /^[A-Z]{3}$/.test(value.currency) &&
+    typeof value.version === "string" &&
+    PRICING_VERSION.test(value.version) &&
+    typeof value.effectiveDate === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value.effectiveDate) &&
+    (value.overrideVersion === null ||
+      (typeof value.overrideVersion === "string" &&
+        PRICING_VERSION.test(value.overrideVersion)))
+  );
+}
+
 /** Fail closed before analytics consume an unknown or incomplete contract. */
 export function assertDashboardDatasetV1(
   value: unknown,
@@ -424,8 +493,23 @@ export function assertDashboardDatasetV1(
     typeof meta !== "object" ||
     meta === null ||
     typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
+    !validPricing((meta as Record<string, unknown>).pricing) ||
+    !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
+    throw new TypeError("invalid_dashboard_dataset");
+  }
+  const invalidCall = (candidate.modelCalls as unknown[]).some(
+    (call) => !object(call) || !validCost(call.estimatedCost),
+  );
+  const invalidConversation = (candidate.conversations as unknown[]).some(
+    (conversation) =>
+      !object(conversation) ||
+      !validCost(conversation.estimatedCost) ||
+      !validCount(conversation.pricedCalls) ||
+      !validCount(conversation.unpricedCalls),
+  );
+  if (invalidCall || invalidConversation) {
     throw new TypeError("invalid_dashboard_dataset");
   }
 }

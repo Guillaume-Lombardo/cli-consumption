@@ -398,6 +398,24 @@ strictly validated, and reduced to fixed error codes that never echo its path or
 content. Only its validated `version` string reaches the output. Pricing makes no
 network request.
 
+Dashboards, the reporting API, and CSV exports carry the same read-time estimate. The
+dashboard dataset adds `meta.pricing` with exactly `currency`, `version`,
+`effectiveDate`, and `overrideVersion`; `estimatedCost` on each model call; and
+`estimatedCost`, `pricedCalls`, and `unpricedCalls` on each conversation. The reporting
+API's dashboard, conversation-list, and conversation-detail responses return those
+fields unchanged, and the list and detail responses add the same top-level `pricing`
+object. A dataset produced for a model filter adds `meta.selectedModels`, the
+selected model names (their `model-N` aliases in share-safe output), so an exported
+dashboard opens on the model it was exported for. `model_calls.csv` adds `estimated_cost`, `pricing_currency`,
+`pricing_version`, and `pricing_override_version`. An unpriced call is `null` in JSON
+and an empty CSV cell, never `0`. Each call is priced from its raw model name before
+share-safe pseudonymization, so a share-safe dashboard shows the same amounts with the
+same `model-N`, `project-N`, and `machine-N` aliases. Pricing reads the stored one-hour
+cache-write counter, which remains unpublished in every export. Because an estimate is
+a public price applied to visible token counters, a recipient can compare the ratio
+with public price lists and may narrow down which vendor model family a pseudonymized
+model belongs to; share-safe output remains minimized, not anonymous.
+
 ## MCP usage tools
 
 `cli-consumption mcp` reads an existing local SQLite usage database in read-only

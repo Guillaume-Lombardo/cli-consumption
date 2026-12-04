@@ -1097,11 +1097,20 @@ def export_command(
             ),
         ),
     ] = None,
+    pricing: Annotated[
+        Path | None,
+        typer.Option(
+            "--pricing",
+            help="Local price override file merged over the bundled prices.",
+        ),
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
 ) -> None:
     """Write a self-contained HTML dashboard and optional detailed CSV tables."""
+    from cli_consumption.pricing import PricingError, load_pricing
+
     if share_safe and not dashboard:
         raise typer.BadParameter("--share-safe requires --dashboard")
     if share_safe and csv_exports:
@@ -1122,10 +1131,18 @@ def export_command(
         raise typer.BadParameter(
             "--share-safe output directory must be empty or contain only dashboard.html"
         )
+    try:
+        prices = load_pricing(pricing)
+    except PricingError as error:
+        _abort_report(error.code, json_output=json_output)
     engine = _open_database(database)
     try:
         initialize_database(engine)
-        paths = export_csv(engine, output, window=window) if csv_exports else []
+        paths = (
+            export_csv(engine, output, window=window, pricing=prices)
+            if csv_exports
+            else []
+        )
         if dashboard:
             dashboard_path = output / "dashboard.html"
             try:
@@ -1134,6 +1151,7 @@ def export_command(
                     dashboard_path,
                     share_safe=share_safe,
                     window=window,
+                    pricing=prices,
                 )
             except DashboardLimitError:
                 hint = "narrow the export with --since and/or --until"

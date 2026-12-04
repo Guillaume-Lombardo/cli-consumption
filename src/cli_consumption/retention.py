@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -8,7 +9,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from cli_consumption.schema import upgrade_database
-from cli_consumption.storage import Conversation, IngestionRun, Subagent
+from cli_consumption.storage import (
+    FILE_CACHE_SALT_KEY,
+    Conversation,
+    FileParseCache,
+    IngestionRun,
+    Subagent,
+)
 from cli_consumption.timestamps import canonical_timestamp
 
 
@@ -54,6 +61,18 @@ def retain_before(
             select(func.count()).select_from(IngestionRun).where(ingestion_filter)
         )
         if apply:
+            session.execute(delete(FileParseCache))
+            if engine.dialect.name == "sqlite":
+                # Reject pending writes created before this retention transaction.
+                session.add(
+                    FileParseCache(
+                        key=FILE_CACHE_SALT_KEY,
+                        stamp="",
+                        digest=secrets.token_hex(32),
+                        read_bytes=0,
+                        payload=b"",
+                    )
+                )
             session.execute(delete(Conversation).where(conversation_filter))
             session.execute(delete(Subagent).where(subagent_filter))
             session.execute(delete(IngestionRun).where(ingestion_filter))

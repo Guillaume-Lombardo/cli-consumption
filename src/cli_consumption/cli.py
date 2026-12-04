@@ -37,6 +37,10 @@ from cli_consumption.adapters.registry import (
 )
 from cli_consumption.dashboard import DashboardLimitError, generate_dashboard
 from cli_consumption.exporting import export_csv
+from cli_consumption.file_parse_cache import (
+    ACTIVE_NORMALIZATION_VERSION,
+    local_file_cache,
+)
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.reporting import parse_export_window
 from cli_consumption.retention import retain_before
@@ -240,8 +244,35 @@ def collect(
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit a deterministic JSON result.")
     ] = False,
+    full: Annotated[
+        bool, typer.Option("--full", help="Reparse every provider file.")
+    ] = False,
+    cache_stats: Annotated[
+        bool,
+        typer.Option("--cache-stats", help="Print the reused file count to stderr."),
+    ] = False,
 ) -> None:
     """Collect one or more local/copied CLI data directories into SQL storage."""
+    with local_file_cache(database, full=full) as cache:
+        _collect_local(
+            source, database, provider, project, strict, incremental, json_output
+        )
+        if cache is not None:
+            cache.publish()
+        if cache_stats:
+            hits = cache.hits if cache is not None else 0
+            typer.echo(f"Reused {hits} provider file parse(s).", err=True)
+
+
+def _collect_local(
+    source: list[str] | None,
+    database: str,
+    provider: str,
+    project: list[str] | None,
+    strict: bool,
+    incremental: bool | None,
+    json_output: bool,
+) -> None:
     if incremental:
         plans, mappings = _plan_collection(provider, source, project, mode="forced")
         _collect_incrementally(
@@ -1959,6 +1990,7 @@ def _iter_planned_batches(
     batches = 0
     for plan in plans:
         spec = plan.spec
+        token = ACTIVE_NORMALIZATION_VERSION.set(spec.normalization_version)
         try:
             if plan.snapshot is not None:
                 batches_for_adapter: Iterator[CollectionBatch] = iter(
@@ -2001,6 +2033,8 @@ def _iter_planned_batches(
                 "provider_collection_failed",
                 f"Provider {spec.name!r} collection failed.",
             ) from None
+        finally:
+            ACTIVE_NORMALIZATION_VERSION.reset(token)
 
 
 def _collect_adapter(
@@ -2010,6 +2044,7 @@ def _collect_adapter(
     *,
     switchable: bool = False,
 ) -> Snapshot:
+    token = ACTIVE_NORMALIZATION_VERSION.set(spec.normalization_version)
     try:
         snapshot = spec.adapter_type().collect(sources, mappings)
         _stamp_normalization_version(snapshot, spec)
@@ -2036,6 +2071,8 @@ def _collect_adapter(
             "provider_collection_failed",
             f"Provider {spec.name!r} collection failed.",
         ) from None
+    finally:
+        ACTIVE_NORMALIZATION_VERSION.reset(token)
 
 
 def _stamp_normalization_version(snapshot: Snapshot, spec: AdapterSpec) -> None:

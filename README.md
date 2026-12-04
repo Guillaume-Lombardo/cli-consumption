@@ -109,6 +109,9 @@ collection limits, the command automatically writes bounded, restart-safe batche
 the same database; individual file and line safety limits remain enforced. Pass
 `--no-incremental` to fail instead, or `--incremental` to force batches.
 
+When collecting into a local SQLite file, unchanged eligible transcripts reuse
+normalized metadata from the file cache. Use `collect --full` to force parsing.
+
 Local collection honors supported provider directory overrides, such as `CODEX_HOME`
 and `CLAUDE_CONFIG_DIR`. Use `--source [LABEL=]PATH` for trusted offline copies and repeated
 `--project NAME=PATH_PREFIX` mappings for stable project labels. See the

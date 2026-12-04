@@ -13,7 +13,14 @@ declared `toolOutcomes` in the adapter registry. Migration 0017 and snapshot
 schema 8 carry the fixed outcome and projection provenance. Detailed CLI
 insights and the authenticated API expose the aggregate, with a measured subset
 label when coverage is partial. Share-safe and dashboard output omit the signal.
-The retry signals below remain proposals.
+
+[G1L-920](../opencode-retry-qualification.md) qualified the limits of the
+OpenCode v2.4.4 SQLite trace. A retained journal can show observed scheduling.
+The default local CLI does not retain those event rows, and the retained
+schedule cannot explicitly identify the successor attempt within one logical
+request. Observed request retries and first-attempt technical completion
+remain `n/d`. Silent transport recovery prevents inferring full attempt
+coverage. The qualification adds no collection or reporting fields.
 
 ## Baseline before G1L-915
 
@@ -74,7 +81,7 @@ independently. (`src/cli_consumption/adapters/registry.py:71`, `:249`, `:266`,
 
 | Provider | Existing evidence and next step |
 | --- | --- |
-| OpenCode | The qualified 2.x adapter deduplicates message/call pairs in the SQLite projection and maps structured `state.status` values `completed` and `error`. The projection clears its assistant retry marker at later steps. Qualify the durable event stream independently using explicit scheduled-retry and linked attempt events. The durable retry event alone misses transport recovery paths. Structured 429/5xx classification still requires fixture qualification. |
+| OpenCode | The qualified 2.x adapter deduplicates message/call pairs in the SQLite projection and maps structured `state.status` values `completed` and `error`. The projection clears its assistant retry marker at later steps. For v2.4.4, a retained retry event can establish scheduling and its optional structured HTTP status. The event leaves the successor attempt unidentified and misses silent transport recovery. See the [qualification note](../opencode-retry-qualification.md). |
 | Claude Code | Transcript tool results are a candidate only if the supported format reliably provides a structured error flag and a unique tool-use link. Qualify before enabling outcomes. A tool-use link connects invocation to result, and copied assistant response IDs establish replica ownership. Neither identifies a new retry. Terminal turn or model-request retry coverage is unavailable. |
 | Codex | Task completion, turn abort and work-item failure establish separate lifecycle facts. Consider explicit tool completion statuses in a specifically qualified rollout history mode. Invocation-only and unsupported modes stay unknown. Token counts, repeated quota samples, and aborted/next-turn sequences provide no retry edge or request attempt coverage. |
 | Remaining adapters | Use the existing registry capabilities for existing insights. Tool outcomes and all retry signals stay unavailable until their source and version have a durable, structured signal with synthetic qualification. |

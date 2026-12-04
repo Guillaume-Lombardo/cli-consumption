@@ -26,6 +26,16 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   states that the value is an estimate, not an invoice. `--pricing PATH` merges a
   strictly validated local override file.
 
+### Changed
+
+- Grok Build, Kimi, Mistral Vibe, and OpenHands switch to bounded batches when a
+  store exceeds an aggregate limit or holds an oversized file, like the other
+  session-file providers. Their duplicate copies are now selected with the storage
+  rank, so a whole collection, batches, `sync`, and signed snapshots keep the same
+  copy. Kimi Code relationships now follow their child conversation copy, and Kimi
+  normalization version 2 refreshes stored copies whose project differs. Malformed
+  records of losing duplicate copies are counted.
+
 ### Fixed
 
 - Discover Pi journals in Pi's workspace directories so Codex rollouts and

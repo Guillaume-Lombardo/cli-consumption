@@ -83,8 +83,8 @@ uv run cli-consumption collect --provider codex --incremental \
   --source desktop=/data/codex/desktop --database usage.sqlite
 ```
 
-Batching is available for Claude Code, Codex, Copilot CLI, Amp, Continue CLI, Gemini CLI, Pi, and
-Qwen Code; the [support ledger](provider-support.md#incremental-collection) lists the
+Batching is available for Claude Code, Codex, Copilot CLI, Amp, Continue CLI, Gemini CLI,
+Grok Build, Kimi, Mistral Vibe, OpenHands, Pi, and Qwen Code; the [support ledger](provider-support.md#incremental-collection) lists the
 reason each other provider keeps one snapshot. The overflowing first attempt is
 discarded before any write, so the switch reads part of the store twice. Each batch
 is independently committed, so an interrupted non-strict run may leave a valid

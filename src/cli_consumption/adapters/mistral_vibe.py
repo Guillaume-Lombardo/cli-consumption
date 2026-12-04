@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from cli_consumption.adapters._copy_selection import CopySelector
+from cli_consumption.adapters._incremental import (
+    INCREMENTAL_CANDIDATES_PER_BATCH,
+    bounded_sorted_paths,
+    charge_candidates,
+    is_aggregate_limit,
+    iter_source_batches,
+)
 from cli_consumption.adapters._shared import (
     MAX_PROVIDER_JSONL_BYTES,
     ProviderDataLimitError,
@@ -25,7 +34,7 @@ from cli_consumption.adapters._shared import (
     timestamp,
     tokens,
 )
-from cli_consumption.copy_rank import prefer_candidate
+from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import MAX_INTEGER, Snapshot, empty_tokens
 
 
@@ -42,6 +51,21 @@ class _Candidate:
     aggregate_only: bool = False
 
 
+def _session_paths(
+    home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+) -> list[Path]:
+    sessions = home / "logs" / "session"
+    if not sessions.is_dir():
+        raise ValueError(f"Missing Mistral Vibe session log directory: {sessions}")
+    paths = sort(
+        path.parent
+        for path in glob_provider_files(sessions, "*/meta.json")
+        if path.parent.name != "unified"
+    )
+    paths.extend(sort((sessions / "unified").glob("*/")))
+    return paths
+
+
 class MistralVibeAdapter:
     """Read Mistral Vibe session logs without retaining conversation content."""
 
@@ -53,52 +77,74 @@ class MistralVibeAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        mappings = project_mappings or []
-        selected: dict[str, _Candidate] = {}
-        duplicates = malformed = 0
-        for machine, home in sources:
-            sessions = home / "logs" / "session"
-            if not sessions.is_dir():
-                raise ValueError(
-                    f"Missing Mistral Vibe session log directory: {sessions}"
-                )
-            session_paths = budget.sorted_paths(
-                path.parent
-                for path in glob_provider_files(sessions, "*/meta.json")
-                if path.parent.name != "unified"
-            )
-            session_paths.extend(budget.sorted_paths((sessions / "unified").glob("*/")))
-            for session_path in session_paths:
-                reader = (
-                    _read_unified
-                    if session_path.parent == sessions / "unified"
-                    else _read_candidate
-                )
-                candidate, invalid = reader(machine, session_path, budget)
-                malformed += invalid
-                if candidate is None:
-                    continue
-                previous = selected.get(candidate.external_id)
-                if previous is None:
-                    selected[candidate.external_id] = candidate
-                    continue
-                duplicates += 1
-                if prefer_candidate(
-                    candidate,
-                    previous,
-                    lambda snapshot, value: self._normalize(snapshot, value, mappings),
-                    self.name,
-                ):
-                    selected[candidate.external_id] = candidate
-
-        snapshot = Snapshot(
-            provider=self.name,
-            duplicate_conversations=duplicates,
-            malformed_records=malformed,
+        return self._collect_candidates(
+            (
+                (machine, path)
+                for machine, home in sources
+                for path in _session_paths(home, budget.sorted_paths)
+            ),
+            project_mappings or [],
+            budget,
         )
-        for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            self._normalize(snapshot, candidate, mappings)
+
+    def collect_incrementally(
+        self,
+        sources: list[tuple[str, Path]],
+        project_mappings: list[tuple[str, str]] | None = None,
+    ) -> Iterator[CollectionBatch]:
+        """Yield bounded batches of whole legacy or unified session directories."""
+        mappings = project_mappings or []
+        return iter_source_batches(
+            self.name,
+            sources,
+            lambda home: _session_paths(home, bounded_sorted_paths),
+            lambda candidates: self._collect_batch(candidates, mappings),
+            candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
+        )
+
+    def _collect_batch(
+        self, candidates: list[tuple[str, Path]], mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        budget = ProviderInputBudget()
+        return self._collect_candidates(
+            charge_candidates(candidates, budget), mappings, budget
+        )
+
+    def _collect_candidates(
+        self,
+        candidates: Iterable[tuple[str, Path]],
+        mappings: list[tuple[str, str]],
+        budget: ProviderInputBudget,
+    ) -> Snapshot:
+        selector = CopySelector()
+        malformed = 0
+        for machine, session_path in candidates:
+            # Legacy sessions sit directly under logs/session/, unified ones under
+            # logs/session/unified/; discovery never yields a legacy "unified" ID.
+            reader = (
+                _read_unified
+                if session_path.parent.name == "unified"
+                else _read_candidate
+            )
+            candidate, invalid = reader(machine, session_path, budget)
+            malformed += invalid
+            if candidate is None:
+                continue
+            selector.offer(
+                candidate.external_id,
+                candidate.event_count,
+                lambda candidate=candidate: self._fragment(candidate, mappings),
+            )
+        snapshot = Snapshot(provider=self.name, malformed_records=malformed)
+        selector.merge_into(snapshot)
         return snapshot
+
+    def _fragment(
+        self, candidate: _Candidate, mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        fragment = Snapshot(provider=self.name)
+        self._normalize(fragment, candidate, mappings)
+        return fragment
 
     def _normalize(
         self,
@@ -495,7 +541,12 @@ def _summary_journal_records(
         )
     except ProviderFileTypeError:
         raise
-    except (OSError, ProviderDataLimitError):
+    except ProviderDataLimitError as error:
+        # A smaller batch can read this prefix, so the batch is split instead.
+        if is_aggregate_limit(error):
+            raise
+        return 0
+    except OSError:
         return 0
 
 

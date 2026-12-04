@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from cli_consumption.adapters._copy_selection import CopySelector
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
     ProviderFileTypeError,
@@ -30,56 +31,52 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.models import (
     MAX_MODELS_PER_CONVERSATION,
-    MAX_SNAPSHOT_RECORDS,
     Snapshot,
     empty_tokens,
 )
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
-_RECORDS = (
-    "conversations",
+_CHILD_RECORDS = (
     "turns",
     "model_calls",
     "tool_calls",
+    "work_items",
+    "context_samples",
+    "turn_settings",
     "compaction_events",
-    "subagents",
 )
 
 
-def collect_kimi_code(
-    snapshot: Snapshot,
-    states: list[tuple[str, Path]],
+def offer_kimi_code_session(
+    selector: CopySelector,
+    machine: str,
+    path: Path,
     mappings: list[tuple[str, str]],
     budget: ProviderInputBudget,
-) -> None:
-    selected: dict[str, tuple[tuple[int, int, str], Snapshot]] = {}
-    retained = sum(len(getattr(snapshot, name)) for name in _RECORDS)
-    retained += len(snapshot.context_samples)
-    for machine, path in states:
-        result = _read_session(machine, path, mappings, budget)
-        snapshot.malformed_records += result.malformed_records
-        if not result.conversations:
-            continue
-        external_id = result.conversations[0]["external_id"].split(":agent:", 1)[0]
-        rank = (
-            sum(row["event_count"] for row in result.conversations),
-            len(result.conversations),
-            digest_records([row["content_hash"] for row in result.conversations]),
+) -> int:
+    """Offer each conversation of one session directory; return malformed records.
+
+    A session directory is read as one unit because its relationships need the
+    state file and every agent wire. Each conversation copy is then selected on its
+    own with the storage rank, together with the relationship naming it as child.
+    """
+    result = _read_session(machine, path, mappings, budget)
+    fragments: dict[str, Snapshot] = {}
+    for row in result.conversations:
+        fragment = Snapshot(provider="kimi")
+        fragment.conversations.append(row)
+        fragments[row["id"]] = fragment
+    for name in _CHILD_RECORDS:
+        for record in getattr(result, name):
+            getattr(fragments[record["conversation_id"]], name).append(record)
+    for edge in result.subagents:
+        fragments[f"kimi:{edge['child_thread_id']}"].subagents.append(edge)
+    for fragment in fragments.values():
+        row = fragment.conversations[0]
+        selector.offer(
+            row["external_id"], row["event_count"], lambda fragment=fragment: fragment
         )
-        previous = selected.get(external_id)
-        size = sum(len(getattr(result, name)) for name in _RECORDS)
-        if previous is not None:
-            snapshot.duplicate_conversations += 1
-            if rank <= previous[0]:
-                continue
-            retained -= sum(len(getattr(previous[1], name)) for name in _RECORDS)
-        retained += size
-        if retained > MAX_SNAPSHOT_RECORDS:
-            raise ProviderDataLimitError("provider_record_limit_exceeded")
-        selected[external_id] = (rank, result)
-    for _, result in selected.values():
-        for name in _RECORDS:
-            getattr(snapshot, name).extend(getattr(result, name))
+    return result.malformed_records
 
 
 def _identifier(value: object) -> str | None:
@@ -147,6 +144,11 @@ def _read_session(
                 source_machine=machine,
                 project=project_name,
                 project_source=project_source,
+                # The project comes from the state file, not the hashed wire, so
+                # copies that differ only by it must not tie in the copy rank.
+                content_hash=digest_records(
+                    (row["content_hash"], project_name, project_source)
+                ),
             )
             agent_rows[agent_id] = agent
             result.conversations.append(row)

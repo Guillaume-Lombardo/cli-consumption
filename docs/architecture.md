@@ -288,7 +288,8 @@ whether a graph has already had an authoritative snapshot. A local collection th
 changes no data creates no scope or run, including when switching collection modes.
 Scope rows are excluded from exports.
 
-Claude Code relationships follow the stored copy of their child conversation.
+Claude Code and Kimi Code relationships follow the stored copy of their child
+conversation.
 A newly written child replaces its own relationships atomically, and relationships
 of absent children are preserved. An identical copy from the stored machine can
 repair a missing relationship. See [ADR 0011](decisions/0011-child-owned-subagent-relationships.md).
@@ -449,7 +450,14 @@ fails as before. Batches are formed per source; a directory listing is capped at
 1,000,000 entries and one command at 10,000 batches. An adapter opts in only when
 its in-memory duplicate selection uses the same rank as storage for independently
 batched conversation copies. Duplicates split across batches therefore converge on the
-same normalized usage as a single collection.
+same normalized usage as a single collection. `adapters/_copy_selection.py` gives
+adapters that read multi-file units (Grok Build, Kimi, Mistral Vibe, OpenHands) that
+selection: each copy is normalized into a one-conversation fragment and ranked with
+`copy_rank`; a copy with fewer events is never normalized, an exact tie keeps the
+earlier copy as storage keeps the stored one, and only selected fragments count
+toward the normalized-record limit. Kimi Code reads a session directory as one unit,
+then offers each agent conversation with the relationship naming it as child, so its
+child-owned relationships (ADR 0011) follow the same selection in every mode.
 
 `collect` first attempts the normal all-or-nothing collection. When an
 incremental-capable provider fails only on an aggregate limit, the command discards

@@ -1499,6 +1499,15 @@ _REPORT_ERROR_MESSAGES = {
     "unsupported_blocks_options": (
         "Blocks supports --provider, --machine, --until, --timezone, and --json."
     ),
+    "unsupported_insights_options": (
+        "Insights does not support --by or --model; --route-from and --route-to "
+        "must be given together."
+    ),
+    "invalid_route_model": "Invalid model name for --route-from or --route-to.",
+    "invalid_route_share": "--route-share must be between 1 and 100.",
+    "unsupported_route_options": (
+        "--route-from, --route-to, and --route-share apply only to report insights."
+    ),
 }
 
 
@@ -1508,6 +1517,7 @@ class _ReportCommandView(StrEnum):
     MONTHLY = ReportView.MONTHLY.value
     SESSION = ReportView.SESSION.value
     BLOCKS = "blocks"
+    INSIGHTS = "insights"
     GIT = "git"
 
 
@@ -1549,8 +1559,8 @@ def report_command(
         _ReportCommandView,
         typer.Argument(
             help=(
-                "Daily, ISO weekly, monthly, session, active quota blocks, or the "
-                "git activity correlation."
+                "Daily, ISO weekly, monthly, session, active quota blocks, usage "
+                "insights, or the git activity correlation."
             ),
         ),
     ] = _ReportCommandView.DAILY,
@@ -1613,11 +1623,48 @@ def report_command(
             help="Local price override file merged over the bundled prices.",
         ),
     ] = None,
+    route_from: Annotated[
+        str | None,
+        typer.Option(
+            "--route-from",
+            help="Insights only: model whose calls the routing what-if reprices.",
+        ),
+    ] = None,
+    route_to: Annotated[
+        str | None,
+        typer.Option(
+            "--route-to",
+            help="Insights only: model whose list prices the what-if applies.",
+        ),
+    ] = None,
+    route_share: Annotated[
+        str | None,
+        typer.Option(
+            "--route-share",
+            help="Insights only: percentage (1-100) of --route-from calls to reprice.",
+        ),
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit the versioned JSON report.")
     ] = False,
 ) -> None:
     """Show token usage and estimated cost tables without collecting."""
+    if view is _ReportCommandView.INSIGHTS:
+        _report_insights(
+            database=database,
+            since=since,
+            until=until,
+            filters=(provider, project, machine, model),
+            timezone=timezone,
+            by=by,
+            share_safe=share_safe,
+            pricing=pricing,
+            routing=(route_from, route_to, route_share),
+            json_output=json_output,
+        )
+        return
+    if route_from is not None or route_to is not None or route_share is not None:
+        _abort_report("unsupported_route_options", json_output=json_output)
     if view is _ReportCommandView.BLOCKS:
         from cli_consumption.block_report import aggregate_blocks, render_blocks
         from cli_consumption.usage_report import resolve_timezone
@@ -1686,6 +1733,89 @@ def report_command(
     ) as engine:
         report = aggregate_usage(engine, query)
     _emit_usage_report(report, json_output=json_output)
+
+
+def _route_share(value: str) -> int | None:
+    if not value.isascii() or not value.isdigit() or len(value) > 3:
+        return None
+    share = int(value)
+    return share if 1 <= share <= 100 else None
+
+
+def _report_insights(
+    *,
+    database: str,
+    since: str | None,
+    until: str | None,
+    filters: tuple[list[str] | None, ...],
+    timezone: str,
+    by: Breakdown | None,
+    share_safe: bool,
+    pricing: Path | None,
+    routing: tuple[str | None, str | None, str | None],
+    json_output: bool,
+) -> None:
+    """Run ``report insights``; every failure maps to a fixed, non-echoing code."""
+    import sys
+    from decimal import Decimal
+
+    from cli_consumption.insights_report import (
+        InsightsQuery,
+        RoutingQuery,
+        aggregate_insights,
+        render_insights,
+    )
+    from cli_consumption.pricing import PricingError, load_pricing
+    from cli_consumption.terminal_report import color_enabled, terminal_width
+
+    provider, project, machine, model = filters
+    route_from, route_to, route_share = routing
+    if (
+        by is not None
+        or model
+        or (route_from is None) != (route_to is None)
+        or (route_share is not None and route_from is None)
+    ):
+        _abort_report("unsupported_insights_options", json_output=json_output)
+    # Parsed here rather than by Typer so a rejected value is never echoed.
+    share = 100 if route_share is None else _route_share(route_share)
+    if share is None:
+        _abort_report("invalid_route_share", json_output=json_output)
+    try:
+        prices = load_pricing(pricing)
+    except PricingError as error:
+        _abort_report(error.code, json_output=json_output)
+    try:
+        query = InsightsQuery(
+            window=parse_report_window(since, until, timezone),
+            filters=report_filters(
+                providers=provider or (),
+                machines=machine or (),
+                projects=project or (),
+            ),
+            share_safe=share_safe,
+            pricing=prices,
+            routing=(
+                None
+                if route_from is None or route_to is None
+                else RoutingQuery(route_from, route_to, Decimal(share) / Decimal(100))
+            ),
+        )
+    except UsageQueryError as error:
+        _abort_report(error.code, json_output=json_output)
+    with _usage_database(
+        database, json_output=json_output, require_existing=True
+    ) as engine:
+        report = aggregate_insights(engine, query)
+    if json_output:
+        typer.echo(json.dumps(report.to_dict(), sort_keys=True, separators=(",", ":")))
+        return
+    typer.echo(
+        render_insights(
+            report, width=terminal_width(), color=color_enabled(sys.stdout)
+        ),
+        nl=False,
+    )
 
 
 budget_app = typer.Typer(help="Check local usage budgets.", no_args_is_help=True)

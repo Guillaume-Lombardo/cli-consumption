@@ -17,7 +17,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.adapters.registry import ADAPTER_SPECS
@@ -33,9 +33,20 @@ from cli_consumption.reporting import (
     ReportFilters,
     estimate_report,
     iter_report_rows,
+    replicated_calls,
     report_statement,
 )
-from cli_consumption.storage import initialize_database
+from cli_consumption.storage import (
+    CompactionEvent,
+    ContextSample,
+    Conversation,
+    ModelCall,
+    Subagent,
+    ToolCall,
+    Turn,
+    WorkItem,
+    initialize_database,
+)
 
 TOKEN_FIELDS = (
     "input_tokens",
@@ -139,6 +150,7 @@ def generate_dashboard(
             window=window or ExportWindow(),
             filters=filters or ReportFilters(),
             pricing=pricing,
+            insight_signals=True,
         )
         _atomic_write(
             output,
@@ -175,7 +187,43 @@ def build_dashboard_dataset(
             window=active_window,
             filters=active_filters,
             pricing=pricing,
+            insight_signals=True,
             _connection=connection,
+        )
+
+
+@contextmanager
+def dashboard_dataset_snapshot(
+    engine: Engine,
+    *,
+    share_safe: bool = False,
+    window: ExportWindow | None = None,
+    filters: ReportFilters | None = None,
+    pricing: PriceTable | None = None,
+) -> Iterator[tuple[dict[str, Any], Connection]]:
+    """Yield one bounded dataset and the snapshot connection that produced it.
+
+    Callers that derive more values from the same selection, such as the usage
+    insights report, read them on this connection so every value is coherent.
+    """
+    initialize_database(engine)
+    active_window = window or ExportWindow()
+    active_filters = filters or ReportFilters()
+    with _dashboard_snapshot(engine) as connection:
+        _enforce_estimate(
+            _estimate_selection(connection, active_window, active_filters)
+        )
+        yield (
+            _dashboard_payload(
+                engine,
+                share_safe=share_safe,
+                window=active_window,
+                filters=active_filters,
+                pricing=pricing,
+                insight_signals=True,
+                _connection=connection,
+            ),
+            connection,
         )
 
 
@@ -316,6 +364,8 @@ class _DashboardContext:
     # Token semantics of each selected conversation, indexed by conversation key.
     conversation_semantics: list[str] = field(default_factory=list)
     conversation_costs: dict[int, _ConversationCost] = field(default_factory=dict)
+    # Selected providers that record each usage-insight signal anywhere in storage.
+    insight_signals: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -397,6 +447,7 @@ def _dashboard_context(
     window: ExportWindow,
     filters: ReportFilters,
     pricing: PriceTable | None = None,
+    insight_signals: bool = False,
 ) -> _DashboardContext:
     budget = _IndexBudget()
     token_semantics: dict[str, str] = {
@@ -408,6 +459,7 @@ def _dashboard_context(
     external_keys: dict[tuple[str, str, str], int] = {}
     turn_keys: dict[str, int] = {}
     model_names: set[str] = set()
+    providers: set[str] = set()
 
     for index, row in enumerate(
         iter_report_rows(connection, "conversations", window, filters=filters)
@@ -425,6 +477,7 @@ def _dashboard_context(
         conversation_semantics.append(
             token_semantics.get(str(row["provider"]), "unavailable")
         )
+        providers.add(str(row["provider"]))
         if share_safe:
             for model in json.loads(row["models_json"]):
                 _add_bounded_model(model_names, str(model), budget)
@@ -505,7 +558,78 @@ def _dashboard_context(
         pricing=prices,
         conversation_semantics=conversation_semantics,
         conversation_costs=conversation_costs,
+        insight_signals=(
+            _insight_signals(
+                connection, providers, token_semantics, share_safe=share_safe
+            )
+            if insight_signals
+            else {}
+        ),
     )
+
+
+# Token semantics whose cached-input counts are measured (mirrors packages/analytics).
+INSIGHT_MEASURED_SEMANTICS = frozenset(
+    {"additive", "conversation-aggregate", "context-snapshot"}
+)
+
+
+def _insight_signals(
+    connection: Connection,
+    providers: set[str],
+    token_semantics: dict[str, str],
+    *,
+    share_safe: bool,
+) -> dict[str, list[str]]:
+    """Return, per usage-insight signal, the selected providers that record it.
+
+    The evidence spans all stored history, independent of the window and the
+    project, machine, or model filters, so every surface and every on-screen range
+    agrees on whether a provider's zero is a measurement or unavailable (ADR 0008).
+    Only providers already present in the selection are listed. Replicated model
+    calls are ignored like everywhere else (ADR 0010). Share-safe output disables
+    the repeated tool runs indicator, so it carries no tool-run evidence either.
+    Each probe is an EXISTS query that stops at the first matching record.
+    """
+    replicas = replicated_calls(connection)
+
+    def owned(model: Any, *conditions: Any) -> Callable[[str], Any]:
+        return lambda provider: exists().where(
+            model.conversation_id == Conversation.id,
+            Conversation.provider == provider,
+            *conditions,
+        )
+
+    probes: dict[str, Callable[[str], Any]] = {
+        "cache": owned(
+            ModelCall,
+            ModelCall.cached_input_tokens > 0,
+            ModelCall.id.not_in(select(replicas.c.id)),
+        ),
+        "compaction": owned(CompactionEvent),
+        "aborts": owned(Turn, Turn.status == "aborted"),
+        "workItems": owned(WorkItem, WorkItem.status == "failed"),
+        "delegation": lambda provider: exists().where(Subagent.provider == provider),
+        "pressure": owned(ContextSample),
+        "toolRuns": owned(ToolCall, ToolCall.turn_id.is_not(None)),
+    }
+    signals: dict[str, list[str]] = {}
+    for signal, probe in probes.items():
+        candidates = sorted(
+            provider
+            for provider in providers
+            if (
+                signal != "cache"
+                or token_semantics.get(provider) in INSIGHT_MEASURED_SEMANTICS
+            )
+            and not (share_safe and signal == "toolRuns")
+        )
+        signals[signal] = [
+            provider
+            for provider in candidates
+            if connection.execute(select(probe(provider))).scalar()
+        ]
+    return signals
 
 
 def _conversation_costs(
@@ -668,9 +792,14 @@ def _dashboard_payload(
     window: ExportWindow | None = None,
     filters: ReportFilters | None = None,
     pricing: PriceTable | None = None,
+    insight_signals: bool = False,
     _connection: Connection | None = None,
 ) -> dict[str, Any]:
-    """Materialize a small payload for tests and direct library callers."""
+    """Materialize a small payload for tests and direct library callers.
+
+    ``insight_signals`` adds the whole-store usage-insight evidence; only outputs
+    that render the indicators request it, because its probes span all history.
+    """
     active_window = window or ExportWindow()
     if _connection is None:
         initialize_database(engine)
@@ -681,6 +810,7 @@ def _dashboard_payload(
                 window=active_window,
                 filters=filters,
                 pricing=pricing,
+                insight_signals=insight_signals,
                 _connection=connection,
             )
     context = _dashboard_context(
@@ -689,6 +819,7 @@ def _dashboard_payload(
         window=active_window,
         filters=filters or ReportFilters(),
         pricing=pricing,
+        insight_signals=insight_signals,
     )
     payload: dict[str, Any] = {
         "contractVersion": DASHBOARD_CONTRACT_VERSION,
@@ -798,6 +929,8 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
         metadata["exportWindow"] = context.window.metadata(
             day_precision=context.share_safe
         )
+    if context.insight_signals:
+        metadata["insightSignals"] = context.insight_signals
     if context.filters.models:
         # The SQL filter keeps whole conversations; the offline dashboard opens on
         # the selected model so its token and cost totals match the source view.

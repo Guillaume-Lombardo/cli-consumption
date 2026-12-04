@@ -17,6 +17,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   fingerprint, and authors are stored only with `--git-identity hmac|raw`. Snapshot
   schema 7 and database revision `0013` carry the counters; upgrade collectors first.
 
+- `report insights` and a dashboard **Usage insights** widget derive cache read rates
+  (by model and project, low-cache sessions), compactions per 100 turns with a weekly
+  trend, high context pressure, aborted turns, failed work items, repeated tool runs,
+  and subagent token share from stored metadata, with documented definitions. A
+  provider that never records a signal shows `n/a`, never zero. `--route-from`,
+  `--route-to`, and `--route-share` add a routing what-if at public list prices. The
+  indicators are correlations, not a measure of quality, productivity, or billing.
+
 - `statusline` prints one Claude Code status line in well under 100 ms: session and
   daily Claude Code tokens, cache rate, estimated cost, and the quota windows that
   Claude Code passes on stdin. It reads the database read-only plus a bounded tail of

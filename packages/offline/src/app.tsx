@@ -23,6 +23,7 @@ import {
   DashboardLayoutGrid,
   Metric,
   Section,
+  UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import { type ReactNode, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -354,6 +355,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             )}
           />
         </div>
+      </Section>
+    ),
+    "usage-insights": (
+      <Section title="Usage insights" note="estimates from content-free metadata">
+        <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
     "conversation-explorer": (

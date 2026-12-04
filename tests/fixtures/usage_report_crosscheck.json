@@ -263,6 +263,19 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -782,6 +795,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [
+              "claude"
+            ],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -1068,6 +1092,19 @@
           "exportWindow": {
             "since": "2026-08-04T00:00:00.000000+00:00",
             "until": "2026-08-13T00:00:00.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -1438,6 +1475,17 @@
             "since": "2026-08-04T06:00:00.000000+00:00",
             "until": null
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -1720,6 +1768,18 @@
           "exportWindow": {
             "since": null,
             "until": "2026-08-11T00:00:00.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -2076,6 +2136,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -2369,6 +2440,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -2728,6 +2810,19 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -3204,6 +3299,17 @@
             "since": "2026-08-04T00:00:00.000000+00:00",
             "until": "2026-08-06T00:00:00.000000+00:00"
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "codex"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -3539,6 +3645,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -3720,6 +3837,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -3925,6 +4053,17 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -4154,6 +4293,17 @@
         ],
         "ingestionRuns": [],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -4356,6 +4506,17 @@
         ],
         "ingestionRuns": [],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -4481,6 +4642,15 @@
           "exportWindow": {
             "since": "2026-08-10T13:00:00.000000+00:00",
             "until": "2026-08-10T22:00:00.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -4661,6 +4831,15 @@
           "exportWindow": {
             "since": "2026-08-10T00:00:00.000000+00:00",
             "until": "2026-08-11T00:00:00.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -4852,6 +5031,15 @@
             "since": "2026-08-10T12:00:00.000000+00:00",
             "until": null
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -5042,6 +5230,15 @@
             "since": "2026-08-10T12:00:00.001000+00:00",
             "until": null
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -5221,6 +5418,15 @@
           "exportWindow": {
             "since": "2026-08-10T11:00:00.000000+00:00",
             "until": "2026-08-10T12:00:00.001000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -5402,6 +5608,15 @@
             "since": "2026-08-10T11:00:00.000000+00:00",
             "until": "2026-08-10T12:00:00.000000+00:00"
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -5563,6 +5778,15 @@
           "exportWindow": {
             "since": null,
             "until": "2026-08-10T12:00:01.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
           },
           "pricing": {
             "currency": "USD",
@@ -5905,6 +6129,19 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -6467,6 +6704,19 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude",
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -6870,6 +7120,17 @@
             "since": "2026-08-04T00:00:00.000000+00:00",
             "until": "2026-08-05T00:00:00.000000+00:00"
           },
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",
@@ -7155,6 +7416,18 @@
           }
         ],
         "meta": {
+          "insightSignals": {
+            "aborts": [],
+            "cache": [
+              "codex",
+              "copilot"
+            ],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
           "pricing": {
             "currency": "USD",
             "effectiveDate": "2026-12-04",

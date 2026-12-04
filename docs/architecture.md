@@ -49,6 +49,9 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   `pricing.price_call`, and reads the session transcript tail with the Claude
   adapter's own normalization in `adapters._claude_usage`. Tests check its totals
   against the `usage_report` module.
+- `insights_report` derives usage insight indicators from the dashboard dataset at
+  read time (no stored column) and mirrors `usageInsights` in `packages/analytics`;
+  its own generated cross-check fixture keeps both calculations equal.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

@@ -11,6 +11,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Report terminal OpenCode 2.x tool outcomes in detailed CLI insights and through
   the authorized reporting API. The failure rate uses calls with a known
   terminal outcome and includes coverage by SQLite projection format.
+- Add a local `retry-links` command for qualified Copilot CLI permission-recovery
+  episodes, with aggregate counts and coverage.
 
 - Collect OpenHands Agent Canvas conversations from the local agent server
   store (`~/.openhands/agent-canvas/conversations/` or `OH_CONVERSATIONS_PATH`).

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type Browser, type Page, test } from "@playwright/test";
@@ -12,6 +12,27 @@ const root = resolve(import.meta.dirname, "../../..");
 const output = resolve(root, process.env.SCREENSHOT_DIR ?? ".agent-tmp/screens/latest");
 const demo = pathToFileURL(resolve(root, "docs/demo/dashboard.html")).href;
 const password = "screenshot dashboard password";
+const collector = `http://127.0.0.1:${process.env.SCREENSHOT_COLLECTOR_PORT ?? 4321}`;
+// Phone period views use eight-digit totals: the synthetic counters times 100.
+const TOKEN_SCALE = 100;
+
+/** The offline demo with every synthetic token counter multiplied. */
+function scaledDemo(): string {
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const start = "globalThis.__CLI_CONSUMPTION_DATASET__=";
+  const end = ";globalThis.__CLI_CONSUMPTION_LAYOUT__=";
+  const from = html.indexOf(start) + start.length;
+  const to = html.indexOf(end, from);
+  const scaled = html
+    .slice(from, to)
+    .replace(
+      /"([a-z_]+_tokens|estimatedCost)":(\d+(?:\.\d+)?)/g,
+      (_match, key: string, value: string) => `"${key}":${Number(value) * TOKEN_SCALE}`,
+    );
+  const path = resolve(output, "scaled-demo.html");
+  writeFileSync(path, html.slice(0, from) + scaled + html.slice(to));
+  return pathToFileURL(path).href;
+}
 
 const devices = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
@@ -144,6 +165,51 @@ test("period comparison desktop", async ({ browser }) => {
       path: resolve(output, `persistent-desktop-${theme}-period.png`),
     });
     await context.close();
+  }
+});
+
+test("period comparison phones", async ({ browser }) => {
+  const offline = scaledDemo();
+  await fetch(`${collector}/__e2e/token-scale/${TOKEN_SCALE}`, { method: "POST" });
+  try {
+    for (const device of ["mobile", "narrow"] as const) {
+      for (const theme of themes) {
+        const context = await open(browser, device, theme);
+        const page = await context.newPage();
+        // The same 13–23 Aug period as on desktop, with eight-digit totals.
+        await page.goto(offline);
+        await page.locator("[data-widget-type]").first().waitFor();
+        await page.locator("#period").selectOption("custom");
+        const dates = page.locator("#customDates");
+        await dates.getByLabel("From").fill("2026-08-13");
+        await dates.getByLabel("To").fill("2026-08-23");
+        await settle(page);
+        await recordOverflow(page, `offline-${device}-${theme}-custom`);
+        await page.locator("[data-widget-type]").first().scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: resolve(output, `offline-${device}-${theme}-period.png`),
+        });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({
+          path: resolve(output, `offline-${device}-${theme}-custom.png`),
+        });
+        await signIn(page);
+        await page.goto("/dashboard?range=custom&from=2026-08-13&to=2026-08-24");
+        await page.locator("[data-widget-type]").first().waitFor();
+        await settle(page);
+        await recordOverflow(page, `persistent-${device}-${theme}-custom`);
+        await page.screenshot({
+          path: resolve(output, `persistent-${device}-${theme}-custom.png`),
+        });
+        await page.locator("[data-widget-type]").first().scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: resolve(output, `persistent-${device}-${theme}-period.png`),
+        });
+        await context.close();
+      }
+    }
+  } finally {
+    await fetch(`${collector}/__e2e/token-scale/1`, { method: "POST" });
   }
 });
 

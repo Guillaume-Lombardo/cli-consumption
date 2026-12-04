@@ -64,10 +64,16 @@ describe("activity catalog", () => {
     expect(container.querySelectorAll('.activity-cell[tabindex="0"]')).toHaveLength(1);
     // Leading days without tokens are dropped from the drawn series only; the
     // series table keeps every day.
-    const seriesDays = container.querySelectorAll<HTMLElement>(".token-series-day");
+    const seriesDays = container.querySelectorAll<HTMLElement>(
+      ".token-series-panel .trend-col",
+    );
     expect(seriesDays).toHaveLength(1);
-    expect(seriesDays[0]?.getAttribute("style")).toContain("max(2px, 100%)");
+    expect(seriesDays[0]?.getAttribute("style")).toContain("max(3px, 100%)");
     expect(seriesDays[0]?.children.length).toBeGreaterThan(0);
+    // The series reuses the headline plot: its peak is labelled the same way.
+    expect(
+      container.querySelector(".token-series-panel .trend-peak")?.textContent,
+    ).toBe("1226 Aug");
     // A single drawn day gets a single axis label.
     expect(
       container.querySelector(".token-series-panel .trend-axis")?.textContent,
@@ -83,6 +89,61 @@ describe("activity catalog", () => {
     if (!focused) throw new Error("missing_roving_target");
     fireEvent.keyDown(focused, { key: "ArrowUp" });
     expect(container.querySelectorAll('.activity-cell[tabindex="0"]')).toHaveLength(1);
+  });
+
+  it("starts the series where the headline trend starts", () => {
+    const { container, rerender } = render(
+      createElement(ActivityCatalog, { catalog, trimLeadingDays: false }),
+    );
+    // A selected period is drawn whole, leading empty day included.
+    expect(container.querySelectorAll(".token-series-panel .trend-col")).toHaveLength(
+      2,
+    );
+    rerender(createElement(ActivityCatalog, { catalog, trimLeadingDays: true }));
+    expect(container.querySelectorAll(".token-series-panel .trend-col")).toHaveLength(
+      1,
+    );
+  });
+
+  it("never hides a measured day inside a stacked column", () => {
+    const part = (index: number, value: number) => ({
+      id: `provider:label:${index}` as const,
+      kind: "label" as const,
+      label: `p${index}`,
+      value,
+    });
+    const { container } = render(
+      createElement(ActivityCatalog, {
+        catalog: {
+          ...catalog,
+          availableBreakdowns: ["provider"],
+          tokenSeries: [
+            {
+              date: "2026-08-25",
+              total: 10_000,
+              providers: [part(0, 10_000), part(1, 0), part(2, 0)],
+              models: [],
+            },
+            {
+              date: "2026-08-26",
+              total: 5,
+              providers: [part(0, 1), part(1, 0), part(2, 4)],
+              models: [],
+            },
+          ],
+        },
+      }),
+    );
+    const [tall, small] = container.querySelectorAll<HTMLElement>(
+      ".token-series-panel .trend-col",
+    );
+    // A part without tokens takes no room; a short column drops its separators
+    // and keeps a minimum visible height.
+    expect(tall?.querySelectorAll("i")).toHaveLength(1);
+    expect(tall).not.toHaveAttribute("data-compact");
+    expect(small?.querySelectorAll("i")).toHaveLength(2);
+    expect(small).toHaveAttribute("data-compact", "true");
+    expect(small?.getAttribute("style")).toContain("max(3px,");
   });
 
   it("does not render arbitrary content canaries", () => {

@@ -29,6 +29,8 @@ const layout = demoMode
 let savedLayout = structuredClone(layout);
 let layoutRevision = 0;
 let failNextLayoutMutation = false;
+// Screenshot runs scale the synthetic token counters to stress wide figures.
+let tokenScale = 1;
 
 function layoutEtag() {
   const value = Buffer.alloc(16);
@@ -171,6 +173,21 @@ function demoDataset() {
 const served = demoMode ? demoDataset() : dataset;
 
 /** The demo selection for one query: whole conversations started inside the window. */
+/** Multiply every token counter (and its estimated cost) of synthetic rows. */
+function scaleTokens(rows) {
+  if (tokenScale === 1) return rows;
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [
+        key,
+        typeof value === "number" && (/_tokens$/.test(key) || key === "estimatedCost")
+          ? value * tokenScale
+          : value,
+      ]),
+    ),
+  );
+}
+
 function demoSelection(query) {
   const since = query?.window?.since ? Date.parse(query.window.since) : -Infinity;
   const until = query?.window?.until ? Date.parse(query.window.until) : Infinity;
@@ -195,9 +212,11 @@ function demoSelection(query) {
   return {
     ...served,
     window: query?.window ?? served.window,
-    conversations: served.conversations.filter((item) => kept.has(item.key)),
-    turns: related(served.turns),
-    modelCalls: related(served.modelCalls),
+    conversations: scaleTokens(
+      served.conversations.filter((item) => kept.has(item.key)),
+    ),
+    turns: scaleTokens(related(served.turns)),
+    modelCalls: scaleTokens(related(served.modelCalls)),
     toolCalls: related(served.toolCalls),
     workItems: related(served.workItems),
     contextSamples: related(served.contextSamples),
@@ -239,7 +258,14 @@ createServer((request, response) => {
     savedLayout = structuredClone(layout);
     layoutRevision = 0;
     failNextLayoutMutation = false;
+    tokenScale = 1;
     send(response, 200, { status: "reset" });
+    return;
+  }
+  if (request.method === "POST" && request.url?.startsWith("/__e2e/token-scale/")) {
+    const factor = Number(request.url.split("/").at(-1));
+    tokenScale = Number.isSafeInteger(factor) && factor > 0 ? factor : 1;
+    send(response, 200, { status: "scaled" });
     return;
   }
   if (request.method === "POST" && request.url === "/__e2e/fail-next-layout") {
@@ -334,8 +360,9 @@ createServer((request, response) => {
     } else if (demoMode && request.url === "/api/v1/reporting/conversations") {
       send(response, 200, {
         contractVersion: 1,
-        items: [...served.conversations]
-          .sort((left, right) =>
+        // The explorer lists the same selection the dashboard draws.
+        items: demoSelection(JSON.parse(body).query)
+          .conversations.sort((left, right) =>
             String(right.startedAt).localeCompare(String(left.startedAt)),
           )
           .map(({ key, ...summary }) => ({

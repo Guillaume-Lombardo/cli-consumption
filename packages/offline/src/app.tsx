@@ -9,14 +9,16 @@ import {
   dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
 import {
+  COMPARISON_TITLE,
+  comparableWindow,
   costBasis,
   costHelp,
   formatConversationCost,
-  formatDay,
   formatDuration,
   formatPercent,
   formatPeriod,
   formatTimestamp,
+  plottedSpan,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
@@ -49,8 +51,6 @@ type CohortDimension =
   | "delegation"
   | "compaction";
 
-const COMPARISON_TITLE =
-  "Each period is attributed with the same rule as its totals: turns and calls by their own timestamps.";
 const dataset = globalThis.__CLI_CONSUMPTION_DATASET__;
 assertDashboardDatasetV1(dataset);
 const layout = dashboardLayoutComposition(globalThis.__CLI_CONSUMPTION_LAYOUT__);
@@ -185,17 +185,14 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   }, [themeChoice]);
 
   const range = calculations.rangeFor(period, custom);
-  const firstDataDay = useMemo(() => {
-    // A loop, not Math.min(...array): large exports exceed the argument limit.
-    let earliest = Number.POSITIVE_INFINITY;
-    for (const conversation of data.conversations) {
-      const started = Date.parse(conversation.startedAt ?? "");
-      if (started < earliest) earliest = started;
-    }
-    if (!Number.isFinite(earliest)) return null;
-    const first = new Date(earliest);
-    first.setUTCHours(0, 0, 0, 0);
-    return first;
+  // A bounded export knows only its own window; an unbounded one, all history.
+  const coverage = useMemo(() => {
+    const at = (value: string | null | undefined) =>
+      value && Number.isFinite(Date.parse(value)) ? new Date(value) : null;
+    return {
+      since: at(data.meta.exportWindow?.since),
+      until: at(data.meta.exportWindow?.until),
+    };
   }, [data]);
   const slice = calculations.selectSlice({ ...filters, range });
   const metrics = calculations.metrics(slice);
@@ -203,27 +200,25 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const catalog = calculations.chartCatalog(slice, range);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
-  // The previous period of equal length, only when the embedded data covers all of
-  // it: a period starting before the first conversation, or one without any
-  // conversation, has no baseline, so no change is shown rather than "new".
-  const comparable =
-    range?.previous && (firstDataDay === null || range.previous.start >= firstDataDay)
-      ? range.previous
-      : null;
-  const candidateSlice = comparable
+  // The previous period of equal length, under the rule shared with the persistent
+  // dashboard: no conversation there, or a period outside the export window, means
+  // no baseline, so no change is shown rather than "new".
+  const candidateSlice = range?.previous
     ? calculations.selectSlice({
         ...filters,
-        range: { ...comparable, previous: null },
+        range: { ...range.previous, previous: null },
       })
     : null;
-  const previousSlice = candidateSlice?.conversations.length ? candidateSlice : null;
+  const comparable = comparableWindow(range?.previous, {
+    conversations: candidateSlice?.conversations.length ?? 0,
+    coverage,
+  });
+  const previousSlice = comparable ? candidateSlice : null;
   const previousMetrics = previousSlice ? calculations.metrics(previousSlice) : null;
   const trend = tokenTrend(catalog, !range?.start);
-  // The catalog spans 52 UTC weeks; a longer period is plotted for its last part.
-  const trendNote =
-    range?.start && trend[0] && range.start.toISOString().slice(0, 10) < trend[0].date
-      ? `from ${formatDay(trend[0].date)} ${trend[0].date.slice(0, 4)}`
-      : undefined;
+  // The total covers the whole period; only the chart is bounded (52 UTC weeks),
+  // so the plotted span is named on the chart, never on the total.
+  const trendNote = plottedSpan(trend, range?.start ?? null);
   const periodDays = range?.start
     ? Math.round(
         (Date.UTC(
@@ -239,17 +234,22 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           86_400_000,
       ) + 1
     : 0;
-  const firstTrendDay = trend[0]?.date;
   const periodLabel = range?.start
     ? formatPeriod(range.start, range.end)
-    : firstTrendDay && range
-      ? `All history · ${formatPeriod(new Date(`${firstTrendDay}T00:00:00Z`), range.end)}`
-      : "All history";
+    : "All history";
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,
     (item) => item.kind,
     (item) => item.durationMs ?? 0,
+  );
+  // The explorer lists the latest conversations first, as the persistent one does.
+  const explored = useMemo(
+    () =>
+      [...slice.conversations].sort((left, right) =>
+        String(right.startedAt ?? "").localeCompare(String(left.startedAt ?? "")),
+      ),
+    [slice.conversations],
   );
   const selected = slice.conversations.find(
     (conversation) => conversation.key === selectedConversation,
@@ -339,7 +339,11 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
     ),
     activity: (
       <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
-        <ActivityCatalog catalog={catalog} currency={currency} />
+        <ActivityCatalog
+          catalog={catalog}
+          currency={currency}
+          trimLeadingDays={!range?.start}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["provider", "project", "model"]}
@@ -474,7 +478,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
               </tr>
             </thead>
             <tbody>
-              {slice.conversations.map((conversation) => (
+              {explored.map((conversation) => (
                 <tr
                   aria-current={
                     conversation.key === selectedConversation ? "true" : undefined
@@ -504,7 +508,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           </table>
         </ScrollRegion>
         <ConversationCards
-          items={slice.conversations.map((conversation) => ({
+          items={explored.map((conversation) => ({
             cost: formatConversationCost(conversation, currency),
             id: String(conversation.key),
             machine: conversation.machine,

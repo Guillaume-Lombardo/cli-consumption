@@ -5,11 +5,16 @@ import {
   type DashboardLayoutV1,
   DEFAULT_DASHBOARD_LAYOUT_V1,
 } from "@cli-consumption/contracts";
+import { COMPARISON_TITLE } from "@cli-consumption/ui";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DashboardDatasetResponse } from "../../lib/reporting";
+import {
+  type DashboardDatasetResponse,
+  type DashboardQueryV1,
+  queryForRange,
+} from "../../lib/reporting";
 import { DashboardClient } from "./dashboard-client";
 
 const PROJECT = "private-project-label";
@@ -119,6 +124,26 @@ function dataset(): DashboardDatasetResponse {
     window: { since: "2026-08-01T00:00:00Z", until: "2026-09-01T00:00:00Z" },
     workItems: [],
   };
+}
+
+/** The query a dashboard request carries. */
+function requested(init?: RequestInit): DashboardQueryV1 {
+  return JSON.parse(String(init?.body ?? "{}")) as DashboardQueryV1;
+}
+
+/** Whether a dashboard request asks for the window just before the default one. */
+function isPrevious(init?: RequestInit): boolean {
+  const current = queryForRange(
+    "30",
+    { machines: [], models: [], projects: [], providers: [] },
+    { from: "", to: "" },
+  );
+  return requested(init).window.until === current.window.since;
+}
+
+/** The dataset answering a previous-window request, for that exact window. */
+function previousDataset(init?: RequestInit): DashboardDatasetResponse {
+  return { ...dataset(), window: requested(init).window };
 }
 
 afterEach(() => {
@@ -323,14 +348,14 @@ describe("persistent dashboard", () => {
 
   it("compares only with a previous window that has conversations", async () => {
     let dashboardRequests = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/dashboard")) {
         dashboardRequests += 1;
-        // The current window is requested first; the previous one is empty.
-        if (dashboardRequests === 1) return Response.json(dataset());
+        // The previous window answers for itself, but holds no conversation.
+        if (!isPrevious(init)) return Response.json(dataset());
         return Response.json({
-          ...dataset(),
+          ...previousDataset(init),
           contextSamples: [],
           conversations: [],
           modelCalls: [],
@@ -353,16 +378,14 @@ describe("persistent dashboard", () => {
 
   it("renders the selection before its comparison and explains the attribution", async () => {
     let releasePrevious: (() => void) | undefined;
-    let dashboardRequests = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/dashboard")) {
-        dashboardRequests += 1;
-        if (dashboardRequests === 1) return Response.json(dataset());
+        if (!isPrevious(init)) return Response.json(dataset());
         await new Promise<void>((resolve) => {
           releasePrevious = resolve;
         });
-        return Response.json(dataset());
+        return Response.json(previousDataset(init));
       }
       if (url.endsWith("/conversations"))
         return Response.json({ contractVersion: 1, items: [], nextCursor: null });
@@ -377,20 +400,153 @@ describe("persistent dashboard", () => {
     await waitFor(() =>
       expect(container.querySelectorAll(".metric-delta").length).toBeGreaterThan(0),
     );
+    // The same sentence as the offline file, from the shared rule.
     expect(screen.getByText(/^compared with/)).toHaveAttribute(
       "title",
-      expect.stringContaining("counts in each"),
+      COMPARISON_TITLE,
+    );
+  });
+
+  it.each([
+    [
+      "without a window",
+      (init?: RequestInit) => {
+        const { window: _window, ...rest } = previousDataset(init);
+        return rest;
+      },
+    ],
+    ["for another window", () => dataset()],
+    ["as null", () => null],
+  ])("hides only the deltas when the comparison answers %s", async (_case, answer) => {
+    let previousAnswered = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard")) {
+        if (!isPrevious(init)) return Response.json(dataset());
+        previousAnswered = true;
+        return Response.json(answer(init));
+      }
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    const { container } = render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    await waitFor(() => expect(previousAnswered).toBe(true));
+    await act(async () => undefined);
+    expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(container.querySelector(".metric-delta")).toBeNull();
+    expect(screen.queryByText(/^compared with/)).toBeNull();
+  });
+
+  it("never shows, explores or exports a selection the filters no longer match", async () => {
+    let failProvider = true;
+    const explored: DashboardQueryV1[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/layout"))
+        return Response.json(DEFAULT_DASHBOARD_LAYOUT_V1, { headers: { ETag: ETAG } });
+      if (url.endsWith("/dashboard")) {
+        const query = requested(init);
+        if (query.filters.providers.length && failProvider)
+          return Response.json({ detail: "reporting_unavailable" }, { status: 503 });
+        return Response.json(isPrevious(init) ? previousDataset(init) : dataset());
+      }
+      if (url.endsWith("/conversations")) {
+        explored.push(
+          (JSON.parse(String(init?.body)) as { query: DashboardQueryV1 }).query,
+        );
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      }
+      throw new Error("unexpected_test_request");
+    });
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Export offline" })).toBeEnabled(),
+    );
+    const before = explored.length;
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Provider" }),
+      "codex",
+    );
+
+    // The failed selection hides the previous figures instead of showing them
+    // under the new filter, and nothing is explored or exported for either.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Reporting could not load this selection.");
+    expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull();
+    expect(screen.queryByText("Total tokens")).toBeNull();
+    expect(screen.getByRole("button", { name: "Export offline" })).toBeDisabled();
+    expect(explored).toHaveLength(before);
+
+    // A retry loads the selected filters, and only then explores them.
+    failProvider = false;
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { name: "Activity" });
+    await waitFor(() => expect(explored.length).toBeGreaterThan(before));
+    expect(explored.at(-1)?.filters.providers).toEqual(["codex"]);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Export offline" })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Export offline" }));
+    expect(
+      screen.getByRole("dialog", { name: "Review offline snapshot" }),
+    ).toHaveTextContent("1 active filters");
+  });
+
+  it("disables Inspect while the next conversation page loads", async () => {
+    let releasePage: (() => void) | undefined;
+    const summary = {
+      ...dataset().conversations[0],
+      conversationRef: "a".repeat(32),
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard"))
+        return Response.json(isPrevious(init) ? previousDataset(init) : dataset());
+      if (url.endsWith("/conversations")) {
+        const { cursor } = JSON.parse(String(init?.body)) as { cursor: string | null };
+        if (cursor) {
+          await new Promise<void>((resolve) => {
+            releasePage = resolve;
+          });
+          return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+        }
+        return Response.json({
+          contractVersion: 1,
+          items: [summary],
+          nextCursor: "next",
+        });
+      }
+      throw new Error("unexpected_test_request");
+    });
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    const next = await screen.findByRole("button", { name: "Next page" });
+    expect(screen.getAllByRole("button", { name: "Inspect" })[0]).toBeEnabled();
+    await user.click(next);
+    for (const inspect of screen.getAllByRole("button", { name: "Inspect" }))
+      expect(inspect).toBeDisabled();
+    await waitFor(() => expect(releasePage).toBeDefined());
+    releasePage?.();
+    await waitFor(() =>
+      expect(screen.queryAllByRole("button", { name: "Inspect" })).toHaveLength(0),
     );
   });
 
   it("keeps the dashboard when the comparison response is malformed", async () => {
     let dashboardRequests = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/dashboard")) {
         dashboardRequests += 1;
-        // A 200 with an invalid body for the previous window only.
-        return Response.json(dashboardRequests === 1 ? dataset() : {});
+        // A 200 for the exact previous window, with nothing else in it.
+        return Response.json(
+          isPrevious(init) ? { window: requested(init).window } : dataset(),
+        );
       }
       if (url.endsWith("/conversations"))
         return Response.json({ contractVersion: 1, items: [], nextCursor: null });
@@ -402,6 +558,42 @@ describe("persistent dashboard", () => {
     expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(container.querySelector(".metric-delta")).toBeNull();
+  });
+
+  it("keeps a stored theme opposite to the system one from the first paint", async () => {
+    // The root script has already applied the stored choice before hydration.
+    window.localStorage.setItem("cli-consumption-theme", "dark");
+    document.documentElement.dataset.theme = "dark";
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        addEventListener: () => undefined,
+        matches: query === "(prefers-color-scheme: light)",
+        media: query,
+        removeEventListener: () => undefined,
+      })),
+    );
+    const seen: Array<string | undefined> = [];
+    const observer = new MutationObserver(() =>
+      seen.push(document.documentElement.dataset.theme),
+    );
+    observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/dashboard"))
+        return Response.json(isPrevious(init) ? previousDataset(init) : dataset());
+      if (url.endsWith("/conversations"))
+        return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+      throw new Error("unexpected_test_request");
+    });
+    render(<DashboardClient />);
+    await screen.findByRole("heading", { name: "Activity" });
+    await act(async () => undefined);
+    observer.disconnect();
+    // The choice was never cleared on mount, not even for one render.
+    expect(seen).not.toContain(undefined);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(screen.getByRole("button", { name: "Light theme" })).toBeEnabled();
   });
 
   it("follows the system theme, live, until a theme is chosen", async () => {

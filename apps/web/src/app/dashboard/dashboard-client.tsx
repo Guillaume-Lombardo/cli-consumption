@@ -12,14 +12,16 @@ import {
   dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
 import {
+  COMPARISON_TITLE,
+  comparableWindow,
   costBasis,
   costHelp,
   formatConversationCost,
-  formatDay,
   formatDuration,
   formatPercent,
   formatPeriod,
   formatTimestamp,
+  plottedSpan,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
@@ -181,13 +183,38 @@ function previousWindow(query: DashboardQueryV1): DashboardQueryV1 | null {
 }
 
 /** Inclusive display bounds of an exclusive-end query window. */
-function windowBounds(window: DashboardQueryV1["window"]) {
-  const since = window.since ? new Date(window.since) : null;
-  const until = window.until ? new Date(Date.parse(window.until) - 1) : null;
+function windowBounds(window: DashboardQueryV1["window"] | null | undefined) {
+  const since = window?.since ? new Date(window.since) : null;
+  const until = window?.until ? new Date(Date.parse(window.until) - 1) : null;
   return {
     since: since && !Number.isNaN(since.getTime()) ? since : null,
     until: until && !Number.isNaN(until.getTime()) ? until : null,
   };
+}
+
+/** Whether a response describes exactly the window that was requested. */
+function sameWindow(
+  answered: DashboardQueryV1["window"] | null | undefined,
+  requested: DashboardQueryV1["window"],
+) {
+  const instant = (value: string | null | undefined) =>
+    value ? Date.parse(value) : null;
+  if (!answered || typeof answered !== "object") return false;
+  const since = instant(answered.since);
+  const until = instant(answered.until);
+  return (
+    since === instant(requested.since) &&
+    until === instant(requested.until) &&
+    !Number.isNaN(since) &&
+    !Number.isNaN(until)
+  );
+}
+
+/** One loaded selection: the request and its validated response travel together. */
+interface LoadedSelection {
+  data: DashboardDatasetResponse;
+  query: DashboardQueryV1;
+  slice: DashboardSlice;
 }
 
 /** Select the rendered slice exactly as the dashboard does for its main dataset. */
@@ -284,13 +311,11 @@ function MetricsView({
   onWidgetRemove,
   previous,
   query,
-  renderedWindow,
   slice,
 }: {
   data: DashboardDatasetResponse;
   editing: boolean;
   previous: { data: DashboardDatasetResponse; slice: DashboardSlice } | null;
-  renderedWindow: DashboardQueryV1["window"];
   layout: DashboardLayoutV1;
   onWidgetChange: (
     id: string,
@@ -306,9 +331,13 @@ function MetricsView({
   const closed = slice.turns.filter(
     (turn) => turn.status === "completed" || turn.status === "aborted",
   );
-  const bounds = windowBounds(renderedWindow);
+  // The rendered selection: its request and response were loaded together.
+  const bounds = windowBounds(query.window);
   // Charts observe the window the collector applied, so no day after its end is drawn.
-  const scope = useMemo(() => windowBounds(data.window), [data.window]);
+  const scope = useMemo(
+    () => windowBounds(data.window ?? query.window),
+    [data.window, query.window],
+  );
   const catalog = useMemo(() => {
     const all = calculations.rangeFor("all");
     const end = scope.until ?? all?.end;
@@ -320,25 +349,26 @@ function MetricsView({
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
   const trend = tokenTrend(catalog, !scope.since);
-  // The catalog spans 52 UTC weeks; a longer window is plotted for its last part.
-  const trendNote =
-    scope.since && trend[0] && scope.since.toISOString().slice(0, 10) < trend[0].date
-      ? `from ${formatDay(trend[0].date)} ${trend[0].date.slice(0, 4)}`
-      : undefined;
-  const firstTrendDay = trend[0]?.date;
-  const lastTrendDay = trend.at(-1)?.date;
+  // The total covers the whole period; only the chart is bounded (52 UTC weeks),
+  // so the plotted span is named on the chart, never on the total.
+  const trendNote = plottedSpan(trend, scope.since);
   const periodLabel =
     bounds.since && bounds.until
       ? formatPeriod(bounds.since, bounds.until)
-      : firstTrendDay && lastTrendDay
-        ? `All history · ${formatPeriod(
-            new Date(`${firstTrendDay}T00:00:00Z`),
-            bounds.until ?? new Date(`${lastTrendDay}T00:00:00Z`),
-          )}`
-        : "All history";
+      : "All history";
+  const previousBounds = previous ? windowBounds(previous.data.window) : null;
+  // The rule shared with the offline file: the previous period must hold
+  // conversations. The collector's coverage is open, so no other bound applies.
+  const previousPeriod =
+    previousBounds?.since && previousBounds.until
+      ? comparableWindow(
+          { end: previousBounds.until, start: previousBounds.since },
+          { conversations: previous?.slice.conversations.length ?? 0 },
+        )
+      : null;
+  const hasBaseline = previousPeriod !== null;
   const previousValues = useMemo(() => {
-    // An empty previous window has no baseline: show no change rather than "new".
-    if (!previous?.slice.conversations.length) return null;
+    if (!previous || !hasBaseline) return null;
     const previousCalculations = createDashboardCalculations(previous.data);
     const previousMetrics = previousCalculations.metrics({
       ...previous.slice,
@@ -351,21 +381,15 @@ function MetricsView({
       cost: previousCalculations.costSummary(previous.slice.calls),
       tokens: previousMetrics.tokens,
     };
-  }, [previous]);
-  const previousBounds = previous ? windowBounds(previous.data.window) : null;
+  }, [previous, hasBaseline]);
   const comparison =
-    previousValues &&
-    previousBounds?.since &&
-    previousBounds.until &&
-    bounds.since &&
-    bounds.until
+    previousValues && previousPeriod && bounds.since && bounds.until
       ? {
           label: `vs prior ${Math.round(
             (bounds.until.getTime() + 1 - bounds.since.getTime()) / DAY_MS,
           )} d`,
-          span: formatPeriod(previousBounds.since, previousBounds.until),
-          title:
-            "Each period is attributed with the same rule as its totals: a conversation active in both periods counts in each.",
+          span: formatPeriod(previousPeriod.start, previousPeriod.end),
+          title: COMPARISON_TITLE,
         }
       : null;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
@@ -422,7 +446,11 @@ function MetricsView({
     ),
     activity: (
       <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
-        <ActivityCatalog catalog={catalog} currency={currency} />
+        <ActivityCatalog
+          catalog={catalog}
+          currency={currency}
+          trimLeadingDays={!scope.since}
+        />
         <CostBreakdown
           basis={costBasis(data.meta.pricing)}
           currency={currency}
@@ -627,12 +655,17 @@ function ConversationExplorer({
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const detailRequest = useRef(0);
+  const pageRequest = useRef(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  // While a page loads, its rows are about to change: Inspect waits for them.
+  const [pageLoading, setPageLoading] = useState(false);
 
   const loadPage = useCallback(
     async (nextCursor: string | null) => {
+      const request = ++pageRequest.current;
       setPending(true);
+      setPageLoading(true);
       setError("");
       // A new page drops the detail and any detail request still in flight.
       detailRequest.current += 1;
@@ -646,9 +679,11 @@ function ConversationExplorer({
           query,
           sort: "startedAt",
         });
+        if (request !== pageRequest.current) return;
         setPage(result);
         setCursor(nextCursor);
       } catch (caught) {
+        if (request !== pageRequest.current) return;
         if (caught instanceof Error && caught.message === "session_expired") {
           window.location.assign("/login?reason=session");
           return;
@@ -657,7 +692,10 @@ function ConversationExplorer({
         if (caught instanceof Error && caught.message === "pagination_expired")
           setCursor(null);
       } finally {
-        setPending(false);
+        if (request === pageRequest.current) {
+          setPending(false);
+          setPageLoading(false);
+        }
       }
     },
     [query],
@@ -745,6 +783,7 @@ function ConversationExplorer({
                     <td>
                       <button
                         className="secondary"
+                        disabled={pageLoading}
                         type="button"
                         onClick={() => void showDetail(conversation)}
                       >
@@ -757,6 +796,7 @@ function ConversationExplorer({
             </table>
           </ScrollRegion>
           <ConversationCards
+            disabled={pageLoading}
             items={page.items.map((conversation) => ({
               cost: formatConversationCost(conversation, currency),
               id: conversation.conversationRef,
@@ -851,16 +891,17 @@ export function DashboardClient() {
   const [range, setRange] = useState<RangeChoice>("30");
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [data, setData] = useState<DashboardDatasetResponse | null>(null);
-  const [previous, setPrevious] = useState<{
-    data: DashboardDatasetResponse;
-    slice: DashboardSlice;
-  } | null>(null);
+  // The last successful selection. It is shown only while it still answers the
+  // selected query, so the figures, the explorer and the export never mix two.
+  const [loaded, setLoaded] = useState<LoadedSelection | null>(null);
+  const [previous, setPrevious] = useState<LoadedSelection | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  // Null until mounted. Only an explicit choice sets data-theme; without one the
-  // stylesheet and this state follow the system preference as it changes.
-  const [themeChoice, setThemeChoice] = useState<Theme | null>(null);
+  // Undefined until the stored choice is read on mount; null when there is none.
+  // Only an explicit choice sets data-theme; without one the stylesheet and this
+  // state follow the system preference as it changes.
+  const [themeChoice, setThemeChoice] = useState<Theme | null | undefined>(undefined);
   const [systemScheme, setSystemScheme] = useState<Theme | null>(null);
   const theme = themeChoice ?? systemScheme;
   const [exportProfile, setExportProfile] = useState<"detailed" | "share-safe">(
@@ -871,7 +912,6 @@ export function DashboardClient() {
   const [exportSnapshot, setExportSnapshot] = useState<DashboardExportRequestV1 | null>(
     null,
   );
-  const [renderedQuery, setRenderedQuery] = useState<DashboardQueryV1 | null>(null);
   const [layoutError, setLayoutError] = useState("");
   const [layoutLoading, setLayoutLoading] = useState(true);
   const [layoutNotice, setLayoutNotice] = useState("");
@@ -1040,6 +1080,9 @@ export function DashboardClient() {
   }
 
   useEffect(() => {
+    // Before the stored choice is read, keep what the root script applied before
+    // paint: clearing it here would flash the system theme.
+    if (themeChoice === undefined) return;
     if (themeChoice) document.documentElement.dataset.theme = themeChoice;
     else delete document.documentElement.dataset.theme;
   }, [themeChoice]);
@@ -1071,39 +1114,40 @@ export function DashboardClient() {
   );
 
   useEffect(() => {
+    // A retry reruns the same query.
+    void attempt;
     const controller = new AbortController();
+    const model = query.filters.models[0] ?? "";
     setLoading(true);
     setError("");
-    setPrevious(null);
     const prior = previousWindow(query);
-    // The current selection renders first. The equally long previous window only
-    // feeds the headline deltas and arrives later: a failed or rejected comparison
-    // hides the deltas instead of the dashboard, and an aborted one is ignored.
+    // The equally long previous window only feeds the headline deltas. It is
+    // requested alongside the current selection on the same signal, never waited
+    // for, and published only once its response is validated against the request
+    // that asked for it: a failed, mismatched or malformed comparison hides the
+    // deltas, never the dashboard.
+    if (prior) {
+      void postReporting<DashboardDatasetResponse>(
+        "dashboard",
+        prior,
+        controller.signal,
+      )
+        .then((previousPayload) => {
+          if (controller.signal.aborted) return;
+          if (!sameWindow(previousPayload?.window, prior.window)) return;
+          setPrevious({
+            data: previousPayload,
+            query,
+            slice: selectRenderedSlice(previousPayload, model),
+          });
+        })
+        .catch(() => undefined);
+    }
     void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
       .then((payload) => {
         // A response that resolved just before a new query must not replace it.
         if (controller.signal.aborted) return;
-        setData(payload);
-        setRenderedQuery(structuredClone(query));
-        if (!prior) return;
-        void postReporting<DashboardDatasetResponse>(
-          "dashboard",
-          prior,
-          controller.signal,
-        )
-          .then((previousPayload) => {
-            if (controller.signal.aborted) return;
-            // Validated here, not during render: a malformed comparison only
-            // hides the deltas and never replaces the dashboard with an error.
-            setPrevious({
-              data: previousPayload,
-              slice: selectRenderedSlice(
-                previousPayload,
-                query.filters.models[0] ?? "",
-              ),
-            });
-          })
-          .catch(() => undefined);
+        setLoaded({ data: payload, query, slice: selectRenderedSlice(payload, model) });
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
@@ -1117,13 +1161,12 @@ export function DashboardClient() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [query]);
+  }, [attempt, query]);
 
-  const slice = useMemo(
-    () =>
-      data ? selectRenderedSlice(data, renderedQuery?.filters.models[0] ?? "") : null,
-    [data, renderedQuery],
-  );
+  // After a failure the last selection is not shown under filters it no longer
+  // matches: the error says so and offers a retry instead.
+  const current = loaded?.query === query ? loaded : null;
+  const comparison = current && previous?.query === current.query ? previous : null;
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));
@@ -1143,11 +1186,11 @@ export function DashboardClient() {
   }
 
   function prepareOfflineExport() {
-    if (!renderedQuery || !layoutEtag || loading) return;
+    if (!current || !layoutEtag || loading) return;
     setExportError("");
     setExportSnapshot({
       layout: structuredClone(editingLayout ? layoutHistory.present : layoutBaseline),
-      query: { ...structuredClone(renderedQuery), profile: exportProfile },
+      query: { ...structuredClone(current.query), profile: exportProfile },
       theme: theme ?? "dark",
       version: 1,
     });
@@ -1245,7 +1288,7 @@ export function DashboardClient() {
             ref={exportButtonRef}
             aria-label={exporting ? undefined : "Export offline"}
             className="secondary"
-            disabled={exporting || layoutLoading || loading || !layoutEtag}
+            disabled={exporting || layoutLoading || loading || !layoutEtag || !current}
             type="button"
             onClick={prepareOfflineExport}
           >
@@ -1434,7 +1477,7 @@ export function DashboardClient() {
       <Filters
         custom={custom}
         filters={filters}
-        options={data?.filters ?? EMPTY_FILTERS}
+        options={loaded?.data.filters ?? EMPTY_FILTERS}
         range={range}
         setCustom={setCustom}
         setFilter={setFilter}
@@ -1442,8 +1485,17 @@ export function DashboardClient() {
       />
       {error ? (
         <section className="callout error" role="alert">
-          <strong>Reporting could not load.</strong>
+          <strong>Reporting could not load this selection.</strong>
           <span>{error}</span>
+          <span className="layout-conflict-actions">
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </span>
         </section>
       ) : null}
       {loading ? (
@@ -1454,10 +1506,10 @@ export function DashboardClient() {
           <div aria-hidden="true" className="skeleton skeleton-panel" />
         </div>
       ) : null}
-      {!loading && data && slice ? (
-        slice.conversations.length ? (
+      {!loading && current ? (
+        current.slice.conversations.length ? (
           <MetricsView
-            data={data}
+            data={current.data}
             editing={editingLayout}
             layout={editingLayout ? layoutHistory.present : layoutBaseline}
             onWidgetChange={changeWidget}
@@ -1467,10 +1519,9 @@ export function DashboardClient() {
                 "Widget removed from the draft.",
               )
             }
-            previous={previous}
-            query={query}
-            renderedWindow={renderedQuery?.window ?? data.window}
-            slice={slice}
+            previous={comparison}
+            query={current.query}
+            slice={current.slice}
           />
         ) : (
           <section className="empty-state">

@@ -37,10 +37,14 @@
   --mix-text-2: var(--ink);
   --mix-ring-3: var(--ink);
   --mix-text-3: var(--ink);
-  --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
-  --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
-  --heat-3: color-mix(in srgb, var(--accent) 70%, var(--sunken));
+  /* Calendar: every active day is darker than a zero day and carries an edge at
+     3:1 or more against the page and a zero day. */
+  --heat-0: var(--sunken);
+  --heat-1: color-mix(in srgb, var(--accent) 35%, var(--sunken));
+  --heat-2: color-mix(in srgb, var(--accent) 55%, var(--sunken));
+  --heat-3: color-mix(in srgb, var(--accent) 75%, var(--sunken));
   --heat-4: var(--accent);
+  --heat-edge: color-mix(in srgb, var(--accent) 70%, var(--sunken));
   /* Legacy aliases kept for widgets styled before the shared theme. */
   --background: var(--bg);
   --border: var(--line);
@@ -84,10 +88,12 @@
   --mix-text-2: var(--ink);
   --mix-ring-3: var(--ink);
   --mix-text-3: var(--ink);
-  --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
-  --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
-  --heat-3: color-mix(in srgb, var(--accent) 72%, var(--sunken));
-  --heat-4: var(--accent);
+  --heat-0: var(--sunken);
+  --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
+  --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+  --heat-3: var(--accent);
+  --heat-4: var(--accent-ink);
+  --heat-edge: var(--accent-ink);
 }
 
 /* Without a stored choice the system preference applies (the same tokens). */
@@ -124,10 +130,12 @@
     --mix-text-2: var(--ink);
     --mix-ring-3: var(--ink);
     --mix-text-3: var(--ink);
-    --heat-1: color-mix(in srgb, var(--accent) 22%, var(--sunken));
-    --heat-2: color-mix(in srgb, var(--accent) 45%, var(--sunken));
-    --heat-3: color-mix(in srgb, var(--accent) 72%, var(--sunken));
-    --heat-4: var(--accent);
+    --heat-0: var(--sunken);
+    --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
+    --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+    --heat-3: var(--accent);
+    --heat-4: var(--accent-ink);
+    --heat-edge: var(--accent-ink);
   }
 }
 
@@ -352,6 +360,14 @@ label {
   margin: -1rem 0 1.75rem;
 }
 
+/* A date field may shrink below its intrinsic width instead of widening the page. */
+.custom-dates > label,
+.custom-range > label,
+.custom-dates input,
+.custom-range input {
+  min-width: 0;
+}
+
 .custom-dates.visible,
 .custom-range {
   display: grid;
@@ -414,6 +430,10 @@ label {
 .headline-period b {
   color: var(--ink);
   font-weight: 650;
+}
+
+.period-length {
+  white-space: nowrap;
 }
 
 .headline-main {
@@ -534,6 +554,7 @@ label {
 .metric-delta span {
   color: var(--muted);
   font-weight: 400;
+  white-space: nowrap;
 }
 
 .metric-delta[data-direction="flat"] b {
@@ -1022,7 +1043,7 @@ label {
 
 .activity-cell[data-level="0"],
 .activity-legend i[data-level="0"] {
-  background: var(--sunken);
+  background: var(--heat-0);
 }
 
 .activity-cell[data-level="1"] {
@@ -1041,6 +1062,17 @@ label {
 .activity-cell[data-level="4"],
 .activity-legend i[data-level="4"] {
   background: var(--heat-4);
+}
+
+/* An active day of any level is outlined, so a low day never reads as empty. */
+.activity-cell:is(
+  [data-level="1"],
+  [data-level="2"],
+  [data-level="3"],
+  [data-level="4"]
+),
+.activity-legend i:is([data-level="2"], [data-level="4"]) {
+  box-shadow: inset 0 0 0 1px var(--heat-edge);
 }
 
 .activity-cell:focus-visible {
@@ -1079,28 +1111,35 @@ label {
   width: 9px;
 }
 
-/* Same equal tracks as the trend, so columns and axis labels line up. The gap
-   shrinks to nothing for a year of days on a phone, so columns never collapse. */
-.token-series {
-  align-items: end;
-  border-bottom: 1px solid var(--rule);
-  column-gap: clamp(0px, calc(24px / var(--series-count, 30)), 4px);
-  display: grid;
-  grid-template-columns: repeat(var(--series-count, 30), minmax(0, 1fr));
-  grid-template-rows: minmax(0, 1fr);
-  height: 7rem;
-  overflow: hidden;
+/* The token series reuses the trend plot: stacked parts, the same tracks, peak
+   and axis. A part without tokens is not drawn; a short column drops its
+   separators so every measured day keeps a visible column. */
+.trend[data-stack] {
+  min-height: 0;
 }
 
-.token-series-day {
+.trend[data-stack] .trend-plot {
+  height: 8.5rem;
+}
+
+.trend-col[data-stack] {
+  background: transparent;
   display: flex;
   flex-direction: column-reverse;
   gap: 1px;
-  justify-self: center;
-  width: min(100%, 1.5rem);
+  overflow: hidden;
 }
 
-.token-series-day > i {
+.trend-col[data-stack][data-compact] {
+  gap: 0;
+}
+
+.trend-col[data-stack][data-zero] {
+  background: var(--zero);
+}
+
+.trend-col[data-stack] > i {
+  display: block;
   min-height: 0;
 }
 
@@ -1267,6 +1306,19 @@ thead th {
 
 tbody th {
   font-weight: 600;
+}
+
+/* Row labels and identifiers keep one line at every width; measures take only
+   the room they need, right-aligned, so the label column gets the rest. */
+.table-scroll tr > :first-child,
+.conversation-table td {
+  white-space: nowrap;
+}
+
+.table-scroll:not(.conversation-table) tr > :not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
 }
 
 tbody tr:hover > * {
@@ -1645,8 +1697,18 @@ footer p {
     position: relative;
   }
 
+  .hero-actions {
+    gap: 0.3rem;
+  }
+
   .hero-actions > * {
     flex: 0 0 auto;
+  }
+
+  .hero-actions select {
+    padding-left: 0.45rem;
+    padding-right: 1.25rem;
+    background-position: calc(100% - 0.45rem) 52%;
   }
 
   .hero-actions .inline-control > span {
@@ -1668,13 +1730,34 @@ footer p {
     min-width: 0;
   }
 
+  /* A full action bar takes its own row under the nameplate. */
+  .dashboard-shell .hero:has(.hero-actions > :nth-child(3)) .hero-intro {
+    flex-basis: 100%;
+  }
+
   .eyebrow {
     font-size: 0.6875rem;
   }
 
-  .hero-actions button {
+  /* Condensed width axis: the five actions fit one row at 390 px. */
+  .hero-actions button,
+  .hero-actions select {
+    font-stretch: 75%;
+    letter-spacing: 0;
     min-height: 2rem;
-    padding: 0.3rem 0.6rem;
+  }
+
+  .hero-actions button {
+    padding: 0.3rem 0.45rem;
+  }
+
+  /* The change drops under the hero figure, so neither is squeezed. */
+  .metric-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric-key > p {
+    white-space: nowrap;
   }
 
   .filter-panel {
@@ -1697,7 +1780,7 @@ footer p {
 
   .custom-dates,
   .custom-range {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .bar {
@@ -1714,6 +1797,14 @@ footer p {
 
   .insight-notes dl {
     grid-template-columns: 1fr;
+  }
+}
+
+/* The smallest phones stack the two dates so each keeps a usable width. */
+@media (max-width: 22rem) {
+  .custom-dates,
+  .custom-range {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

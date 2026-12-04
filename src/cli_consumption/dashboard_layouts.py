@@ -161,7 +161,13 @@ class DashboardLayoutState:
 
 
 _FULL_WIDTH_DEFAULTS = frozenset(
-    {"headline-metrics", "activity", "usage-insights", "conversation-explorer"}
+    {
+        "headline-metrics",
+        "activity",
+        "cohorts",
+        "usage-insights",
+        "conversation-explorer",
+    }
 )
 _DEFAULT_HEIGHTS = {"usage-insights": 2, "conversation-explorer": 2}
 

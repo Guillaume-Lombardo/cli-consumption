@@ -103,10 +103,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bundled font is now Martian Mono (SIL OFL 1.1, four subsets), which roughly halves
   the offline stylesheet; dashboards still make no network requests. Both follow the
   system light or dark preference until a theme is chosen, including the sign-in
-  page. A change is shown only against a previous period with data, and a cost
-  change only when both periods are fully priced. Long periods are drawn per UTC
-  week or month. Activity spans the full width by default, and narrow screens get
-  conversation cards and sideways-scrolling tables. `npm run check:contrast` measures
+  page. Both dashboards apply one comparison rule: a change is shown only against
+  a previous period that has conversations and, in a bounded offline export, lies
+  inside the exported window; a cost change also needs both periods fully priced.
+  Long periods are drawn per UTC week or month, and the token series shares the
+  headline trend's axis. Activity and Cohorts span the full width by default, and
+  narrow screens get conversation cards and sideways-scrolling tables. After a
+  failed reload, the persistent dashboard no longer shows, explores or exports a
+  selection that the filters no longer describe. `npm run check:contrast` measures
   every painted colour pair in both themes against WCAG AA and runs in
   `npm run verify` (G1L-911).
 

@@ -109,11 +109,39 @@ const PAIRS = [
   ["Token series colour 3", "--series-3", "--bg", MARK],
   ["Token series colour 4", "--series-4", "--bg", MARK],
   ["Token series colour 5", "--series-5", "--bg", MARK],
-  ["Calendar level 1 (value in label and table)", "--heat-1", "--bg", INFO],
-  ["Calendar level 2 (value in label and table)", "--heat-2", "--bg", INFO],
-  ["Calendar level 3 (value in label and table)", "--heat-3", "--bg", INFO],
+  ["Calendar active-day edge", "--heat-edge", "--bg", MARK],
+  ["Calendar active-day edge against a zero day", "--heat-edge", "--heat-0", MARK],
+  ["Calendar level 4 (busiest days)", "--heat-4", "--bg", MARK],
+  ["Calendar zero day (value in label and table)", "--heat-0", "--bg", INFO],
+  [
+    "Calendar level 1 fill (outlined; value in label and table)",
+    "--heat-1",
+    "--bg",
+    INFO,
+  ],
+  [
+    "Calendar level 2 fill (outlined; value in label and table)",
+    "--heat-2",
+    "--bg",
+    INFO,
+  ],
+  [
+    "Calendar level 3 fill (outlined; value in label and table)",
+    "--heat-3",
+    "--bg",
+    INFO,
+  ],
+  ["Calendar level 1 against a zero day", "--heat-1", "--heat-0", INFO],
+  ["Calendar level 2 against level 1", "--heat-2", "--heat-1", INFO],
+  ["Calendar level 3 against level 2", "--heat-3", "--heat-2", INFO],
+  ["Calendar level 4 against level 3", "--heat-4", "--heat-3", INFO],
   ["Zero-day column (value in table)", "--zero", "--bg", INFO],
 ];
+
+// The calendar ramp must stand out more at every level: a zero day, then levels 1
+// to 4, each further from the page than the one before; a low day never reads
+// lighter than a zero-day column either.
+const RAMP = ["--heat-0", "--heat-1", "--heat-2", "--heat-3", "--heat-4"];
 
 let failures = 0;
 const rows = [];
@@ -133,6 +161,25 @@ for (const [theme, tokens] of [
       } |`,
     );
   }
+}
+for (const [theme, tokens] of [
+  ["dark", dark],
+  ["light", light],
+]) {
+  const page = resolve(tokens, "var(--bg)");
+  const steps = RAMP.map((token) => ratio(resolve(tokens, `var(${token})`), page));
+  const zeroColumn = ratio(resolve(tokens, "var(--zero)"), page);
+  const ordered =
+    steps.every((value, index) => index === 0 || value > (steps[index - 1] ?? 0)) &&
+    (steps[1] ?? 0) > zeroColumn;
+  if (!ordered) failures += 1;
+  rows.push(
+    `| ${theme} | Calendar ramp order (zero, 1 to 4) | ${steps
+      .map((value) => value.toFixed(2))
+      .join(" < ")} (zero column ${zeroColumn.toFixed(2)}) | increasing | ${
+      ordered ? "pass" : "FAIL"
+    } |`,
+  );
 }
 console.log("| Theme | Painted element | Colours | Ratio | Required |");
 console.log("|---|---|---|---|---|");

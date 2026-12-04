@@ -61,6 +61,7 @@ const DEFAULT_WIDGET_TYPES: readonly DashboardWidgetType[] = [
 const FULL_WIDTH_DEFAULTS: ReadonlySet<DashboardWidgetType> = new Set([
   "headline-metrics",
   "activity",
+  "cohorts",
   "usage-insights",
   "conversation-explorer",
 ]);

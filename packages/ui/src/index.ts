@@ -147,6 +147,51 @@ export function periodChange(
     : { direction: "down", text: `−${rounded}%` };
 }
 
+/** What a headline change compares, in the same words in both renderers. */
+export const COMPARISON_TITLE =
+  "Against the previous period of equal length, measured with the same rule as this period's totals: a conversation active in both periods can count in each.";
+
+/**
+ * The previous period a change is computed against, or null. Both renderers use
+ * this one rule: the period must hold conversations and lie entirely inside the
+ * data the dashboard knows, the export window of a bounded offline file and any
+ * time otherwise. The first conversation is not an observation bound, so it never
+ * limits the comparison.
+ */
+export function comparableWindow<T extends { start: Date; end: Date }>(
+  previous: T | null | undefined,
+  {
+    conversations,
+    coverage,
+  }: {
+    conversations: number;
+    /** Known data, with an exclusive end; null bounds are open. */
+    coverage?: { since: Date | null; until: Date | null } | null;
+  },
+): T | null {
+  if (!previous || !(conversations > 0)) return null;
+  const start = previous.start.getTime();
+  const end = previous.end.getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  if (coverage?.since && start < coverage.since.getTime()) return null;
+  if (coverage?.until && end >= coverage.until.getTime()) return null;
+  return previous;
+}
+
+/**
+ * The chart note naming its plotted span when that span is not the whole period:
+ * always without a start ("All history"), else when the plot begins later.
+ */
+export function plottedSpan(
+  trend: ReadonlyArray<{ date: string }>,
+  start: Date | null,
+): string | undefined {
+  const first = trend[0]?.date;
+  if (!first) return undefined;
+  if (start && start.toISOString().slice(0, 10) >= first) return undefined;
+  return `from ${formatDay(first)} ${first.slice(0, 4)}`;
+}
+
 const DAY_MS = 86_400_000;
 
 /** Fixed three-letter months, so every axis reads "Sep" whatever the ICU version. */

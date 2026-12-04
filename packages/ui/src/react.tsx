@@ -121,13 +121,23 @@ export function ScrollRegion({
   );
 }
 
-/** First, middle and last labels under a run of equal columns. */
-function ColumnAxis({ labels }: { labels: readonly string[] }) {
+/**
+ * First, middle and last labels under a run of equal columns. The middle label is
+ * dropped when it would sit under the labelled peak, which already names its date.
+ */
+function ColumnAxis({
+  labels,
+  peakIndex,
+}: {
+  labels: readonly string[];
+  peakIndex?: number;
+}) {
   const first = labels[0];
   const last = labels.at(-1);
   if (first === undefined || last === undefined) return null;
   const middleIndex = Math.floor((labels.length - 1) / 2);
-  const middle = labels.length >= 5 ? labels[middleIndex] : undefined;
+  const nearPeak = peakIndex !== undefined && Math.abs(middleIndex - peakIndex) < 2;
+  const middle = labels.length >= 5 && !nearPeak ? labels[middleIndex] : undefined;
   return (
     <div className="trend-axis" aria-hidden="true">
       <span>{first}</span>
@@ -159,9 +169,12 @@ function dayLabels(dates: readonly string[]): string[] {
 export function ActivityCatalog({
   catalog,
   currency,
+  trimLeadingDays = true,
 }: {
   catalog: DashboardChartCatalog;
   currency?: string;
+  /** Drop days before the first measured token, as the headline trend does. */
+  trimLeadingDays?: boolean;
 }) {
   const [selected, setSelected] = useState<ActivityMetric>(
     catalog.availableMetrics[0] ?? "turns",
@@ -206,14 +219,12 @@ export function ActivityCatalog({
     effectiveBreakdown === "overall"
       ? [{ id: "overall", label: "Overall", kind: "overall" }]
       : (catalog.tokenSeries[0]?.[`${effectiveBreakdown}s`] ?? []);
-  // Days before the first token call carry no information in the drawn series
-  // (the table below keeps every day), so the bars start at the first measurement.
-  const firstSeriesDay = catalog.tokenSeries.findIndex((row) => row.total > 0);
-  const seriesPoints =
-    firstSeriesDay > 0
-      ? catalog.tokenSeries.slice(firstSeriesDay)
-      : catalog.tokenSeries;
-  const seriesPeak = Math.max(...seriesPoints.map((row) => row.total), 1);
+  // The drawn series starts where the headline trend starts and shares its grain,
+  // so both charts put the same dates under the same columns; the table below
+  // keeps every day.
+  const seriesPoints = catalog.tokenSeries.slice(
+    firstPlottedIndex(catalog, trimLeadingDays),
+  );
   const tokenSum = catalog.tokenComposition.reduce(
     (sum, [, value]) => sum + Math.max(value, 0),
     0,
@@ -380,6 +391,17 @@ export function ActivityCatalog({
             </table>
           </div>
         </details>
+        {/* Rankings sit under the calendar, beside the taller series column. */}
+        <div className="catalog-rankings">
+          <div>
+            <h3>Provider ranking</h3>
+            <Bars rows={catalog.rankings.providers} />
+          </div>
+          <div>
+            <h3>Project ranking</h3>
+            <Bars rows={catalog.rankings.projects} />
+          </div>
+        </div>
       </div>
       <div className="catalog-series">
         {catalog.tokenSeries.length ? (
@@ -403,50 +425,30 @@ export function ActivityCatalog({
                 ))}
               </select>
             </label>
-            <div
-              className="token-series"
-              role="img"
-              aria-label={`Daily provider-reported tokens, ${effectiveBreakdown}`}
-              style={{ "--series-count": seriesPoints.length } as CSSProperties}
-            >
-              {seriesPoints.map((point) => {
+            <TrendColumns
+              emptyText="No timestamped token calls in this selection."
+              format={compactCount}
+              label={
+                effectiveBreakdown === "overall"
+                  ? "Tokens"
+                  : `Tokens by ${effectiveBreakdown}`
+              }
+              parts={breakdownBuckets}
+              points={seriesPoints.map((point) => {
                 const source =
                   effectiveBreakdown === "provider" ? point.providers : point.models;
-                const groups = breakdownBuckets.map(
-                  (bucket) =>
-                    [
-                      bucket,
-                      bucket.kind === "overall"
-                        ? point.total
-                        : (source.find((item) => item.id === bucket.id)?.value ?? 0),
-                    ] as const,
-                );
-                return (
-                  <div
-                    className="token-series-day"
-                    key={point.date}
-                    title={`${point.date}: ${point.total.toLocaleString("en")} tokens`}
-                    style={
-                      point.total > 0
-                        ? { height: `max(2px, ${(100 * point.total) / seriesPeak}%)` }
-                        : undefined
-                    }
-                  >
-                    {point.total > 0
-                      ? groups.map(([bucket, value], index) => (
-                          <i
-                            className={`series-color-${index % 6}`}
-                            key={bucket.id}
-                            style={{ flexGrow: value }}
-                            title={`${bucket.label}: ${value.toLocaleString("en")}`}
-                          />
-                        ))
-                      : null}
-                  </div>
-                );
+                return {
+                  date: point.date,
+                  parts: breakdownBuckets.map((bucket) =>
+                    bucket.kind === "overall"
+                      ? point.total
+                      : (source.find((item) => item.id === bucket.id)?.value ?? 0),
+                  ),
+                  value: point.total,
+                };
               })}
-            </div>
-            <ColumnAxis labels={dayLabels(seriesPoints.map((point) => point.date))} />
+              table={false}
+            />
             <div className="activity-legend">
               {breakdownBuckets.map((bucket, index) => (
                 <span key={bucket.id}>
@@ -497,16 +499,6 @@ export function ActivityCatalog({
           </div>
         ) : null}
         <TokenComposition rows={catalog.tokenComposition} sum={tokenSum} />
-        <div className="catalog-rankings">
-          <div>
-            <h3>Provider ranking</h3>
-            <Bars rows={catalog.rankings.providers} />
-          </div>
-          <div>
-            <h3>Project ranking</h3>
-            <Bars rows={catalog.rankings.projects} />
-          </div>
-        </div>
       </div>
     </div>
   );
@@ -694,7 +686,9 @@ export function CostBreakdown({
                 <th scope="col">{COST_DIMENSION_LABELS[dimension]}</th>
                 <th scope="col">Est. cost</th>
                 <th scope="col">Priced calls</th>
-                <th scope="col">Unpriced calls</th>
+                <th scope="col" title="Calls without a list price">
+                  Unpriced
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -771,6 +765,17 @@ export function Metric({
   );
 }
 
+/** Keep a trailing " · 11 d" length on the line of the date it qualifies. */
+function keepLength(text: string): ReactNode {
+  const cut = text.lastIndexOf(" · ");
+  if (cut < 0) return text;
+  return (
+    <>
+      {text.slice(0, cut)} <span className="period-length">{text.slice(cut + 1)}</span>
+    </>
+  );
+}
+
 /**
  * Lay out the headline band: the period, one hero figure beside its daily trend,
  * a row of key figures, and a dense readout of secondary measurements.
@@ -797,8 +802,10 @@ export function HeadlineBand({
   return (
     <section className="headline" id={id} aria-label="Headline metrics">
       <p className="headline-period">
-        <b>{period}</b>
-        {comparison ? <span title={comparisonTitle}>{comparison}</span> : null}
+        <b>{keepLength(period)}</b>
+        {comparison ? (
+          <span title={comparisonTitle}>{keepLength(comparison)}</span>
+        ) : null}
       </p>
       <div className="headline-main">
         {hero}
@@ -822,20 +829,24 @@ const compactCount = (value: number | null | undefined) =>
       );
 
 /**
- * The daily token trend of a chart catalog. Without a selected start the catalog
- * spans 52 weeks, so leading days before the first measured token are dropped.
+ * Where the drawn token charts start. Without a selected start the catalog spans
+ * 52 weeks, so days before the first measured token are dropped; a selected period
+ * is drawn whole. The headline trend and the token series share this rule.
  */
+function firstPlottedIndex(catalog: DashboardChartCatalog, trim: boolean): number {
+  if (!trim) return 0;
+  const first = catalog.tokenSeries.findIndex((point) => point.total > 0);
+  return first < 0 ? catalog.tokenSeries.length : first;
+}
+
+/** The daily token trend of a chart catalog, from its first plotted day. */
 export function tokenTrend(
   catalog: DashboardChartCatalog,
   trimLeadingZeros: boolean,
 ): Array<{ date: string; value: number }> {
-  const points = catalog.tokenSeries.map((point) => ({
-    date: point.date,
-    value: point.total,
-  }));
-  if (!trimLeadingZeros) return points;
-  const first = points.findIndex((point) => point.value > 0);
-  return first < 0 ? [] : points.slice(first);
+  return catalog.tokenSeries
+    .slice(firstPlottedIndex(catalog, trimLeadingZeros))
+    .map((point) => ({ date: point.date, value: point.total }));
 }
 
 /** The headline measurements of one selection, already computed by analytics. */
@@ -1021,11 +1032,24 @@ const DAY_MS = 86_400_000;
 
 type TrendGrain = "day" | "week" | "month";
 
+interface TrendPoint {
+  date: string;
+  value: number;
+  /** Stacked parts of the value, in the order of the series legend. */
+  parts?: readonly number[];
+}
+
 interface TrendBucket {
   date: string;
   days: number;
   span: number;
   value: number;
+  parts?: number[];
+}
+
+interface TrendPart {
+  id: string;
+  label: string;
 }
 
 /** A column per day while it fits, else per UTC week (Monday) or calendar month. */
@@ -1041,7 +1065,7 @@ function trendGrain(days: number, maximumColumns: number): TrendGrain {
  * day outside the period.
  */
 export function bucketTrend(
-  points: ReadonlyArray<{ date: string; value: number }>,
+  points: readonly TrendPoint[],
   grain: TrendGrain,
 ): TrendBucket[] {
   if (grain === "day")
@@ -1050,6 +1074,7 @@ export function bucketTrend(
       days: 1,
       span: 1,
       value: point.value,
+      ...(point.parts ? { parts: [...point.parts] } : {}),
     }));
   const buckets = new Map<string, TrendBucket>();
   for (const point of points) {
@@ -1066,9 +1091,18 @@ export function bucketTrend(
             Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + 1, 0),
           ).getUTCDate();
     const key = start.toISOString().slice(0, 10);
-    const bucket = buckets.get(key) ?? { date: point.date, days: 0, span, value: 0 };
+    const bucket: TrendBucket = buckets.get(key) ?? {
+      date: point.date,
+      days: 0,
+      span,
+      value: 0,
+      ...(point.parts ? { parts: point.parts.map(() => 0) } : {}),
+    };
     bucket.days += 1;
     bucket.value += point.value;
+    point.parts?.forEach((part, index) => {
+      if (bucket.parts) bucket.parts[index] = (bucket.parts[index] ?? 0) + part;
+    });
     buckets.set(key, bucket);
   }
   return [...buckets.values()];
@@ -1099,6 +1133,7 @@ function TrendPlot({
   grain,
   label,
   note,
+  parts,
 }: {
   buckets: readonly TrendBucket[];
   density: "fine" | "coarse";
@@ -1106,6 +1141,7 @@ function TrendPlot({
   grain: TrendGrain;
   label: string;
   note?: string;
+  parts?: readonly TrendPart[];
 }) {
   const peakIndex = buckets.reduce(
     (best, bucket, index) =>
@@ -1137,21 +1173,42 @@ function TrendPlot({
         aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${lastDay}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
         style={{ "--trend-count": buckets.length } as CSSProperties}
       >
-        {buckets.map((bucket, index) => (
-          <span
-            className="trend-col"
-            data-peak={index === peakIndex ? "true" : undefined}
-            data-zero={bucket.value <= 0 ? "true" : undefined}
-            key={bucket.date}
-            style={
-              bucket.value > 0
-                ? // A measured bucket always keeps a visible column.
-                  { height: `max(3px, ${(100 * bucket.value) / peak.value}%)` }
-                : undefined
-            }
-            title={bucketTitle(bucket, grain)}
-          />
-        ))}
+        {buckets.map((bucket, index) => {
+          const share = bucket.value / peak.value;
+          return (
+            <span
+              className="trend-col"
+              // Separators only where a column is tall enough to keep every part.
+              data-compact={parts && share < 0.2 ? "true" : undefined}
+              data-peak={index === peakIndex ? "true" : undefined}
+              data-stack={parts ? "true" : undefined}
+              data-zero={bucket.value <= 0 ? "true" : undefined}
+              key={bucket.date}
+              style={
+                bucket.value > 0
+                  ? // A measured bucket always keeps a visible column.
+                    { height: `max(3px, ${100 * share}%)` }
+                  : undefined
+              }
+              title={bucketTitle(bucket, grain)}
+            >
+              {parts && bucket.value > 0
+                ? parts.map((part, partIndex) => {
+                    const value = bucket.parts?.[partIndex] ?? 0;
+                    // A part without tokens takes no room and no separator.
+                    return value > 0 ? (
+                      <i
+                        className={`series-color-${partIndex % 6}`}
+                        key={part.id}
+                        style={{ flexGrow: value }}
+                        title={`${part.label}: ${value.toLocaleString("en")}`}
+                      />
+                    ) : null;
+                  })
+                : null}
+            </span>
+          );
+        })}
         <span
           aria-hidden="true"
           className="trend-peak"
@@ -1160,11 +1217,15 @@ function TrendPlot({
         >
           {format(peak.value)}
           <small>
-            {grain === "month" ? monthLabel(peak.date) : formatDay(peak.date)}
+            {grain === "month"
+              ? monthLabel(peak.date)
+              : grain === "week"
+                ? `wk ${formatDay(peak.date)}`
+                : formatDay(peak.date)}
           </small>
         </span>
       </div>
-      <ColumnAxis labels={labels} />
+      <ColumnAxis labels={labels} peakIndex={peakIndex} />
     </div>
   );
 }
@@ -1180,13 +1241,19 @@ export function TrendColumns({
   format,
   label,
   note,
+  parts,
   points,
+  table = true,
 }: {
   emptyText: string;
   format: (value: number) => string;
   label: string;
   note?: string;
-  points: ReadonlyArray<{ date: string; value: number }>;
+  /** Stacked parts drawn in each column, in legend order. */
+  parts?: readonly TrendPart[];
+  points: readonly TrendPoint[];
+  /** A hidden daily table; off when the caller already shows one. */
+  table?: boolean;
 }) {
   if (!points.some((point) => point.value > 0)) {
     return (
@@ -1199,7 +1266,7 @@ export function TrendColumns({
   const fine = trendGrain(points.length, 120);
   const coarse = trendGrain(points.length, 36);
   return (
-    <figure className="trend">
+    <figure className="trend" data-stack={parts ? "true" : undefined}>
       <figcaption className="sr-only">{`${label}, ${points.length} UTC days`}</figcaption>
       <TrendPlot
         buckets={bucketTrend(points, fine)}
@@ -1208,6 +1275,7 @@ export function TrendColumns({
         grain={fine}
         label={label}
         note={note}
+        parts={parts}
       />
       {coarse !== fine ? (
         <TrendPlot
@@ -1217,28 +1285,31 @@ export function TrendColumns({
           grain={coarse}
           label={label}
           note={note}
+          parts={parts}
         />
       ) : null}
       {/* Tables ignore a clipped height, so the hidden table sits in a clipped box. */}
-      <div className="sr-only">
-        <table>
-          <caption>{`${label} per UTC day`}</caption>
-          <thead>
-            <tr>
-              <th scope="col">UTC date</th>
-              <th scope="col">Value</th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.map((point) => (
-              <tr key={point.date}>
-                <th scope="row">{point.date}</th>
-                <td>{point.value.toLocaleString("en")}</td>
+      {table ? (
+        <div className="sr-only">
+          <table>
+            <caption>{`${label} per UTC day`}</caption>
+            <thead>
+              <tr>
+                <th scope="col">UTC date</th>
+                <th scope="col">Value</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {points.map((point) => (
+                <tr key={point.date}>
+                  <th scope="row">{point.date}</th>
+                  <td>{point.value.toLocaleString("en")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </figure>
   );
 }
@@ -1535,9 +1606,11 @@ export interface ConversationCardItem {
  * whose nine columns would be cut character by character.
  */
 export function ConversationCards({
+  disabled = false,
   items,
   onInspect,
 }: {
+  disabled?: boolean;
   items: readonly ConversationCardItem[];
   onInspect: (id: string) => void;
 }) {
@@ -1573,6 +1646,7 @@ export function ConversationCards({
           </dl>
           <button
             className="secondary"
+            disabled={disabled}
             type="button"
             onClick={() => onInspect(item.id)}
           >

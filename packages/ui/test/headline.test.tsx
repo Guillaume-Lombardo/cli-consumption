@@ -6,11 +6,14 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  COMPARISON_TITLE,
+  comparableWindow,
   formatDay,
   formatPeriod,
   formatTimestamp,
   isUnavailable,
   periodChange,
+  plottedSpan,
 } from "../src/index";
 import {
   bucketTrend,
@@ -63,6 +66,63 @@ describe("period change", () => {
     ] as const) {
       expect(periodChange(current, previous)).toBeNull();
     }
+  });
+});
+
+describe("comparison rule shared by both renderers", () => {
+  const previous = {
+    start: new Date("2026-08-01T00:00:00Z"),
+    end: new Date("2026-08-07T23:59:59.999Z"),
+  };
+
+  it("compares only with a non-empty period inside the known data", () => {
+    expect(comparableWindow(previous, { conversations: 3 })).toBe(previous);
+    expect(comparableWindow(previous, { conversations: 0 })).toBeNull();
+    expect(comparableWindow(null, { conversations: 3 })).toBeNull();
+    // A bounded export covers the period, or the change is not shown.
+    const covered = {
+      since: new Date("2026-08-01T00:00:00Z"),
+      until: new Date("2026-09-01T00:00:00Z"),
+    };
+    expect(comparableWindow(previous, { conversations: 3, coverage: covered })).toBe(
+      previous,
+    );
+    expect(
+      comparableWindow(previous, {
+        conversations: 3,
+        coverage: { since: new Date("2026-08-02T00:00:00Z"), until: null },
+      }),
+    ).toBeNull();
+    expect(
+      comparableWindow(previous, {
+        conversations: 3,
+        coverage: { since: null, until: new Date("2026-08-07T00:00:00Z") },
+      }),
+    ).toBeNull();
+    // An open coverage is any time: the first conversation is not a bound.
+    expect(
+      comparableWindow(previous, {
+        conversations: 1,
+        coverage: { since: null, until: null },
+      }),
+    ).toBe(previous);
+    expect(
+      comparableWindow(
+        { start: new Date(Number.NaN), end: previous.end },
+        { conversations: 1 },
+      ),
+    ).toBeNull();
+    expect(COMPARISON_TITLE).toContain("can count in each");
+  });
+
+  it("names the plotted span only when the chart starts after the period", () => {
+    const trend = [{ date: "2025-08-31" }, { date: "2025-09-01" }];
+    expect(plottedSpan(trend, null)).toBe("from 31 Aug 2025");
+    expect(plottedSpan(trend, new Date("2025-08-01T00:00:00Z"))).toBe(
+      "from 31 Aug 2025",
+    );
+    expect(plottedSpan(trend, new Date("2025-08-31T00:00:00Z"))).toBeUndefined();
+    expect(plottedSpan([], null)).toBeUndefined();
   });
 });
 
@@ -127,10 +187,17 @@ describe("headline metrics", () => {
       }),
     );
     const band = screen.getByRole("region", { name: "Headline metrics" });
-    expect(within(band).getByText("3 Aug – 23 Aug 2026 · 21 d")).toBeInTheDocument();
+    const period = container.querySelector(".headline-period");
+    expect(period?.querySelector("b")).toHaveTextContent("3 Aug – 23 Aug 2026 · 21 d");
+    expect(period?.querySelector("b + span")).toHaveTextContent(
+      "compared with 13 Jul – 2 Aug 2026 · 21 d",
+    );
+    // The length never wraps away from the date it qualifies.
     expect(
-      within(band).getByText("compared with 13 Jul – 2 Aug 2026 · 21 d"),
-    ).toBeInTheDocument();
+      [...(period?.querySelectorAll(".period-length") ?? [])].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["· 21 d", "· 21 d"]);
     const hero = container.querySelector(".metric-hero");
     expect(hero).toHaveTextContent("Total tokens162,200");
     expect(hero).toHaveTextContent("−19% vs prior 21 d");
@@ -262,6 +329,39 @@ describe("trend columns", () => {
     expect(
       variants[0]?.querySelector('[role="img"]')?.getAttribute("aria-label"),
     ).toContain("to 2026-08-24;");
+  });
+
+  it("keeps the axis clear of the peak and names a weekly peak as a week", () => {
+    const days = (count: number, peak: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        date: new Date(Date.UTC(2026, 6, 1 + index)).toISOString().slice(0, 10),
+        value: index === peak ? 100 : 1,
+      }));
+    const { container, unmount } = render(
+      createElement(TrendColumns, {
+        emptyText: "empty",
+        format: (value: number) => `${value}`,
+        label: "Tokens",
+        // The middle column is the fifth: the peak sits next to it.
+        points: days(9, 3),
+      }),
+    );
+    expect(container.querySelector(".trend-axis-middle")).toBeNull();
+    unmount();
+    const weekly = render(
+      createElement(TrendColumns, {
+        emptyText: "empty",
+        format: (value: number) => `${value}`,
+        label: "Tokens",
+        points: days(150, 40),
+      }),
+    );
+    const fine = weekly.container.querySelector('[data-density="fine"]');
+    expect(fine).toHaveAttribute("data-grain", "week");
+    expect(fine?.querySelector(".trend-peak small")?.textContent).toMatch(
+      /^wk \d+ \w{3}$/,
+    );
+    expect(fine?.querySelector(".trend-axis-middle")).not.toBeNull();
   });
 
   it("drops leading empty days only when no period start is selected", () => {

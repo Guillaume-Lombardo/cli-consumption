@@ -470,7 +470,12 @@ the latest selected model label while discarding prompts, responses, thinking, t
 arguments/results, titles, modes, credentials, working directories, raw message blobs,
 and arbitrary metadata. Project paths are matched only against explicit mappings and
 are never reconstructed or persisted from Cursor's encoded directory names. The
-adapter was qualified against Cursor CLI 2026.12.02-8b70b6c in December 2026.
+adapter was qualified against [Cursor CLI 2026.12.02-8b70b6c](https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/x64/agent-cli-package.tar.gz)
+in December 2026. The release identifies revision `8b70b6c`. When
+`XDG_CONFIG_HOME` selects `cursor/chats`, transcripts still come from
+`CURSOR_DATA_DIR/projects` or `~/.cursor/projects`. Both stores are paired by
+session ID. An invalid relative override produces a path-free warning for that
+store. An empty override leaves the normal precedence in effect.
 
 Cursor transcripts do not include per-message timestamps, token usage, or model
 identifiers. Assistant records are therefore represented as model calls with an
@@ -632,7 +637,10 @@ and schemas v16 to v18. It extracts visible user turns, per-request model and to
 tool names, and compaction markers while discarding session names, prompts, responses,
 thinking, tool arguments/results, paths, recipes, arbitrary metadata, errors, costs,
 and cost-source labels. Working directories are inspected only for explicit project
-mappings.
+mappings. A visible user message containing only a
+[`document` block](https://github.com/aaif-goose/goose/blob/66a0e6ce7c1cbe7da735779adcbf2035144f2906/crates/oi-kit-provider-types/src/conversation/message.rs#L290-L323)
+starts a turn. The adapter checks the envelope and discards the filename, media
+type, and encoded payload without decoding or opening the document.
 
 Goose reports input tokens with cache reads and writes as subsets. Normalized uncached
 input subtracts both cache subsets, and model labels combine the session provider with
@@ -653,7 +661,10 @@ names, and successful auto-compaction markers from `summary.json`,
 `updates.jsonl`, and `events.jsonl`. Working directories are inspected only for
 explicit project mappings. Titles, prompts, responses, agent results, tool
 arguments/results, errors, Git metadata, costs, billing data, arbitrary update
-metadata, summaries, compaction content, and raw events are discarded.
+metadata, summaries, compaction content, and raw events are discarded. User chunks
+tagged [`_meta.interjection: true`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/interjection.rs#L207-L238)
+inside the update payload steer an existing turn. They contribute neither turn
+boundaries nor activity timestamps.
 
 Grok Build's `TurnCompleted.usage` is a per-prompt aggregate. A normalized
 model-call row therefore represents one model aggregate within a prompt, while
@@ -754,6 +765,17 @@ the matching current `session`, `message`, and `part` schema. It extracts user t
 assistant model calls, model references, token usage, tool names, and compaction parts
 while discarding titles, prompts, responses, reasoning, tool inputs/results, commands,
 errors, paths, diffs, costs, snapshots, and arbitrary metadata.
+
+[Kilo forks](https://github.com/Kilo-Org/kilocode/blob/c0b44ac0b63b4c8354db3b36ac0ed19a552ccc56/packages/opencode/src/session/session.ts#L842-L909)
+preserve a message's original creation time while assigning a fresh
+[timestamped ID](https://github.com/Kilo-Org/kilocode/blob/c0b44ac0b63b4c8354db3b36ac0ed19a552ccc56/packages/schema/src/identifier.ts#L14-L28).
+The adapter excludes historical messages and their parts when the message predates
+its session and the ID was minted at or after session creation. The original session
+keeps its ID and history. Each fork contributes its own new activity, including
+new model calls made in response to a copied prompt. Those calls have no local
+turn if their prompt was copied. The adapter keeps messages with ambiguous
+timestamps or unknown ID formats. Copied messages are excluded even when the
+original is unavailable.
 
 Kilo Code reports uncached input, cache reads, cache writes, visible output, and
 reasoning separately. Normalized input and output totals include their respective

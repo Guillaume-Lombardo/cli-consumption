@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,9 @@ from cli_consumption.storage import (
 CANARY = "GOOSE_CANARY_SECRET_DO_NOT_PERSIST"
 
 
-def database(home: Path, *, extra: bool = False, malformed: bool = False) -> Path:
+def database(
+    home: Path, *, extra: bool = False, malformed: bool = False, document: bool = False
+) -> Path:
     home.mkdir(parents=True)
     path = home / "sessions.db"
     connection = sqlite3.connect(path)
@@ -67,7 +70,16 @@ def database(home: Path, *, extra: bool = False, malformed: bool = False) -> Pat
             "prompt-1",
             "user",
             1_777_197_600,
-            [{"type": "text", "text": CANARY}],
+            [
+                {
+                    "type": "document",
+                    "data": CANARY,
+                    "mimeType": "application/pdf",
+                    "name": f"{CANARY}.pdf",
+                }
+            ]
+            if document
+            else [{"type": "text", "text": CANARY}],
             {"userVisible": True, "operations": {"secret": CANARY}},
         ),
         (
@@ -190,9 +202,12 @@ def database(home: Path, *, extra: bool = False, malformed: bool = False) -> Pat
     return path
 
 
-def test_collects_usage_tools_turns_and_compactions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("document", [False, True])
+def test_collects_usage_tools_turns_and_compactions(
+    tmp_path: Path, document: bool
+) -> None:
     home = tmp_path / "goose"
-    database(home)
+    database(home, document=document)
 
     snapshot = GooseAdapter().collect([("laptop", home)], [("acme", "/srv/work/acme")])
 
@@ -212,6 +227,7 @@ def test_collects_usage_tools_turns_and_compactions(tmp_path: Path) -> None:
     assert conversation["total_tokens"] == 180
     assert conversation["unattributed_tokens"] == 5
     assert [turn["status"] for turn in snapshot.turns] == ["completed", "aborted"]
+    assert snapshot.model_calls[0]["turn_id"] == "goose:20260826_1:prompt-1"
     assert snapshot.tool_calls[0]["tool_name"] == "developer__shell"
     assert snapshot.compaction_events[0]["turn_id"] == ("goose:20260826_1:prompt-2")
     assert CANARY not in json.dumps(snapshot.to_dict())
@@ -252,11 +268,12 @@ def test_rejects_unsupported_schema_without_exposing_records(tmp_path: Path) -> 
 
 def test_privacy_canary_is_absent_from_storage_and_exports(tmp_path: Path) -> None:
     home = tmp_path / "goose"
-    database(home, extra=True)
+    database(home, extra=True, document=True)
     snapshot = GooseAdapter().collect([("machine", home)])
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
-        ingest_snapshot(engine, snapshot)
+        assert ingest_snapshot(engine, snapshot).written == 1
+        assert ingest_snapshot(engine, snapshot).skipped == 1
         rows = {name: read_table(engine, name) for name in TABLES}
         assert CANARY not in json.dumps(rows)
         output = tmp_path / "reports"
@@ -267,3 +284,30 @@ def test_privacy_canary_is_absent_from_storage_and_exports(tmp_path: Path) -> No
         assert CANARY not in dashboard.read_text()
     finally:
         engine.dispose()
+
+
+def test_malformed_document_does_not_create_a_turn(tmp_path: Path) -> None:
+    home = tmp_path / "goose"
+    path = database(home, document=True)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE messages SET content_json = ? WHERE message_id = 'prompt-1'",
+            (
+                json.dumps(
+                    [
+                        {
+                            "type": "document",
+                            "data": {"private": CANARY},
+                            "mimeType": 42,
+                        },
+                        {"type": [CANARY]},
+                    ]
+                ),
+            ),
+        )
+
+    snapshot = GooseAdapter().collect([("machine", home)])
+    assert snapshot.malformed_records == 1
+    assert [turn["external_id"] for turn in snapshot.turns] == ["prompt-2"]
+    assert snapshot.model_calls[0]["turn_id"] is None
+    assert CANARY not in json.dumps(snapshot.to_dict())

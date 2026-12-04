@@ -20,6 +20,7 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.models import Snapshot, empty_tokens
 
+CHAT_STORE_GLOB = "*/*/store.db"
 SAFE_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/+@-]*")
 MAX_META_HEX_BYTES = 2_000_000
 
@@ -63,6 +64,8 @@ def _source_directories(
         chats = home / "chats"
         if home.name == "projects" and any(home.glob("*/agent-transcripts")):
             detected.setdefault(machine, {})["projects"] = home
+        elif home.name == "chats" and any(glob_provider_files(home, CHAT_STORE_GLOB)):
+            detected.setdefault(machine, {})["chats"] = home
         elif projects.is_dir() or chats.is_dir():
             yield machine, projects, chats
         elif home.name == "chats" and home.is_dir():
@@ -351,7 +354,7 @@ def _read_metas(
         return {}, 0
     result: dict[str, _Meta] = {}
     malformed = 0
-    for path in budget.sorted_paths(glob_provider_files(chats, "*/*/store.db")):
+    for path in budget.sorted_paths(glob_provider_files(chats, CHAT_STORE_GLOB)):
         meta, invalid = _read_meta(path, budget)
         malformed += invalid
         if meta is None:

@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from cli_consumption.adapters._kimi_code import collect_kimi_code
+from cli_consumption.adapters._copy_selection import CopySelector
+from cli_consumption.adapters._incremental import (
+    INCREMENTAL_CANDIDATES_PER_BATCH,
+    bounded_sorted_paths,
+    charge_candidates,
+    iter_source_batches,
+)
+from cli_consumption.adapters._kimi_code import offer_kimi_code_session
 from cli_consumption.adapters._shared import (
     ProviderFileTypeError,
     ProviderInputBudget,
@@ -20,7 +28,22 @@ from cli_consumption.adapters._shared import (
     timestamp,
     tokens,
 )
+from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import Snapshot, empty_tokens
+
+_Item = tuple[str, Path]
+
+
+def _session_items(
+    home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+) -> list[_Item]:
+    """List legacy wire logs, then Kimi Code session states, of one home."""
+    sessions = home / "sessions"
+    wires = sort(glob_provider_files(sessions, "*/*/wire.jsonl"))
+    states = sort(glob_provider_files(sessions, "*/session_*/state.json"))
+    if not wires and not states:
+        raise ValueError(f"Missing Kimi Code CLI sessions under: {sessions}")
+    return [("wire", path) for path in wires] + [("state", path) for path in states]
 
 
 class KimiAdapter:
@@ -34,49 +57,82 @@ class KimiAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        selected: dict[str, tuple[str, list[dict[str, Any]], int]] = {}
-        states: list[tuple[str, Path]] = []
-        duplicates = malformed = 0
-        for machine, home in sources:
-            files = budget.sorted_paths(
-                glob_provider_files(home / "sessions", "*/*/wire.jsonl")
-            )
-            code_states = budget.sorted_paths(
-                glob_provider_files(home / "sessions", "*/session_*/state.json")
-            )
-            if not files and not code_states:
-                raise ValueError(
-                    f"Missing Kimi Code CLI sessions under: {home / 'sessions'}"
-                )
-            states.extend((machine, path) for path in code_states)
-            for path in files:
-                try:
-                    records, invalid = _read_wire(path, budget)
-                except ProviderFileTypeError:
-                    malformed += 1
-                    continue
-                malformed += invalid
-                external_id = path.parent.name
-                # Reserve code: for the flat Kimi Code store.
-                if not label(external_id) or external_id.startswith("code:"):
-                    malformed += 1
-                    continue
-                candidate = (machine, records, path.stat().st_mtime_ns)
-                if external_id in selected:
-                    duplicates += 1
-                    if _rank(candidate) <= _rank(selected[external_id]):
-                        continue
-                selected[external_id] = candidate
-
-        snapshot = Snapshot(
-            provider=self.name,
-            malformed_records=malformed,
-            duplicate_conversations=duplicates,
+        return self._collect_candidates(
+            (
+                (machine, item)
+                for machine, home in sources
+                for item in _session_items(home, budget.sorted_paths)
+            ),
+            project_mappings or [],
+            budget,
         )
-        for external_id, (machine, records, _) in sorted(selected.items()):
-            _normalize(snapshot, machine, external_id, records)
-        collect_kimi_code(snapshot, states, project_mappings or [], budget)
+
+    def collect_incrementally(
+        self,
+        sources: list[tuple[str, Path]],
+        project_mappings: list[tuple[str, str]] | None = None,
+    ) -> Iterator[CollectionBatch]:
+        """Yield bounded batches of legacy wire logs and whole Kimi Code sessions."""
+        mappings = project_mappings or []
+        return iter_source_batches(
+            self.name,
+            sources,
+            lambda home: _session_items(home, bounded_sorted_paths),
+            lambda candidates: self._collect_batch(candidates, mappings),
+            candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
+        )
+
+    def _collect_batch(
+        self, candidates: list[tuple[str, _Item]], mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        budget = ProviderInputBudget()
+        return self._collect_candidates(
+            charge_candidates(candidates, budget), mappings, budget
+        )
+
+    def _collect_candidates(
+        self,
+        candidates: Iterable[tuple[str, _Item]],
+        mappings: list[tuple[str, str]],
+        budget: ProviderInputBudget,
+    ) -> Snapshot:
+        selector = CopySelector(self.name)
+        malformed = 0
+        for machine, (kind, path) in candidates:
+            if kind == "state":
+                malformed += offer_kimi_code_session(
+                    selector, machine, path, mappings, budget
+                )
+                continue
+            try:
+                records, invalid = _read_wire(path, budget)
+            except ProviderFileTypeError:
+                malformed += 1
+                continue
+            malformed += invalid
+            external_id = path.parent.name
+            # Reserve code: for the flat Kimi Code store.
+            if not label(external_id) or external_id.startswith("code:"):
+                malformed += 1
+                continue
+            selector.offer(
+                external_id,
+                len(records),
+                lambda machine=machine, external_id=external_id, records=records: (
+                    _fragment(machine, external_id, records)
+                ),
+            )
+        snapshot = Snapshot(provider=self.name, malformed_records=malformed)
+        selector.merge_into(snapshot)
         return snapshot
+
+
+def _fragment(
+    machine: str, external_id: str, records: list[dict[str, Any]]
+) -> Snapshot:
+    fragment = Snapshot(provider="kimi")
+    _normalize(fragment, machine, external_id, records)
+    return fragment
 
 
 def _read_wire(
@@ -110,10 +166,6 @@ def _read_wire(
     except OSError:
         raise ValueError(f"Could not read Kimi Code CLI wire log: {path}") from None
     return records, malformed
-
-
-def _rank(value: tuple[str, list[dict[str, Any]], int]) -> tuple[int, int, str]:
-    return len(value[1]), value[2], digest_records(value[1])
 
 
 def _normalize(

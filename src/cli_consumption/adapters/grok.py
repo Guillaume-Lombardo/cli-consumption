@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cli_consumption.adapters._copy_selection import CopySelector
+from cli_consumption.adapters._incremental import (
+    INCREMENTAL_CANDIDATES_PER_BATCH,
+    bounded_sorted_paths,
+    charge_candidates,
+    iter_source_batches,
+)
 from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
@@ -23,6 +31,7 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters._shared import (
     counter as _counter,
 )
+from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import Snapshot, empty_tokens
 
 COMPLETED_REASONS = {"end_turn", "max_tokens", "stop_sequence"}
@@ -39,6 +48,15 @@ class _Candidate:
     digest: str
 
 
+def _summary_paths(
+    home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+) -> list[Path]:
+    sessions = home / "sessions"
+    if not sessions.is_dir():
+        raise ValueError(f"Missing Grok Build sessions directory: {sessions}")
+    return sort(glob_provider_files(sessions, "*/*/summary.json"))
+
+
 class GrokAdapter:
     """Read Grok Build session metadata while discarding conversation content."""
 
@@ -50,65 +68,99 @@ class GrokAdapter:
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        selected: dict[str, _Candidate] = {}
-        duplicates = malformed = 0
-        for machine, home in sources:
-            sessions = home / "sessions"
-            if not sessions.is_dir():
-                raise ValueError(f"Missing Grok Build sessions directory: {sessions}")
-            for path in budget.sorted_paths(
-                glob_provider_files(sessions, "*/*/summary.json")
-            ):
-                summary = _read_object(path, budget)
-                if summary is None:
-                    malformed += 1
-                    continue
-                info = summary.get("info")
-                external_id = (
-                    _label(info.get("id"), 512) if isinstance(info, dict) else None
-                )
-                if external_id is None:
-                    malformed += 1
-                    continue
-                updates, invalid_updates, update_digest = _read_jsonl(
-                    path.parent / "updates.jsonl", budget
-                )
-                events, invalid_events, event_digest = _read_jsonl(
-                    path.parent / "events.jsonl", budget
-                )
-                malformed += invalid_updates + invalid_events
-                digest = hashlib.sha256()
-                digest.update(_canonical_json(summary))
-                digest.update(update_digest.encode())
-                digest.update(event_digest.encode())
-                candidate = _Candidate(
-                    machine=machine,
-                    directory=path.parent,
-                    summary=summary,
-                    external_id=external_id,
-                    record_count=len(updates) + len(events),
-                    digest=digest.hexdigest(),
-                )
-                previous = selected.get(external_id)
-                if previous is None:
-                    selected[external_id] = candidate
-                    continue
-                duplicates += 1
-                if _rank(candidate) > _rank(previous):
-                    selected[external_id] = candidate
-
-        snapshot = Snapshot(
-            provider=self.name,
-            duplicate_conversations=duplicates,
-            malformed_records=malformed,
+        return self._collect_candidates(
+            (
+                (machine, path)
+                for machine, home in sources
+                for path in _summary_paths(home, budget.sorted_paths)
+            ),
+            project_mappings or [],
+            budget,
         )
-        for candidate in sorted(selected.values(), key=lambda item: item.external_id):
-            updates, _, _ = _read_jsonl(candidate.directory / "updates.jsonl", budget)
-            events, _, _ = _read_jsonl(candidate.directory / "events.jsonl", budget)
-            self._normalize(
-                snapshot, candidate, updates, events, project_mappings or []
+
+    def collect_incrementally(
+        self,
+        sources: list[tuple[str, Path]],
+        project_mappings: list[tuple[str, str]] | None = None,
+    ) -> Iterator[CollectionBatch]:
+        """Yield bounded batches of whole session directories."""
+        mappings = project_mappings or []
+        return iter_source_batches(
+            self.name,
+            sources,
+            lambda home: _summary_paths(home, bounded_sorted_paths),
+            lambda candidates: self._collect_batch(candidates, mappings),
+            candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
+        )
+
+    def _collect_batch(
+        self, candidates: list[tuple[str, Path]], mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        budget = ProviderInputBudget()
+        return self._collect_candidates(
+            charge_candidates(candidates, budget), mappings, budget
+        )
+
+    def _collect_candidates(
+        self,
+        candidates: Iterable[tuple[str, Path]],
+        mappings: list[tuple[str, str]],
+        budget: ProviderInputBudget,
+    ) -> Snapshot:
+        selector = CopySelector(self.name)
+        malformed = 0
+        for machine, path in candidates:
+            summary = _read_object(path, budget)
+            if summary is None:
+                malformed += 1
+                continue
+            info = summary.get("info")
+            external_id = (
+                _label(info.get("id"), 512) if isinstance(info, dict) else None
             )
+            if external_id is None:
+                malformed += 1
+                continue
+            updates, invalid_updates, update_digest = _read_jsonl(
+                path.parent / "updates.jsonl", budget
+            )
+            events, invalid_events, event_digest = _read_jsonl(
+                path.parent / "events.jsonl", budget
+            )
+            malformed += invalid_updates + invalid_events
+            digest = hashlib.sha256()
+            digest.update(_canonical_json(summary))
+            digest.update(update_digest.encode())
+            digest.update(event_digest.encode())
+            candidate = _Candidate(
+                machine=machine,
+                directory=path.parent,
+                summary=summary,
+                external_id=external_id,
+                record_count=len(updates) + len(events),
+                digest=digest.hexdigest(),
+            )
+            selector.offer(
+                external_id,
+                candidate.record_count,
+                lambda candidate=candidate, updates=updates, events=events: (
+                    self._fragment(candidate, updates, events, mappings)
+                ),
+            )
+        snapshot = Snapshot(provider=self.name, malformed_records=malformed)
+        selector.merge_into(snapshot)
         return snapshot
+
+    def _fragment(
+        self,
+        candidate: _Candidate,
+        updates: list[dict[str, Any]],
+        events: list[dict[str, Any]],
+        mappings: list[tuple[str, str]],
+    ) -> Snapshot:
+        fragment = Snapshot(provider=self.name)
+        self._normalize(fragment, candidate, updates, events, mappings)
+        return fragment
 
     def _normalize(
         self,
@@ -616,12 +668,3 @@ def _project(
 
 def _inside(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix.rstrip("/\\") + "/")
-
-
-def _rank(candidate: _Candidate) -> tuple[int, str, str]:
-    updated = candidate.summary.get("updated_at")
-    return (
-        candidate.record_count,
-        updated if isinstance(updated, str) else "",
-        candidate.digest,
-    )

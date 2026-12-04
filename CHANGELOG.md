@@ -19,6 +19,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `quick` collects every detected provider into the default database, then prints the
   daily report, for a one-command first run.
 
+### Changed
+
+- Grok Build, Kimi, Mistral Vibe, and OpenHands switch to bounded batches when a
+  store exceeds an aggregate limit or holds an oversized file, like the other
+  session-file providers. Their duplicate copies are now selected with the storage
+  rank, so a whole collection, batches, `sync`, and signed snapshots keep the same
+  copy. Kimi Code relationships now follow their child conversation copy.
+
 ### Fixed
 
 - Copilot CLI collection restores linked journal archives under one session ID

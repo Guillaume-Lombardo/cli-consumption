@@ -30,6 +30,23 @@ modes or rotate the HMAC key, drain pending exports and restart senders with fre
 counter streams to avoid counting the same observations under different keys.
 The summary omits identity fields.
 
+For conflicting observations, the first writer establishes the stored delta
+interval or cumulative run. A token holder who knows another client's exact
+series dimensions can occupy its interval and cause later genuine observations
+to fail the conflict or overlap checks. For cumulative runs, the holder can
+extend the occupied window with updates to the same run. The collector has no
+authenticated client identity to resolve which observations belong to that
+client.
+
+The shared credential also shares the write budget. A holder can exhaust it for
+all clients. [G1L-910](https://linear.app/g1lom/issue/G1L-910/isoler-les-budgets-dingestion-otlp-par-jeton-metrics)
+tracks support for multiple `metrics` tokens and a separate budget per token,
+alongside the global storage caps.
+
+Token and cost ceilings keep aggregates within signed 64-bit arithmetic. With
+at most 1,000,000 intervals and the database ceiling of 10¹² per row, a sum over
+all intervals is at most 10¹⁸.
+
 Read-time matching by provider-qualified session fingerprint makes file-derived tokens
 authoritative even when files arrive after telemetry. Unidentified metrics for a
 provider with any file-derived conversations are shown separately with unknown

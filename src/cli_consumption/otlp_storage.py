@@ -31,7 +31,7 @@ WRITE_BATCH_SIZE = 256
 
 
 class MetricWriteLimit(RuntimeError):
-    def __init__(self, code: str, retry_after: int) -> None:
+    def __init__(self, code: str, retry_after: int | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.retry_after = retry_after
@@ -223,9 +223,11 @@ def _store_batch(engine: Engine, points: list[MetricPoint]) -> int:
             else:
                 budget.intervals += new_intervals
                 budget.series += new_series
-    if limit is not None:
+    if limit == "otlp_write_rate_exceeded":
         # Keep the boundary bucket until a full minute after its latest write.
         raise MetricWriteLimit(limit, WRITE_WINDOW_SECONDS + 1)
+    if limit is not None:
+        raise MetricWriteLimit(limit)
     return rejected
 
 

@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
@@ -539,7 +540,7 @@ def _post_error(
     )
     assert response.status_code == status
     assert Status.FromString(response.content).message == code
-    assert response.headers["retry-after"] == "61"
+    assert response.headers.get("retry-after") == ("61" if status == 429 else None)
 
 
 def test_database_limits_still_allow_retries(client: TestClient, monkeypatch):
@@ -620,37 +621,77 @@ def test_points_reject_excess_duration_or_age(client, cumulative, age):
 
 
 @pytest.mark.parametrize(
-    "name,kind,cap",
+    "name,kind,delta_cap,cumulative_cap",
     [
-        ("claude_code.token.usage", "input", 2_000_000),
-        ("claude_code.cost.usage", "", 100),
-        ("claude_code.active_time.total", "", 86_400),
-        ("claude_code.lines_of_code.count", "added", 100_000),
+        ("claude_code.token.usage", "input", 10**9, 10**10),
+        ("claude_code.cost.usage", "", 10_000, 100_000),
+        ("claude_code.active_time.total", "", 86_400, 30 * 86_400),
+        ("claude_code.lines_of_code.count", "added", 100_000, 10_000_000),
     ],
 )
-def test_delta_value_limits(client, name, kind, cap):
-    accepted, _ = request(name=name, kind=kind, value=cap, cumulative=False)
+@pytest.mark.parametrize("cumulative", [False, True])
+def test_point_value_limits(client, name, kind, delta_cap, cumulative_cap, cumulative):
+    cap = cumulative_cap if cumulative else delta_cap
+    accepted, _ = request(name=name, kind=kind, value=cap, cumulative=cumulative)
     post(client, accepted)
-    excessive, _ = request(name=name, kind=kind, value=cap + 1, cumulative=False)
+    excessive, _ = request(name=name, kind=kind, value=cap + 1, cumulative=cumulative)
     response = client.post(
         "/v1/metrics", content=excessive.SerializeToString(), headers=METRICS | PROTO
     )
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize("postgresql", [False, True])
+def test_high_volume_token_exports(sqlite: Engine, postgresql: bool):
+    claude, _ = request(
+        kind="cacheRead",
+        start=START - 60 * otlp.NANOSECOND,
+        end=START,
+        value=8_000_000,
+        cumulative=False,
+    )
+    codex, _ = request(
+        name="codex.turn.token_usage",
+        kind="total",
+        value=75_000_000,
+        cumulative=False,
+        histogram=True,
+    )
+    claude.resource_metrics.extend(codex.resource_metrics)
+    with (
+        postgresql_engine() if postgresql else nullcontext(sqlite) as engine,
+        TestClient(
+            create_app(
+                engine, read_token=READ_CREDENTIAL, metrics_token=METRICS_CREDENTIAL
+            )
+        ) as client,
+    ):
+        post(client, claude)
+        post(client, claude)
+        report = summary(client)
+    assert report["otlp_tokens"] == {
+        "claude": {"cache_read_tokens": 8_000_000},
+        "codex": {"total_tokens": 75_000_000},
+    }
+    assert report["otlp_token_total"] == 83_000_000
+
+
 def test_body_limit_under_mount(sqlite: Engine, monkeypatch):
     monkeypatch.setattr(otlp, "MAX_BYTES", 32)
     parent = FastAPI()
-    parent.mount("/collector", create_app(sqlite, metrics_token=METRICS_CREDENTIAL))
+    parent.mount("/v1", create_app(sqlite, metrics_token=METRICS_CREDENTIAL))
     with TestClient(parent) as client:
         response = client.post(
-            "/collector/v1/metrics",
+            "/v1/v1/metrics",
             content=iter([b"a" * 24, b"b" * 24]),
             headers=METRICS | PROTO,
         )
+        outside = client.post("/v1/metrics", content=b"a" * 48, headers=METRICS | PROTO)
     assert response.status_code == 413
     assert response.headers["content-type"] == PROTO["Content-Type"]
     assert Status.FromString(response.content).message == "request_too_large"
+    assert outside.status_code == 404
+    assert outside.json() == {"detail": "Not Found"}
     with pytest.raises(otlp.MetricLimit):
         otlp._ingest(
             sqlite, b"x" * 33, PROTO["Content-Type"], "identity", otlp.Identity()

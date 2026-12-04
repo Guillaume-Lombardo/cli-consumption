@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from starlette._utils import get_route_path
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -362,9 +363,7 @@ class SafeExceptionBoundary:
 
 
 def _is_metrics_path(scope: Scope) -> bool:
-    path = scope.get("path")
-    root = scope.get("root_path", "")
-    return path == METRICS_PATH or path == root + METRICS_PATH
+    return "path" in scope and get_route_path(scope) == METRICS_PATH
 
 
 class RequestSizeLimitMiddleware:

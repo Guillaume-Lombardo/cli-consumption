@@ -61,10 +61,10 @@ NANOSECOND = 10**9
 MAX_DELTA_DURATION_NS = 86400 * NANOSECOND
 MAX_POINT_AGE_NS = 30 * MAX_DELTA_DURATION_NS
 MAX_CLOCK_SKEW_NS = 300 * NANOSECOND
-# Values are in the persisted units. Cumulative runs may span many exports.
+# Token and cost ceilings bound stored values and sums in their persisted units.
 VALUE_LIMITS = {
-    **dict.fromkeys(TOKEN_KINDS, (2_000_000, 100_000_000)),
-    "cost_microusd": (100_000_000, 5_000_000_000),
+    **dict.fromkeys(TOKEN_KINDS, (10**9, 10**10)),
+    "cost_microusd": (10**10, 10**11),
     "active_time_ms": (86_400_000, 2_592_000_000),
     "lines_added": (100_000, 10_000_000),
     "lines_removed": (100_000, 10_000_000),
@@ -443,7 +443,11 @@ def install_otlp_routes(
                 raise HTTPException(
                     429 if error.code == "otlp_write_rate_exceeded" else 503,
                     error.code,
-                    headers={"Retry-After": str(error.retry_after)},
+                    headers=(
+                        {"Retry-After": str(error.retry_after)}
+                        if error.retry_after is not None
+                        else None
+                    ),
                 ) from None
             except MetricLimit:
                 raise HTTPException(

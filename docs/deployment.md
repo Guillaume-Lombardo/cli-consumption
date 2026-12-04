@@ -253,24 +253,29 @@ decompression, 2,048 points, 512 series per request and 32 attributes per
 attribute list. The database holds up to 50,000 series and 1,000,000 intervals.
 The metrics credential shares a persisted budget of 1,024 new intervals and
 128 new series per rolling minute. The collector writes at most 256 points per
-transaction. Rate limits return 429 with `otlp_write_rate_exceeded`, and the
-global storage caps return 503 with `otlp_storage_full`. Both include `Retry-After`.
+transaction. The rolling budget returns 429 with `otlp_write_rate_exceeded` and
+`Retry-After: 61`. The global storage caps return 503 with `otlp_storage_full`
+until retention or an operator frees capacity.
 An admitted prefix may already be committed. Retrying the same payload preserves
 deduplication and consumes budget only for new records.
 Schedule `retention --keep-days N --apply` before hitting the storage limits.
+Anyone holding the metrics token can exhaust the shared budget or storage and
+block OTLP ingestion for every client. If the token is compromised, rotate it
+and then [purge the affected period](#purge-an-affected-otlp-period).
 
 Every interval must start at or after the retention cutoff and within the
 previous 30 days. Delta intervals may span at most 24 hours. An exporter with
-an older cumulative run needs to start a new run. These per-point ceilings
-apply before storing counters:
+an older cumulative run needs to start a new run. The token and cost ceilings
+bound arithmetic. The collector applies the following limits before storage:
 
 | Counter | Delta | Cumulative |
 | --- | ---: | ---: |
-| Tokens | 2,000,000 | 100,000,000 |
-| Reported cost | USD 100 | USD 5,000 |
+| Tokens | 1,000,000,000 | 10,000,000,000 |
+| Reported cost | USD 10,000 | USD 100,000 |
 | Active time | 24 hours | 30 days |
 | Lines added or removed | 100,000 | 10,000,000 |
 | Sessions, commits, pull requests, or edit decisions | 1,000 | 100,000 |
+
 Identity defaults to off. To opt in, use `--otlp-identity hmac` with
 `CLI_CONSUMPTION_IDENTITY_KEY`. Use `--otlp-identity raw` only if you require
 plaintext identifiers in SQL. See [field retention and identity](privacy.md#opentelemetry-metrics).

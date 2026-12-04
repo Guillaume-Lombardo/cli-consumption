@@ -19,7 +19,7 @@
 | Kimi Code CLI | `kimi` | — | `supported` | `~/.kimi/sessions/ and ~/.kimi-code/sessions/` | `additive` |
 | Mistral Vibe CLI | `mistral-vibe` | — | `supported` | `~/.vibe/logs/session/` | `conversation-aggregate` |
 | OpenCode | `opencode` | — | `supported` | `~/.local/share/opencode/` (standard and channel databases) | `additive` |
-| OpenHands CLI | `openhands` | — | `supported` | `~/.openhands/conversations/` | `additive` |
+| OpenHands CLI | `openhands` | — | `supported` | `~/.openhands/conversations/ and ~/.openhands/agent-canvas/conversations/` | `additive` |
 | Pi | `pi` | — | `supported` | `~/.pi/agent/sessions/` | `additive` |
 | Plandex | `plandex` | — | `supported` | `/plandex-server` | `additive` |
 | Qwen Code | `qwen` | — | `supported` | `~/.qwen/projects/` | `additive` |
@@ -100,7 +100,7 @@ generation. A shared root may exist before a CLI creates its store.
 | Kimi | `KIMI_SHARE_DIR` selects the legacy home. Independently, `KIMI_CODE_HOME` selects the 2.x home. | [Legacy share directory](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/share.py), [2.x bootstrap](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/app/bootstrap/bootstrap.ts#L208) |
 | Mistral Vibe | `MISTRAL_VIBE_SESSION_ROOT` selects the session directory directly. Relative values resolve from the current working directory. Otherwise `VIBE_HOME` selects the base containing `logs/session/`. | [Harness root resolver](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_host.py#L7416-L7425), [session log path](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/vibe/core/paths/_vibe_home.py#L18) |
 | OpenCode | `OPENCODE_DB` selects one database. Relative values use `XDG_DATA_HOME/opencode` or `~/.local/share/opencode/`. | [Database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts) |
-| OpenHands CLI | `OPENHANDS_CONVERSATIONS_DIR` points directly to conversations. Otherwise use `OPENHANDS_PERSISTENCE_DIR/conversations`. | [CLI locations](https://github.com/OpenHands/OpenHands-CLI/blob/1.16.0/openhands_cli/locations.py#L4-L22) |
+| OpenHands CLI | `OPENHANDS_CONVERSATIONS_DIR` points directly to conversations. Otherwise use `OPENHANDS_PERSISTENCE_DIR/conversations`. Independently, `OH_CONVERSATIONS_PATH` points directly to the Agent Canvas conversations, otherwise `~/.openhands/agent-canvas/conversations/`. | [CLI locations](https://github.com/OpenHands/OpenHands-CLI/blob/1.16.0/openhands_cli/locations.py#L4-L22), [Canvas paths](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/docker/entrypoint.sh#L186-L195) |
 | Pi | `PI_CODING_AGENT_SESSION_DIR` points directly to session files. Otherwise use `PI_CODING_AGENT_DIR/sessions`. | [Environment variables](https://github.com/earendil-works/pi/blob/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/docs/environment-variables.md#L81-L82) |
 | Plandex | `PLANDEX_BASE_DIR` selects the self-hosted store layout. Use a trusted offline copy. | [Self-hosted storage](https://github.com/plandex-ai/plandex/blob/e2d772072efadbe41d2946d97d79be55532dbab5/docs/docs/hosting/self-hosting/advanced-self-hosting.md#L63-L73) |
 | Qwen Code | `QWEN_RUNTIME_DIR`, then `QWEN_HOME`, for the root of `projects/`. | [Runtime and global homes](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/config/storage.ts#L165-L203), [project directory](https://github.com/QwenLM/qwen-code/blob/v0.29.3/packages/core/src/config/storage.ts#L615-L623) |
@@ -135,7 +135,7 @@ changed between releases.
 | `kimi` | Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1 | `2026-12-03` | session state JSON and wire event JSONL | [fixture](../tests/test_kimi_adapter.py) | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58) | Legacy selected model unavailable; imported and forked history excluded; hashed work directories are not reversed. |
 | `mistral-vibe` | CLI 3.2.1 and 2.25.0 layouts | `2026-12-03` | session meta JSON and messages JSONL | [fixture](../tests/test_mistral_vibe_adapter.py) | [Mistral Vibe](https://github.com/mistralai/mistral-vibe/tree/v3.2.1) | Assistant-message call counts with session-aggregate tokens; no timing or historical model attribution. |
 | `opencode` | CLI 2.4.4 session_v2 and CLI 1.18.23 tables | `2026-12-03` | SQLite sessions with message/part, projection, and usage-event records | [fixture](../tests/test_opencode_adapter.py) | [OpenCode](https://github.com/anomalyco/opencode/tree/v2.4.4) | No pre-v2 JSON, context windows, or costs. Event-only usage has no model or turn. |
-| `openhands` | CLI 1.16.0 | `2026-12-03` | SDK base state and event JSON | [fixture](../tests/test_openhands_adapter.py) | [OpenHands](https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0) | Local SDK persistence only; no cloud conversations or delegates. |
+| `openhands` | CLI 1.16.0 and Agent Canvas 1.48.0 / agent server 1.66.0 | `2026-12-04` | SDK base state and event JSON, agent server metadata | [fixture](../tests/test_openhands_adapter.py) | [OpenHands SDK](https://github.com/OpenHands/software-agent-sdk/tree/8d806dc2013070807f9666785c4e3f463ea1708a) | Local persistence only; no cloud conversations or delegates; fork usage without a per-call response ID and all ACP fork usage excluded. |
 | `pi` | Pi 1.8.0 / session schema v3 | `2026-12-03` | branched session JSONL | [fixture](../tests/test_pi_adapter.py) | [Pi](https://github.com/earendil-works/pi/tree/867444aa64f64a5dd69efe74a620530fa5fd37ea) | All branches counted; no branch graph, context windows, or durations. |
 | `plandex` | conversation JSON (unversioned) | `2026-12-03` | self-hosted conversation JSON | [fixture](../tests/test_plandex_adapter.py) | [Plandex](https://github.com/plandex-ai/plandex/tree/e2d772072efadbe41d2946d97d79be55532dbab5) | Offline self-hosted copy only; models and tools unavailable. |
 | `qwen` | CLI 0.29.3 | `2026-12-03` | active-branch chat JSONL | [fixture](../tests/test_qwen_adapter.py) | [Qwen Code](https://github.com/QwenLM/qwen-code/tree/v0.29.3) | Archived and sidechain sessions excluded; cache writes unavailable. |
@@ -161,8 +161,7 @@ incremental-capable provider to the bounded batches described below.
 
 | Candidate | Upstream revision evaluated | Decision | Qualification gap |
 | --- | --- | --- | --- |
-| [Kiro CLI](#kiro-cli) | [CLI 3.8.1 release notes](https://kiro.dev/changelog/cli/3-8-1/) | Deferred ([G1L-897](https://linear.app/g1lom/issue/G1L-897/kiro-cli-qualifier-le-stockage-local-des-metriques-v3)) | Durable token fields and provenance of copied usage are unverified. |
-| [OpenHands Agent Canvas](#openhands-agent-canvas) | [Canvas 1.48.0](https://github.com/OpenHands/OpenHands/releases/tag/v1.48.0), [SDK 1.66.0](https://github.com/OpenHands/software-agent-sdk/tree/8d806dc2013070807f9666785c4e3f463ea1708a) | Deferred ([G1L-899](https://linear.app/g1lom/issue/G1L-899/openhands-agent-canvas-qualifier-les-metriques-et-la-filiation-des)) | Forks can inherit token counters and lack a persisted reset flag. |
+| [Kiro CLI](#kiro-cli) | [CLI 3.8.1 release notes](https://kiro.dev/changelog/cli/3-8-1/) | Deferred ([G1L-897](https://linear.app/g1lom/issue/G1L-897/kiro-cli-qualifier-le-stockage-local-des-metriques-v3)) | CLI 3.8.2 writes no session without a login; durable token fields and provenance of copied usage are unverified. |
 | [Amp imports](#amp-imports) | [Linux CLI 0.0.1796328042-g1050db](https://www.npmjs.com/package/@ampcode/cli-linux-x64/v/0.0.1796328042-g1050db) | Deferred ([G1L-898](https://linear.app/g1lom/issue/G1L-898/amp-verifier-que-les-imports-ne-dupliquent-pas-lusage-local)) | Local materialization, provenance fields, and copied usage are unverified. |
 
 #### Kiro CLI
@@ -190,30 +189,15 @@ the docs provide no corresponding disk marker for imported or replayed usage.
 The [Amazon Q upgrade guide](https://kiro.dev/docs/cli/migrating-from-q/)
 describes configuration migration and supplies no usage record lineage.
 
-#### OpenHands Agent Canvas
-
-Canvas v1.48.0 pins Agent Server v1.66.0 in
-[`53cd714`](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/config/defaults.json).
-The [local stack](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/docker/entrypoint.sh#L186-L195)
-defaults to `~/.openhands/agent-canvas/conversations/` in the backend's home
-and supports `OH_CONVERSATIONS_PATH`. Remote and cloud stores live on their
-[respective backends](https://docs.openhands.dev/openhands/usage/agent-canvas/backends).
-The SDK writes `<uuid-hex>/base_state.json` and individual files in
-[`events/`](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/conversation/persistence_const.py),
-plus the server's `meta.json` sidecar. The state carries
-`stats.usage_to_metrics` with `model_name` and `token_usages`. Per-call
-records can provide `model`, `response_id`, `prompt_tokens`,
-`completion_tokens`, `cache_read_tokens`, `cache_write_tokens`, and
-`reasoning_tokens`. The [SDK metric definition](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/llm/utils/metrics.py#L34-L59)
-permits an empty response ID.
-
-The [fork service](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-agent-server/openhands/agent_server/conversation_service.py#L2252-L2343)
-writes `forked_from_conversation_id` and `forked_from_event_id` to
-`meta.json`. Forks copy event history. The [SDK fork](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py#L1166-L1168)
-also copies the full source metrics when the caller sets `reset_metrics=false`.
-The persisted fork metadata does not record that choice. The lineage alone
-cannot attribute every counter if the source is missing or response IDs are
-empty. The Canvas local layout requires qualification before enabling discovery.
+A synthetic qualification of Linux CLI 3.8.2 (build `5a66405`, checksum
+verified against the [stable index](https://prod.download.cli.kiro.dev/stable/index.json))
+stopped before any session was written: `chat`,
+`--no-interactive`, and `--list-sessions` all require `kiro-cli login` or
+`KIRO_API_KEY`. Without a login the CLI only creates
+`~/.local/share/kiro-cli/data.sqlite3` with empty `conversations`,
+`conversations_v2` (`key`, `conversation_id`, `value`, `created_at`,
+`updated_at`), and `auth_kv` tables, which proves no V3 layout or token
+field. Qualification needs a dedicated test account.
 
 #### Amp imports
 
@@ -264,7 +248,7 @@ stored winner could depend on where a batch boundary falls.
 | `grok` | yes | One session directory: `summary.json`, `updates.jsonl`, and `events.jsonl`. |
 | `kimi` | yes | One legacy `wire.jsonl` session directory, or one Kimi Code `session_*` or imported `ses_*` directory with `state.json` and every `agents/*/wire.jsonl`. |
 | `mistral-vibe` | yes | One legacy session directory (`meta.json`, `messages.jsonl`) or one unified session directory (summary, metadata, `CURRENT`, projection, and journal prefix). |
-| `openhands` | yes | One conversation directory: `base_state.json` and every `events/event-*.json`. |
+| `openhands` | yes | One conversation directory: `base_state.json`, the Agent Canvas `meta.json` when present, and every `events/event-*.json`. |
 | `aider`, `amazon-q`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | Outside the per-session-file scope of this mechanism; they keep one bounded snapshot. |
 
 Copilot CLI, Grok Build, Kimi, Mistral Vibe, and OpenHands select duplicate copies
@@ -801,6 +785,66 @@ Older aggregate-only metrics are retained as unattributed model snapshots. The
 adapter does not collect cloud-only conversations, delegate relationships, cost,
 critic data, tool outcomes, or provider-reported response latency. OpenHands SDK
 persistence can change without notice, and local token events are not billing data.
+
+### Agent Canvas
+
+Agent Canvas 1.48.0 pins agent server 1.66.0
+([`53cd714`](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/config/defaults.json)).
+Its [local stack](https://github.com/OpenHands/OpenHands/blob/53cd7143471ea41f4625e14caf6c52d7c30b6ad4/docker/entrypoint.sh#L186-L195)
+stores conversations in `~/.openhands/agent-canvas/conversations/` of the
+backend's home, or in `OH_CONVERSATIONS_PATH`. Remote and cloud backends keep
+their conversations on [their own hosts](https://docs.openhands.dev/openhands/usage/agent-canvas/backends)
+and are not read. The Canvas store is always read as a directory of
+conversations, alongside any OpenHands CLI store. Each conversation directory
+holds the SDK `base_state.json`
+and `events/`, plus the server's `meta.json`. The adapter reads only
+`forked_from_conversation_id` from `meta.json`. That sidecar also holds the
+initial message, title, tags, and encrypted secrets, which are discarded. A
+conversation with `meta.json` is stored with source `local-agent-server-json-v1`.
+The server writes a fork's state and events before its `meta.json`, so in a store
+where any conversation has `meta.json`, a conversation without one is skipped
+until a later collection finds it complete. The server itself lists such a
+directory as a broken conversation. A directory shared by the OpenHands CLI and
+the agent server is not supported.
+
+The contract was observed on disk, not inferred from the protocol: agent server
+1.66.0 ran locally against a synthetic OpenAI-compatible stub, with no account or
+API key, through a native session, a restart and resume, whole forks with and
+without `reset_metrics`, a branch fork at an event, a child conversation, and
+deletion of the source.
+
+- Every model call appends one `stats.usage_to_metrics.<usage>.token_usages`
+  record, including calls that produce no agent event. Agent events carry the
+  same `llm_response_id`.
+- A [fork](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-agent-server/openhands/agent_server/conversation_service.py#L2252-L2343)
+  copies events with their IDs, timestamps, and response IDs. With
+  `reset_metrics=false`, its metrics are a [deep copy of all source usage](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py#L1166-L1168),
+  even for a branch fork that copies only part of the events. New calls follow
+  with new response IDs. `meta.json` records `forked_from_conversation_id` and
+  `forked_from_event_id` but not `reset_metrics`; its `metrics` field stays null.
+- Resuming after a restart appends to the same metrics. A child conversation starts
+  with empty metrics and records `parent_conversation_id`.
+
+Each OpenHands model call with recorded usage and a response ID therefore stores
+a digest of the response ID, model, and five token counters. Reports count each response once,
+under the copy with the earliest timestamp, then the lowest conversation
+identifier. This holds whether the source is present, deleted, in another
+store, or in another batch. A forked copy keeps its source's timestamp, so the
+copy kept at an equal timestamp may be the fork. A response ID alone is not
+trusted because some providers reuse one; the counters keep unrelated calls apart.
+
+In a fork, usage without a response ID and aggregate-only metrics are excluded,
+because copied usage cannot be told apart from new usage. Event response IDs
+missing from a fork's metrics belong to copied history whose usage was reset and
+produce no call. A fork also repeats the copied prompts, tool calls, and
+condensations as its own turns, tool calls, and compactions; only model calls and
+tokens are deduplicated.
+
+[ACP agents](https://github.com/OpenHands/software-agent-sdk/blob/8d806dc2013070807f9666785c4e3f463ea1708a/openhands-sdk/openhands/sdk/agent/acp_agent.py)
+(`ACPAgent`) record each prompt's usage under the ACP session ID and give their
+events random response IDs. Their usage is counted without a digest and without
+a turn, and an ACP fork contributes no usage. ACP was qualified from the pinned
+source only, because a real ACP agent needs an account.
 
 ## Kilo Code
 

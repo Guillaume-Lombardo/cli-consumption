@@ -37,8 +37,9 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
   paths or events and are excluded from CSV, dashboards, snapshot files,
   database-to-snapshot extraction, API responses, and network transfers.
 - One SHA-256 digest per model call of the provider name and either the response and
-  request identifiers and call position (Claude Code) or the turn identifier and
-  cumulative usage counters (Codex), used only to count a replicated response once;
+  request identifiers and call position (Claude Code), the turn identifier and
+  cumulative usage counters (Codex), or the response identifier, model, and token
+  counters (OpenHands), used only to count a replicated response once;
   raw response identifiers are not stored and the digest is not exported
 - Internal provider/source-machine scope rows and lock counters used only to serialize
   subagent graph freshness decisions; these rows are not exported

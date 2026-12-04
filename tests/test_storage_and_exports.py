@@ -301,6 +301,8 @@ def test_existing_database_gains_additive_analytics_tables(tmp_path: Path) -> No
         )
         connection.execute(text("DROP INDEX ix_model_calls_dedup_key"))
         connection.execute(text("ALTER TABLE model_calls DROP COLUMN dedup_key"))
+        connection.execute(text("ALTER TABLE tool_calls DROP COLUMN outcome"))
+        connection.execute(text("ALTER TABLE tool_calls DROP COLUMN outcome_source"))
 
     assert "work_items" not in inspect(engine).get_table_names()
     initialize_database(engine)
@@ -313,6 +315,9 @@ def test_existing_database_gains_additive_analytics_tables(tmp_path: Path) -> No
     }
     assert "ix_model_calls_dedup_key" in {
         index["name"] for index in inspect(engine).get_indexes("model_calls")
+    }
+    assert {"outcome", "outcome_source"} <= {
+        column["name"] for column in inspect(engine).get_columns("tool_calls")
     }
     engine.dispose()
 

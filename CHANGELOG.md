@@ -8,6 +8,24 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Report terminal OpenCode 2.x tool outcomes in detailed CLI insights and through
+  the authorized reporting API. The failure rate uses calls with a known
+  terminal outcome and includes coverage by SQLite projection format.
+- Add a local `retry-links` command for qualified Copilot CLI permission-recovery
+  episodes, with aggregate counts and coverage.
+
+- Collect OpenHands Agent Canvas conversations from the local agent server
+  store (`~/.openhands/agent-canvas/conversations/` or `OH_CONVERSATIONS_PATH`).
+  Usage copied into a fork counts once in reports, even after the source is
+  deleted or collected in another batch. Fork usage without a per-call response
+  ID, and all usage in ACP forks, is excluded.
+- Publish an authenticated calendar budget status from an explicit
+  `serve --budgets-config` file. The collector reports one aggregate status
+  for recorded tokens and estimated USD and omits it from share-safe reports
+  and exports.
+- Publish an authenticated aggregate quota status for explicitly configured
+  Codex source windows and opted-in local Claude Code statusline windows.
+
 - Declare which usage insight signals each adapter can report. The dashboard and
   `report insights` can show zero measured events for a supported signal even
   when it has never appeared in storage. Unsupported signals remain unavailable.
@@ -144,6 +162,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Reuse authenticated collector budget and quota statuses for 30 seconds, bound
+  Codex quota history reads to the configured windows, and warn when the budget
+  endpoint has no read credential (G1L-921).
 - Dashboard exports handle replicated token totals above BIGINT on SQLite and
   PostgreSQL while preserving exact subtraction below the limit (G1L-912).
 - `report insights` names the selection limit it exceeds (250,000 records, an

@@ -17,6 +17,16 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Model identifiers and token counters emitted by the provider, including the
   provider-reported one-hour subset of a model call's cache-write input tokens
 - Tool names and aggregate call counts
+- Reported terminal tool outcomes and fixed projection-format coverage from
+  qualified OpenCode SQLite input. Normalized databases and snapshot transfers
+  carry only `completed`, `failed` or an unknown value, with bounded format
+  labels. Raw tool call IDs correlate parts within a message and contribute to
+  the existing conversation deduplication hash. No raw ID or per-call digest
+  is stored. Tool arguments, results and error text are discarded. Detailed
+  CLI and authorized API output exposes aggregate counts and rates, which
+  can reveal operational activity. Share-safe reports, dashboard datasets,
+  standalone HTML and CSV omit these fields. Retention deletes the outcome
+  with its call.
 - Whitelisted work-item categories, normalized technical status, and timing
 - Model input-to-context-window samples and bounded provider configuration labels
 - Timestamped compaction counts without replacement content or window identifiers
@@ -37,14 +47,26 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
   paths or events and are excluded from CSV, dashboards, snapshot files,
   database-to-snapshot extraction, API responses, and network transfers.
 - One SHA-256 digest per model call of the provider name and either the response and
-  request identifiers and call position (Claude Code) or the turn identifier and
-  cumulative usage counters (Codex), used only to count a replicated response once;
+  request identifiers and call position (Claude Code), the turn identifier and
+  cumulative usage counters (Codex), or the response identifier, model, and token
+  counters (OpenHands), used only to count a replicated response once;
   raw response identifiers are not stored and the digest is not exported
 - Internal provider/source-machine scope rows and lock counters used only to serialize
   subagent graph freshness decisions; these rows are not exported
 - One bounded, content-free dashboard composition and non-sensitive CAS revision for
   the mono-operator deployment; its internal owner key, canonical JSON, and revision
   are not reporting data or exports
+
+`retry-links` inspects explicitly selected local Copilot journals. Its
+transient correlation data includes the source version and `producer`,
+event `id` and `parentId`, event and owner scope (including
+`detachedFromSpawningParentSessionId`), episode, attempt, turn and call
+identifiers, ordinals, relation, terminal state, `status`, `reason`,
+`disposition`, and `reviewIncomplete`. The command publishes counts and
+coverage and discards the correlation data after the scan. Normalized
+snapshots, databases, reporting responses, share-safe datasets and exports
+contain no retry data from this command.
+[Retry qualification](retry-link-qualification.md#data-boundary).
 
 ## Prohibited data
 
@@ -189,7 +211,7 @@ from the database, but a holder of the repository can match it to the commit. Ho
 truncation keeps daily activity visible while hiding exact commit times.
 
 The counters travel in signed snapshot files, sync requests, and `upload-db`
-extraction as schema-7 `git_commits` records. CSV exports, dashboards, and the reporting
+extraction as `git_commits` records. CSV exports, dashboards, and the reporting
 API omit them. `report git` shows them per project and local day next to the usage
 of the same projects. Collection output adds only the number of repositories read and
 commits found, per-code skip counts (such as `git_repository_untrusted` or
@@ -487,12 +509,16 @@ productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
 version 1 and contains only project labels, local days, commit, line, file, and
 conversation counts, token totals, estimated costs, and their ratios.
 
-`report insights` and the dashboard's Usage insights widget add only derived counts,
-token sums, and ratios computed at read time from fields the dashboard dataset already
-carries: provider names, model and project labels (or their share-safe aliases) in the
-bounded cache breakdowns, UTC week start dates, and, for the routing what-if, the two
-model names given on the command line, call counts, and estimated amounts. Nothing is
-stored and no migration is involved. Dashboard datasets gain one metadata field,
+`report insights` and the dashboard's Usage insights widget compute shared counts,
+token sums, and ratios at read time from the dashboard dataset fields. The fields
+include provider names, model and project labels (or share-safe aliases) in bounded
+cache breakdowns, and UTC week start dates. The terminal's routing what-if also uses
+the two model names supplied on the command line, call counts, and estimated amounts.
+Detailed terminal insights and the read-scoped tool outcomes API derive aggregate
+counts, projection coverage, and a failure rate from `tool_calls.outcome` and
+`tool_calls.outcome_source`, added by migration 0017 as described in
+[Allowed data](#allowed-data). Share-safe reports, dashboard datasets, standalone
+HTML, and CSV omit these outcomes and coverage. Dashboard datasets carry
 `meta.insightSignals`, that lists, per signal, which providers already present in the
 selection record it anywhere in the database; it carries provider names only, never
 counts, periods, projects, machines, or providers outside the selection, and, in
@@ -528,8 +554,9 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 
 Statusline quota observations are local only. They are explicitly excluded from
 snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
-schema is 7. Only the local `report blocks` view exposes these observations.
-It does not associate them with a conversation, machine, or account.
+schema is 7. The local `report blocks` view exposes these observations without
+associating them with a conversation, machine, or account. The separate collector
+budget endpoint can publish a derived status with explicit operator authorization.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`
 directory (`CLAUDE_CONFIG_DIR`, `~/.config/claude`, or `~/.claude`) at the depth Claude
@@ -538,6 +565,35 @@ link or device. At most its last 2 MiB are read. From each response line the com
 keeps only token counters, the model name used for pricing, the timestamp, and the
 deduplication digest computed by the Claude adapter; content is parsed transiently
 and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
+
+## Collector budget and quota status
+
+The collector loads budget rule metrics, periods, selectors and thresholds, and
+the evaluation timezone from an explicitly configured operator file at startup.
+The evaluator uses existing call timestamps, normalized labels and counters, and
+replica ownership to measure recorded usage and estimated USD. Rules and results
+stay in memory. The collector adds no database or snapshot fields.
+
+An optional quota rule reads existing normalized slot, duration, percentage,
+observation and reset fields for one explicitly selected Codex source label, or
+the recorded percentage and times for one local Claude Code 5-hour or 7-day
+window. A Claude Code rule explicitly authorizes publishing a derived status
+from the same SQLite database as the opted-in statusline. Recording alone grants
+no publication permission. PostgreSQL and import-only databases provide no
+Claude Code quota measurement. Windows are evaluated independently.
+
+The dedicated endpoint requires a configured credential with database-wide
+`read` access even on localhost. A detailed response contains two fixed schema
+fields, a fixed usage notice, and one derived status per rule family.
+The statuses can disclose that usage crossed an operator-defined threshold.
+Quota percentages can reflect activity outside the collector's dataset.
+The response carries no labels, selectors, thresholds, observed values, rule
+identifiers or counts, timestamps, file paths or credentials.
+
+Share-safe requests omit the entire summary, including its status. Dashboard
+datasets, standalone HTML, CSV and MCP also omit it. Configuration failures and
+request errors use fixed diagnostics without file paths, configuration fields,
+bearer headers or SQL parameters.
 
 ## MCP usage tools
 

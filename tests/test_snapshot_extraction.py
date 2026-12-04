@@ -370,7 +370,7 @@ def test_rejects_non_current_or_modified_schema_without_migrating(
     with check.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     assert revision == (
-        "0004" if mutation == "old" else "9999" if mutation == "new" else "0016"
+        "0004" if mutation == "old" else "9999" if mutation == "new" else "0017"
     )
     check.dispose()
 
@@ -625,7 +625,7 @@ def test_extraction_transfers_the_cache_write_duration_split(tmp_path: Path) -> 
 
     [extracted] = extract_snapshots(database)
 
-    assert extracted.schema_version == 7
+    assert extracted.schema_version == 8
     assert [
         (row["id"], row["cache_write_1h_input_tokens"]) for row in extracted.model_calls
     ] == [

@@ -48,7 +48,7 @@ async def test_collector_requires_token_and_ingests_snapshot(
         assert (await client.get("/health")).status_code == 200
         health = (await client.get("/health")).json()
         assert health["snapshot_schema_min"] == 1
-        assert health["snapshot_schema_max"] == 7
+        assert health["snapshot_schema_max"] == 8
         readiness = await client.get("/ready")
         assert readiness.status_code == 200
         assert readiness.json() == {"status": "ready"}
@@ -162,7 +162,7 @@ async def test_collector_requires_token_and_ingests_snapshot(
         assert response.json() == {"detail": "invalid_snapshot"}
 
         unsupported = snapshot.to_dict()
-        unsupported["schema_version"] = 8
+        unsupported["schema_version"] = 9
         response = await client.post(
             "/api/v1/snapshots",
             json=unsupported,

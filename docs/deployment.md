@@ -100,6 +100,98 @@ Revoke the old value after clients use the new one. A lost or exposed database p
 requires a coordinated PostgreSQL role-password change and collector recreation; do
 not merely edit `.env`, because that would strand the application.
 
+## Publish budget and quota status
+
+Pass `serve --budgets-config PATH` to publish a budget summary. Use the
+[version 1 budget format](usage.md#check-local-budgets) in a regular file of at
+most 64 KiB. The collector refuses a symbolic link as the final path component but
+does not check file permissions: keep the file readable only by the collector user,
+and mount it read-only when running the collector in a container. Configure a
+`read` or `export` token, or use `--front` to provision credentials for the
+bundled dashboard. Otherwise startup emits `budget_summary_requires_read_token`.
+The collector loads the file once at startup and reports `budget_config_invalid`
+if it cannot read or validate the file. Restart the collector to apply changes.
+
+To publish observed quota status, add a separately versioned `quota` section.
+A file can contain calendar rules, quota rules, or both. For example, this
+file enables only quota rules:
+
+```json
+{
+  "version": 1,
+  "quota": {
+    "version": 1,
+    "rules": [
+      {
+        "provider": "codex",
+        "source_machine": "workstation",
+        "window": "primary",
+        "window_minutes": 300,
+        "max_age_seconds": 900,
+        "warning": 75,
+        "limit": 90
+      },
+      {
+        "provider": "claude",
+        "window": "5h",
+        "max_age_seconds": 900,
+        "warning": 75,
+        "limit": 90
+      }
+    ]
+  }
+}
+```
+
+Each family accepts up to 32 rules. Quota thresholds are inclusive percentages
+with `0 < warning < limit <= 100`. The positive integer `max_age_seconds` cannot
+exceed the duration of its window. For Codex, use the exact source-machine label,
+the `primary` or `secondary` slot, and its duration in minutes. This label
+selects an observed source. Each rule checks the latest stored observation at
+or before evaluation. The observation must be complete, active and fresh, and
+its duration must match. A newer visible invalid observation makes the rule
+unavailable. A stored observation with an unparseable timestamp also makes the
+rule unavailable because its order is unknown. When the adapter discards
+malformed input before normalization, the previous stored observation can remain
+eligible.
+
+A Claude Code rule explicitly authorizes publication from the same SQLite database
+that the opt-in statusline writes with `--record-quotas`. Use `5h` or `7d`
+without a source label or custom duration. A remote source, PostgreSQL, or a
+database populated only by snapshot imports yields `unavailable`. Percentages
+describe independent point observations and can include activity outside the
+collector. Observations carry no account attribution: when several accounts
+write to the same source label or statusline database, the rule follows whichever
+account reported last. An observation dated after the evaluation time is ignored,
+so a source whose clock runs ahead is evaluated on its previous observation.
+
+The local `budget check` command accepts calendar rules only. It rejects a file
+with a `quota` section with `budget_file_invalid`, so keep a separate file for
+local checks.
+
+`GET /api/v1/reporting/budgets` requires a bearer token with database-wide `read`
+access, including on localhost. An export token also has `read` access. The
+optional `profile` query parameter defaults to `detailed`. The route accepts no
+date range or data filters. A detailed response contains exactly these fields.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `cli-consumption/budget-summary` |
+| `schema_version` | `1` |
+| `calendar` | `disabled` without calendar rules. Otherwise the highest calendar rule status. |
+| `quota` | `disabled` without quota rules. Otherwise the highest quota rule status. |
+| `notice` | Fixed explanation of recorded usage, estimated USD at public API list prices, and observed quotas. |
+
+`exceeded`, `warning`, `unavailable`, and `ok` are ordered from highest to lowest
+within each family. `unavailable` means the applicable measurement is incomplete or absent. A
+complete rule can still raise a warning or exceed its limit. `profile=share-safe`
+returns HTTP 204 with an empty body. The collector keeps detailed statuses in
+process memory for 30 seconds after each successful evaluation and authorizes
+every request before reading them. While it refreshes an expired or empty
+cache, concurrent detailed requests can receive `reporting_busy` (HTTP 503).
+Responses include `Cache-Control: no-store`.
+The summary is separate from dashboard datasets, HTML, CSV and MCP.
+
 ## Run the persistent dashboard
 
 The persistent dashboard is an optional Node service in `apps/web/`. It must reach the
@@ -221,11 +313,11 @@ run mixed application versions through a migration. Roll back the image only whe
 schema is compatible; otherwise restore the pre-upgrade backup.
 
 Upgrade the collector before the clients that send it snapshots. Clients send snapshot
-schema 7, which adds git commit counters
-([ADR 0014](decisions/0014-git-activity-counters.md)) and retains the rate limit
-observations of schema 6 and the `partial` flag for batched transfers
+schema 8, which adds optional reported tool outcomes
+([ADR 0018](decisions/0018-content-free-retry-signals.md)) and retains git commit
+counters, rate limit observations and the `partial` flag for batched transfers
 ([ADR 0013](decisions/0013-rate-limit-samples.md)). Older collectors that do not
-advertise schema 7 are refused. Batched `sync` keeps every request within
+advertise schema 8 are refused. Batched `sync` keeps every request within
 the collector's advertised `max_request_bytes`; a reverse proxy in front of the
 collector must accept at least that body size (32 MiB by default). A batched transfer
 can send many requests in one run, so size rate limits for large first

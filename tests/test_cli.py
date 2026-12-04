@@ -622,7 +622,9 @@ def test_serve_disposes_engine_when_server_stops_or_fails(monkeypatch) -> None:
         raise RuntimeError("server stopped")
 
     monkeypatch.setattr(cli_module, "_open_database", lambda _database: engine)
-    monkeypatch.setattr("cli_consumption.api.create_app", lambda _engine, _token: "app")
+    monkeypatch.setattr(
+        "cli_consumption.api.create_app", lambda _engine, _token, **_kwargs: "app"
+    )
     monkeypatch.setattr("uvicorn.run", run)
 
     result = runner.invoke(app, ["serve"])
@@ -676,6 +678,7 @@ def test_serve_passes_separate_reporting_credentials(monkeypatch) -> None:
         "read_token": "read-value",
         "export_token": "export-value",
         "layout_token": "layout-value",
+        "budgets": None,
     }
 
 
@@ -841,6 +844,7 @@ def test_serve_treats_an_empty_optional_layout_token_as_unconfigured(
         "read_token": "read-value",
         "export_token": "export-value",
         "layout_token": None,
+        "budgets": None,
     }
 
 

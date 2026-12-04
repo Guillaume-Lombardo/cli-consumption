@@ -11,9 +11,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, Response
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import (
     BaseModel,
@@ -26,6 +27,7 @@ from pydantic import (
 )
 from sqlalchemy.engine import Engine
 
+from cli_consumption.budget import BudgetConfig, Status, collector_budget_status
 from cli_consumption.dashboard import (
     DASHBOARD_CONTRACT_VERSION,
     MAX_DASHBOARD_ESTIMATED_BYTES,
@@ -58,7 +60,9 @@ from cli_consumption.reporting import (
     estimate_report,
     iter_report_rows,
     parse_export_window,
+    report_snapshot,
 )
+from cli_consumption.tool_outcomes import tool_outcome_report
 
 REPORTING_REQUEST_BYTES = 64 * 1024
 EXPORT_REQUEST_BYTES = 128 * 1024
@@ -69,6 +73,7 @@ MAX_DASHBOARD_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_EXPORT_RESPONSE_BYTES = MAX_DASHBOARD_HTML_BYTES
 MAX_CONVERSATION_PAGE_SIZE = 200
 REPORTING_TIMEOUT_SECONDS = 15.0
+BUDGET_CACHE_SECONDS = 30.0
 EXPORT_TIMEOUT_SECONDS = 60.0
 MAX_CONCURRENT_REPORTS = 4
 MAX_CONCURRENT_EXPORTS = 1
@@ -80,6 +85,12 @@ CACHE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
 }
+BUDGET_NOTICE = (
+    "Budgets describe recorded usage. Estimated USD uses public API list prices, "
+    "including API-equivalent estimates for subscriptions. "
+    "Observed quota can include activity outside the collector. "
+    "These figures cannot establish a bill, payment, balance or plan limit."
+)
 
 
 class PrivateExportResponse(FileResponse):
@@ -436,6 +447,21 @@ class ReportingRuntime:
     def layout(self) -> DashboardLayoutState:
         return load_dashboard_layout_state(self.engine)
 
+    def tool_outcomes(self, query: DashboardQuery) -> dict[str, Any]:
+        if query.profile == "share-safe":
+            return {}
+        with (
+            self.report_slot(),
+            report_snapshot(
+                self.engine, timeout_seconds=REPORTING_TIMEOUT_SECONDS
+            ) as connection,
+        ):
+            return {
+                "tool_outcomes": tool_outcome_report(
+                    connection, query.window.window(), query.filters.filters()
+                )
+            }
+
     def save_layout(
         self, layout: DashboardLayoutV1, *, expected_revision: int
     ) -> DashboardLayoutState:
@@ -622,9 +648,13 @@ def install_reporting_routes(
     authorize_read: Callable[..., None],
     authorize_export: Callable[..., None],
     authorize_layout: Callable[..., None],
+    authorize_private_read: Callable[..., None],
+    budgets: BudgetConfig | None,
 ) -> ReportingRuntime:
     runtime = ReportingRuntime(engine)
     app.state.reporting = runtime
+    budget_cache: tuple[float, tuple[Status | None, Status | None]] | None = None
+    budget_refresh = threading.Lock()
 
     @app.exception_handler(ReportingError)
     async def reporting_error(_request: Any, error: ReportingError) -> JSONResponse:
@@ -650,6 +680,62 @@ def install_reporting_routes(
     )
     def dashboard(query: DashboardQuery) -> Response:
         return _bounded_json(runtime.dashboard(query))
+
+    @app.get(
+        "/api/v1/reporting/budgets", dependencies=[Depends(authorize_private_read)]
+    )
+    def budget_summary(request: Request) -> Response:
+        nonlocal budget_cache
+        params = request.query_params.multi_items()
+        if params == [("profile", "share-safe")]:
+            return Response(status_code=204, headers=CACHE_HEADERS)
+        if params and params != [("profile", "detailed")]:
+            raise ReportingError("invalid_reporting_request", 422)
+
+        calendar = quota = None
+        if budgets is not None:
+            # A read credential covers the whole collector database. Client
+            # input never narrows the dataset that an operator rule evaluates.
+            cached = budget_cache
+            if cached is not None and monotonic() < cached[0]:
+                calendar, quota = cached[1]
+            else:
+                # Only one request refreshes the cache. Contending requests
+                # leave worker threads and shared reporting slots available.
+                if not budget_refresh.acquire(blocking=False):
+                    raise ReportingError("reporting_busy", 503)
+                try:
+                    cached = budget_cache
+                    if cached is None or monotonic() >= cached[0]:
+                        with runtime.report_slot():
+                            status = collector_budget_status(
+                                engine,
+                                budgets,
+                                timeout_seconds=REPORTING_TIMEOUT_SECONDS,
+                            )
+                        cached = (monotonic() + BUDGET_CACHE_SECONDS, status)
+                        budget_cache = cached
+                    calendar, quota = cached[1]
+                finally:
+                    budget_refresh.release()
+        return _bounded_json(
+            {
+                "schema": "cli-consumption/budget-summary",
+                "schema_version": 1,
+                "calendar": calendar.name.lower()
+                if calendar is not None
+                else "disabled",
+                "quota": quota.name.lower() if quota is not None else "disabled",
+                "notice": BUDGET_NOTICE,
+            }
+        )
+
+    @app.post(
+        "/api/v1/reporting/tool-outcomes",
+        dependencies=[Depends(authorize_private_read)],
+    )
+    def tool_outcomes(query: DashboardQuery) -> Response:
+        return _bounded_json(runtime.tool_outcomes(query))
 
     @app.get(
         "/api/v1/reporting/layout",

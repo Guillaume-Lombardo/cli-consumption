@@ -68,7 +68,9 @@ TokenSemantics = Literal[
     "additive", "conversation-aggregate", "context-snapshot", "unavailable"
 ]
 # Signals the normalized adapter output can distinguish from an unreported value.
-UsageSignal = Literal["cache", "compaction", "aborts", "workItems", "delegation"]
+UsageSignal = Literal[
+    "cache", "compaction", "aborts", "workItems", "delegation", "toolOutcomes"
+]
 USAGE_SIGNALS: tuple[UsageSignal, ...] = get_args(UsageSignal)
 
 # Who owns a stored subagent relationship (ADR 0011): its provider/source-machine
@@ -563,8 +565,8 @@ ADAPTER_SPECS = (
         documented_source="~/.local/share/opencode/",
         home_overrides=(_OPENCODE_HOME,),
         token_semantics="additive",
-        normalization_version=2,
-        usage_signals=("cache", "compaction", "aborts"),
+        normalization_version=3,
+        usage_signals=("cache", "compaction", "aborts", "toolOutcomes"),
         qualification=_qualification(
             "opencode",
             "CLI 2.4.4 session_v2 and CLI 1.18.23 tables",
@@ -578,24 +580,44 @@ ADAPTER_SPECS = (
         "openhands",
         OpenHandsAdapter,
         ".openhands",
-        ("conversations/*/base_state.json",),
-        documented_source="~/.openhands/conversations/",
-        home_overrides=(
-            HomeOverride(
-                "OPENHANDS_CONVERSATIONS_DIR",
-                markers=("*/base_state.json",),
-                adapter_type=OpenHandsConversationDirectoryAdapter,
+        # The second marker accepts a conversations directory given directly.
+        ("conversations/*/base_state.json", "*/base_state.json"),
+        documented_source=(
+            "~/.openhands/conversations/ and ~/.openhands/agent-canvas/conversations/"
+        ),
+        local_homes=(
+            SourceHome(
+                ".openhands",
+                (
+                    HomeOverride(
+                        "OPENHANDS_CONVERSATIONS_DIR",
+                        markers=("*/base_state.json",),
+                        adapter_type=OpenHandsConversationDirectoryAdapter,
+                    ),
+                    HomeOverride("OPENHANDS_PERSISTENCE_DIR"),
+                ),
             ),
-            HomeOverride("OPENHANDS_PERSISTENCE_DIR"),
+            # Agent Canvas 1.48.0 local backend (agent server 1.66.0). Both
+            # adapters read this store as a conversations directory.
+            SourceHome(
+                ".openhands/agent-canvas/conversations",
+                (HomeOverride("OH_CONVERSATIONS_PATH"),),
+                ("*/base_state.json",),
+            ),
         ),
         token_semantics="additive",
+        # 2: per-response dedup keys, fork and ACP usage rules (G1L-899).
+        normalization_version=2,
         usage_signals=("cache", "compaction", "aborts"),
         qualification=_qualification(
             "openhands",
-            "CLI 1.16.0",
-            "SDK base state and event JSON",
-            "https://github.com/OpenHands/OpenHands-CLI/tree/1.16.0",
-            "Local SDK persistence only; no cloud conversations or delegates.",
+            "CLI 1.16.0 and Agent Canvas 1.48.0 / agent server 1.66.0",
+            "SDK base state and event JSON, agent server metadata",
+            "https://github.com/OpenHands/software-agent-sdk/tree/8d806dc2013070807f9666785c4e3f463ea1708a",
+            "Local persistence only; no cloud conversations or delegates; "
+            "fork usage without a per-call response ID and all ACP fork usage "
+            "excluded.",
+            qualified_on="2026-12-04",
         ),
     ),
     AdapterSpec(

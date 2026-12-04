@@ -25,6 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cli_consumption import __version__
+from cli_consumption.budget import BudgetConfig
 from cli_consumption.dashboard_layouts import (
     DASHBOARD_LAYOUT_VERSION,
     MAX_DASHBOARD_LAYOUT_BYTES,
@@ -108,12 +109,14 @@ SAFE_ROUTES = frozenset(
         "/api/v1/capabilities",
         "/api/v1/snapshots",
         "/api/v1/reporting/dashboard",
+        "/api/v1/reporting/tool-outcomes",
         "/api/v1/reporting/filters",
         "/api/v1/reporting/conversations",
         "/api/v1/reporting/conversation",
         "/api/v1/reporting/export",
         "/api/v1/reporting/layout",
         "/api/v1/reporting/otlp",
+        "/api/v1/reporting/budgets",
         METRICS_PATH,
     }
 )
@@ -553,6 +556,7 @@ def create_app(
     metrics_clients: Mapping[str, str] | None = None,
     metrics_identity: str = "off",
     identity_key: str | None = None,
+    budgets: BudgetConfig | None = None,
 ) -> SafeExceptionBoundary:
     """Create the collector.
 
@@ -657,14 +661,14 @@ def create_app(
             headers=headers,
         )
 
-    def require_scopes(*required: str) -> Any:
+    def require_scopes(*required: str, authenticated: bool = False) -> Any:
         required_scopes = frozenset(required)
 
         def authorize(
             authorization: Annotated[str | None, Header()] = None,
         ) -> str | None:
             """Return the matched metrics client label, if any."""
-            if not credentials:
+            if not credentials and not authenticated:
                 return None
             scheme, separator, supplied = (authorization or "").partition(" ")
             if not separator or scheme.casefold() != "bearer":
@@ -784,6 +788,8 @@ def create_app(
         authorize_read=require_scopes("read"),
         authorize_export=require_scopes("read", "export"),
         authorize_layout=require_scopes("layout"),
+        authorize_private_read=require_scopes("read", authenticated=True),
+        budgets=budgets,
     )
 
     if otlp is not None and identity is not None:

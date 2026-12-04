@@ -382,6 +382,51 @@ def providers(
 
 
 @app.command()
+def retry_links(
+    source: Annotated[
+        list[Path],
+        typer.Option("--source", help="Copilot CLI home. Repeat to scan copies."),
+    ],
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit aggregate observations and coverage.")
+    ] = False,
+) -> None:
+    """Inspect explicit retry links in qualified local journals without storing them."""
+    from cli_consumption.adapters.copilot import CopilotAdapter
+
+    try:
+        report = CopilotAdapter().inspect_retry_links(source)
+    except ProviderDataLimitError:
+        error = "provider_limit_exceeded"
+    except (OSError, ValueError):
+        error = "provider_source_unavailable"
+    else:
+        if json_output:
+            typer.echo(json.dumps(report, sort_keys=True, separators=(",", ":")))
+        else:
+            typer.echo(
+                "Retry observations "
+                "(operational, independent of quality and productivity)"
+            )
+            for label, key in (
+                ("Linked user-turn retries", "linked_user_turn_retries"),
+                (
+                    "Linked permission-recovery retries",
+                    "linked_permission_recovery_retries",
+                ),
+                ("Journals with a supported prefix", "journals_with_supported_prefix"),
+                ("Unavailable sessions or journal paths", "unavailable_journals"),
+                ("Recovery episodes observed", "observed_recovery_episodes"),
+                ("Recovery episodes unresolved", "unresolved_recovery_episodes"),
+            ):
+                value = report[key]
+                typer.echo(f"{label}  {value if value is not None else 'n/d'}")
+        return
+    typer.echo(json.dumps({"error": error}) if json_output else error, err=True)
+    raise typer.Exit(2)
+
+
+@app.command()
 def collect(
     source: Annotated[
         list[str] | None,
@@ -2251,6 +2296,12 @@ def serve(
         str,
         typer.Option(help="OTLP identity storage: off (default), hmac, or raw."),
     ] = "off",
+    budgets_config: Annotated[
+        Path | None,
+        typer.Option(
+            "--budgets-config", help="Publish a summary from this operator budget file."
+        ),
+    ] = None,
     front: Annotated[
         bool,
         typer.Option(help="Also run the bundled persistent Next.js dashboard."),
@@ -2351,6 +2402,18 @@ def serve(
         typer.echo(
             "Warning: service authentication is disabled on localhost.", err=True
         )
+    budgets = None
+    if budgets_config is not None:
+        from cli_consumption.budget import load_budgets
+
+        try:
+            budgets = load_budgets(budgets_config, collector=True)
+        except UsageQueryError:
+            raise typer.BadParameter(
+                "budget_config_invalid", param_hint="--budgets-config"
+            ) from None
+        if read_token is None and export_token is None:
+            typer.echo("Warning: budget_summary_requires_read_token", err=True)
     engine = _open_database(database)
     try:
         if metrics_enabled:
@@ -2365,14 +2428,13 @@ def serve(
                     metrics_clients=metrics_clients.tokens,
                     metrics_identity=otlp_identity,
                     identity_key=identity_key,
+                    budgets=budgets,
                 )
             except MissingOptionalDependencyError as error:
                 raise typer.BadParameter(str(error)) from None
             except ValueError as error:
                 # Messages name only non-secret labels.
                 raise typer.BadParameter(str(error)) from None
-        elif read_token is None and export_token is None and layout_token is None:
-            application = create_app(engine, token)
         else:
             application = create_app(
                 engine,
@@ -2380,6 +2442,7 @@ def serve(
                 read_token=read_token,
                 export_token=export_token,
                 layout_token=layout_token,
+                budgets=budgets,
             )
         if not front:
             uvicorn.run(application, host=host, port=port, access_log=False)

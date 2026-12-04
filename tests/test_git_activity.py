@@ -908,7 +908,7 @@ def test_git_migration_converges_from_0012(tmp_path: Path, backend: str) -> None
                 verify_current_database_schema(connection)
                 assert (
                     connection.scalar(text("SELECT version_num FROM alembic_version"))
-                    == "0016"
+                    == "0017"
                 )
             for snapshot in reversed(snapshots):
                 ingest_snapshot(upgraded, snapshot)
@@ -978,7 +978,7 @@ def test_invalid_commit_records_are_rejected(invalid: dict[str, Any]) -> None:
 def test_schema_7_contract_for_git_commits(tmp_path: Path) -> None:
     snapshot = Snapshot(provider="codex", git_commits=[_record()], partial=True)
     payload = snapshot.to_dict()
-    assert payload["schema_version"] == 7
+    assert payload["schema_version"] == 8
     assert Snapshot.from_dict(payload).git_commits == [_record()]
     # Empty collections are omitted, keeping older shapes unchanged.
     assert "git_commits" not in Snapshot(provider="codex").to_dict()

@@ -335,7 +335,11 @@ An unset or blank override falls back to `VIBE_HOME/logs/session/` or the defaul
 home. Explicit `--source` paths still point at an offline copy of the Vibe home.
 The [append-only log layout](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/docs/adr/0022-session-store-as-an-append-only-log.md)
 and other explicit `CURRENT.layout` values are skipped and counted as malformed,
-with the fixed `mistral_vibe_unsupported_session_layout` warning.
+with the fixed `mistral_vibe_unsupported_session_layout` warning. Vibe 3.2.1 reads
+log sessions but does not write them yet. A later release will write them and
+migrate existing sessions on their next write. Until the adapter supports that
+release, a migrated session and its usage are skipped as malformed. Support is
+tracked in [G1L-914](https://linear.app/g1lom/issue/G1L-914/mistral-vibe-lire-les-sessions-au-format-journal-layout-log-quand).
 
 Vibe resets usage counters when importing legacy history. The legacy session
 retains its original ID and historical usage. A resumed import contributes only

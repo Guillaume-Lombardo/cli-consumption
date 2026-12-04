@@ -8,6 +8,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Collect content-free git commit counters (commits, added and deleted lines, files
+  changed) from repositories selected with `--git-repo` or `--git-activity` on
+  `collect`, `snapshot create`, and `sync`, and correlate them with token usage and
+  estimated cost per project and day in `report git`. Commit identifiers, messages,
+  file names, branches, and remote URLs are never stored; commits are filtered to the
+  local `user.email` by default, deduplicated across clones by a truncated
+  fingerprint, and authors are stored only with `--git-identity hmac|raw`. Snapshot
+  schema 7 and database revision `0013` carry the counters; upgrade collectors first.
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote_from_bytes
 
 from sqlalchemy import (
@@ -20,7 +20,9 @@ from sqlalchemy import (
     LargeBinary,
     Select,
     String,
+    Table,
     Text,
+    case,
     create_engine,
     delete,
     event,
@@ -262,6 +264,36 @@ class RateLimitSample(Base):
     spend_control_reached: Mapped[bool | None] = mapped_column(Boolean)
 
 
+class GitCommit(Base):
+    """Content-free counters of one commit, counted once per project label.
+
+    The fingerprint is a truncated, domain-separated SHA-256 of the commit
+    identifier, so clones of one repository converge on a single row (ADR 0014).
+    """
+
+    __tablename__ = "git_commits"
+    __table_args__ = (
+        CheckConstraint("length(fingerprint) = 32", name="ck_git_commit_fingerprint"),
+        CheckConstraint(
+            "additions BETWEEN 0 AND 1000000000", name="ck_git_commit_additions"
+        ),
+        CheckConstraint(
+            "deletions BETWEEN 0 AND 1000000000", name="ck_git_commit_deletions"
+        ),
+        CheckConstraint(
+            "files_changed BETWEEN 0 AND 10000000", name="ck_git_commit_files"
+        ),
+    )
+
+    project: Mapped[str] = mapped_column(String(512), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(32), primary_key=True)
+    committed_at: Mapped[str] = mapped_column(String(64), index=True)
+    additions: Mapped[int] = mapped_column(BigInteger)
+    deletions: Mapped[int] = mapped_column(BigInteger)
+    files_changed: Mapped[int] = mapped_column(Integer)
+    author_identity: Mapped[str | None] = mapped_column(String(332))
+
+
 class Subagent(Base):
     __tablename__ = "subagents"
 
@@ -366,6 +398,7 @@ SCHEMA_TABLES = {
     "dashboard_layouts": DashboardLayout,
     "file_parse_cache": FileParseCache,
     "rate_limit_samples": RateLimitSample,
+    "git_commits": GitCommit,
 }
 
 
@@ -744,6 +777,8 @@ def ingest_snapshot(
                     if scope in authoritative_scopes:
                         session.add(Subagent(**subagent))
                         graph_changed = True
+            if snapshot.git_commits:
+                merge_git_commits(session, snapshot.git_commits)
             if not (
                 record_unchanged
                 or idempotency_key is not None
@@ -790,6 +825,75 @@ def ingest_snapshot(
             raise SnapshotValidationError() from None
         raise
     return IngestionResult(run_id, len(snapshot.conversations), written, skipped)
+
+
+_GIT_MERGE_CHUNK = 500
+
+
+def merge_git_commits(session: Session, commits: list[dict[str, Any]]) -> None:
+    """Merge commit counters with an order-independent join (ADR 0014).
+
+    A commit seen from several clones, machines, or uploads converges on one row:
+    counters keep their maximum, the time its earliest hour, and the identity the
+    smallest non-null value under binary ordering. Repeating or reordering merges
+    never changes the result.
+    """
+    postgresql = session.get_bind().dialect.name == "postgresql"
+    if postgresql:
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+
+        larger: Any = func.greatest
+    else:
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+
+        larger = func.max
+
+    def binary(column: Any) -> Any:
+        # PostgreSQL text comparison follows the database collation otherwise.
+        return column.collate("C") if postgresql else column
+
+    def smaller_text(current: Any, incoming: Any) -> Any:
+        return case(
+            (current.is_(None), incoming),
+            (incoming.is_(None), current),
+            (binary(incoming) < binary(current), incoming),
+            else_=current,
+        )
+
+    table = cast(Table, GitCommit.__table__)
+    # A stable key order keeps concurrent PostgreSQL upserts from deadlocking.
+    ordered = sorted(commits, key=lambda item: (item["project"], item["fingerprint"]))
+    for start in range(0, len(ordered), _GIT_MERGE_CHUNK):
+        rows = [
+            {
+                "project": commit["project"],
+                "fingerprint": commit["fingerprint"],
+                "committed_at": commit["committed_at"],
+                "additions": commit["additions"],
+                "deletions": commit["deletions"],
+                "files_changed": commit["files_changed"],
+                "author_identity": commit.get("author_identity"),
+            }
+            for commit in ordered[start : start + _GIT_MERGE_CHUNK]
+        ]
+        statement = dialect_insert(table)
+        excluded = statement.excluded
+        current = table.c
+        statement = statement.on_conflict_do_update(
+            index_elements=[current.project, current.fingerprint],
+            set_={
+                "committed_at": smaller_text(
+                    current.committed_at, excluded.committed_at
+                ),
+                "additions": larger(current.additions, excluded.additions),
+                "deletions": larger(current.deletions, excluded.deletions),
+                "files_changed": larger(current.files_changed, excluded.files_changed),
+                "author_identity": smaller_text(
+                    current.author_identity, excluded.author_identity
+                ),
+            },
+        )
+        session.execute(statement, rows)
 
 
 def _add_rate_limits(
@@ -1056,6 +1160,15 @@ def validate_snapshot_payload(payload: SnapshotPayload) -> Snapshot:
         owner not in conversation_ids for owner, _ in sample_positions
     ):
         raise SnapshotValidationError()
+
+    if payload.git_commits:
+        # Git counters are provider-neutral: they travel only in partial snapshots,
+        # which never replace a scope-owned graph, and each commit appears once.
+        commit_keys = {
+            (commit.project, commit.fingerprint) for commit in payload.git_commits
+        }
+        if not payload.partial or len(commit_keys) != len(payload.git_commits):
+            raise SnapshotValidationError()
 
     for conversation in payload.conversations:
         if len(conversation.models) != len(set(conversation.models)):

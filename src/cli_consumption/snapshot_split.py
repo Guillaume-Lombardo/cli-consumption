@@ -1,5 +1,7 @@
 """Split one partial batch into conversation-complete partial snapshots.
 
+Provider-neutral git commit counters (ADR 0014) are split one commit at a time.
+
 Shared by ``sync`` (request bound) and signed snapshot files (file bound). It needs
 no optional dependency.
 """
@@ -73,6 +75,9 @@ def split_partial_snapshot(
     for edge in snapshot.subagents:
         target = groups.get(str(edge["child_thread_id"]), unassigned)
         target.setdefault("subagents", []).append(edge)
+    # Git commits are independent of conversations: each one is its own group.
+    for index, commit in enumerate(snapshot.git_commits):
+        groups[f"\0git\0{index}"] = {"git_commits": [commit]}
 
     # The largest envelope any part can have: the counters go on the first part.
     envelope = measure(_part(snapshot, {}, first=True).to_dict())

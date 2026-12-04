@@ -71,6 +71,7 @@ READINESS_TABLES = (
     "turn_settings",
     "compaction_events",
     "rate_limit_samples",
+    "git_commits",
     "subagents",
     "subagent_scopes",
     "ingestion_runs",

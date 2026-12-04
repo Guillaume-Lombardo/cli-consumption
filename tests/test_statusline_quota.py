@@ -26,6 +26,7 @@ from cli_consumption.schema import downgrade_database, verify_current_database_s
 from cli_consumption.snapshot_extraction import extract_snapshots
 from cli_consumption.statusline_quota import QUOTA_TABLE, RETENTION
 from cli_consumption.storage import (
+    GitCommit,
     StatuslineQuotaObservation,
     create_database_engine,
     ingest_snapshot,
@@ -86,6 +87,19 @@ def test_opt_in_records_only_allowed_fields_and_never_transfers_them(
             "spend_control_reached": None,
         }
     )
+    git_commit = {
+        "project": "synthetic",
+        "fingerprint": "a" * 32,
+        "committed_at": canonical_timestamp(
+            now.replace(minute=0, second=0, microsecond=0)
+        ),
+        "additions": 1,
+        "deletions": 0,
+        "files_changed": 1,
+        "author_identity": None,
+    }
+    codex.partial = True
+    codex.git_commits.append(git_commit)
     ingest_snapshot(engine, codex)
     original = [item.to_dict() for item in extract_snapshots(path)]
     data = _stdin(
@@ -155,6 +169,8 @@ def test_opt_in_records_only_allowed_fields_and_never_transfers_them(
     transferred: list[dict[str, Any]] = []
 
     class SyncProbe:
+        max_request_bytes = 32 * 1024 * 1024
+
         def __init__(self, *_: Any, **__: Any) -> None:
             pass
 
@@ -180,8 +196,10 @@ def test_opt_in_records_only_allowed_fields_and_never_transfers_them(
     assert (
         transferred == original == [item.to_dict() for item in extract_snapshots(path)]
     )
-    assert transferred[0]["schema_version"] == 6
+    assert len(transferred) == 2
+    assert all(item["schema_version"] == 7 for item in transferred)
     assert len(transferred[0]["rate_limit_samples"]) == 1
+    assert transferred[1]["git_commits"] == [git_commit]
     assert any("INSERT INTO" in statement for statement in statements)
     render = render_blocks(report, UTC)
     assert "claude · observed 5h quota" in render
@@ -319,8 +337,9 @@ def test_parallel_processes_deduplicate_and_busy_writer_keeps_output(
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "unversioned-sqlite", "postgresql"])
+@pytest.mark.parametrize("starting_revision", ["0012", "0013"])
 def test_migration_constraints_reporting_and_maintenance(
-    tmp_path: Path, backend: str
+    tmp_path: Path, backend: str, starting_revision: str
 ) -> None:
     from sqlalchemy.exc import IntegrityError
 
@@ -328,14 +347,36 @@ def test_migration_constraints_reporting_and_maintenance(
     target = postgresql_engine() if backend == "postgresql" else nullcontext(sqlite)
     with target as engine:
         initialize_database(engine)
-        downgrade_database(engine, "0012")
-        assert QUOTA_TABLE not in inspect(engine).get_table_names()
+        downgrade_database(engine, starting_revision)
+        previous_tables = inspect(engine).get_table_names()
+        assert QUOTA_TABLE not in previous_tables
+        assert ("git_commits" in previous_tables) == (starting_revision == "0013")
+        now = datetime.now(UTC).replace(microsecond=0)
+        git_cutoff = now.replace(minute=0, second=0)
+        old_git = {
+            "project": "synthetic",
+            "fingerprint": "a" * 32,
+            "committed_at": canonical_timestamp(git_cutoff - timedelta(days=1)),
+            "additions": 1,
+            "deletions": 0,
+            "files_changed": 1,
+        }
+        live_git = {
+            **old_git,
+            "fingerprint": "b" * 32,
+            "committed_at": canonical_timestamp(git_cutoff),
+        }
+        if starting_revision == "0013":
+            with engine.begin() as connection:
+                connection.execute(insert(GitCommit), [old_git, live_git])
         if backend == "unversioned-sqlite":
             with engine.begin() as connection:
                 connection.execute(text("DROP TABLE alembic_version"))
         initialize_database(engine)
         assert not inspect(engine).get_foreign_keys(QUOTA_TABLE)
-        now = datetime.now(UTC).replace(microsecond=0)
+        if starting_revision == "0012":
+            with engine.begin() as connection:
+                connection.execute(insert(GitCommit), [old_git, live_git])
 
         def observation(when: datetime) -> dict[str, Any]:
             return {
@@ -364,14 +405,21 @@ def test_migration_constraints_reporting_and_maintenance(
             aggregate_blocks(engine, ReportFilters())["blocks"][0]["used_percent"]
             == 32.25
         )
-        assert retain_before(engine, now).statusline_quota_observations == 1
+        preview = retain_before(engine, git_cutoff)
+        assert preview.statusline_quota_observations == preview.git_commits == 1
         with engine.connect() as connection:
             assert len(connection.execute(select(TABLE)).all()) == 2
-        assert retain_before(engine, now, apply=True).statusline_quota_observations == 1
+            assert len(connection.execute(select(GitCommit.fingerprint)).all()) == 2
+        applied = retain_before(engine, git_cutoff, apply=True)
+        assert applied.statusline_quota_observations == applied.git_commits == 1
         with engine.connect() as connection:
             assert len(connection.execute(select(TABLE)).all()) == 1
-        downgrade_database(engine, "0012")
+        downgrade_database(engine, "0013")
         assert QUOTA_TABLE not in inspect(engine).get_table_names()
+        with engine.connect() as connection:
+            assert connection.scalars(select(GitCommit.fingerprint)).all() == ["b" * 32]
+        downgrade_database(engine, "0012")
+        assert "git_commits" not in inspect(engine).get_table_names()
 
 
 @pytest.mark.parametrize("delay", ["open", "before_commit"])

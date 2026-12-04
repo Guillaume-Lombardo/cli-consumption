@@ -116,7 +116,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 to 6, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 7, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A
@@ -647,18 +647,31 @@ them with the conversation on retention. The terminal block report reads them fr
 the same database snapshot as local call activity. See
 [ADR 0013](decisions/0013-rate-limit-samples.md).
 
+### Local statusline quota observations
+
 Revision `0014` adds a separate local statusline quota table to SQLite and PostgreSQL.
 It has no foreign keys. A composite primary key keeps the first sample per window
 and UTC minute, and an observation timestamp index supports the 90-day purge.
 The statusline attempts the write only against an existing local SQLite database,
 after flushing output and with SQLite lock waits disabled. An elapsed-time check
 skips or rolls back an expired write before commit. The deadline cannot interrupt
-filesystem calls already in progress. The block report reads
-these observations independently of conversation activity. Export and sync use
-conversation snapshot schema 6 and exclude the local table.
+filesystem calls already in progress. The block report reads these observations
+independently of conversation activity. Export and sync use snapshot schema 7 and
+exclude the local table.
 
 Upgrade the package and migrate an existing database before enabling recording.
 Without the table, statusline still renders and skips recording. Older releases
 that validate schema revisions require their known schema to use a migrated database.
-Downgrading below `0014` permanently drops the local observations and preserves
-the conversation-backed quota samples introduced in `0012`.
+Downgrading to `0013` permanently drops the local observations and preserves the
+conversation-backed quota samples and Git activity counters.
+
+### Git activity counters
+
+`git_activity` reads selected work tree roots with an inert, bounded git invocation and
+emits content-free commit records keyed by project label and a truncated commit
+fingerprint. Schema-7 partial snapshots carry them under the first collected provider's
+envelope; splitting, signed files, extraction, and the record budget include them.
+Ingestion merges each record with an order-independent join, so clones, machines,
+retries, and replay order converge on one row. `report git` joins them with the daily
+usage report by project and local day. See
+[ADR 0014](decisions/0014-git-activity-counters.md).

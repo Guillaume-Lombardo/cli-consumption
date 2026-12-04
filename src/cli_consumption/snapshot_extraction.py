@@ -6,7 +6,7 @@ from pathlib import Path, PurePath
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
@@ -42,7 +42,7 @@ _CHILD_TABLE_COLLECTIONS = {
     "rate_limit_samples": "rate_limit_samples",
 }
 # Transfer allowlist. Local statusline_quota_observations are excluded from
-# extraction and upload-db. Provider snapshot and sync schemas stay at version 6.
+# extraction and upload-db. The separate Git extraction also excludes this local table.
 _EXTRACTED_TABLES = (
     "conversations",
     *_CHILD_TABLE_COLLECTIONS,
@@ -263,4 +263,49 @@ def _extract_snapshots(
         if serialized_bytes > limits.scalar_bytes:
             raise SnapshotExtractionError("snapshot_too_large")
         validated.append(snapshot)
+    validated.extend(_extract_git_commits(connection, window, budget, validated))
     return validated
+
+
+def _extract_git_commits(
+    connection: Connection,
+    window: ExportWindow,
+    budget: _Budget,
+    snapshots: list[Snapshot],
+) -> list[Snapshot]:
+    """Return stored git counters of the window as partial snapshots (ADR 0014)."""
+    from cli_consumption.adapters.registry import ADAPTER_SPECS
+    from cli_consumption.git_activity import git_activity_snapshots
+    from cli_consumption.storage import GitCommit
+    from cli_consumption.timestamps import canonical_timestamp
+
+    table = GitCommit.__table__
+    statement = select(
+        table.c.project,
+        table.c.fingerprint,
+        table.c.committed_at,
+        table.c.additions,
+        table.c.deletions,
+        table.c.files_changed,
+        table.c.author_identity,
+    ).order_by(table.c.project, table.c.fingerprint)
+    if window.since is not None:
+        statement = statement.where(
+            table.c.committed_at >= canonical_timestamp(window.since)
+        )
+    if window.until is not None:
+        statement = statement.where(
+            table.c.committed_at < canonical_timestamp(window.until)
+        )
+    commits: list[dict[str, Any]] = []
+    for row in connection.execute(statement).mappings():
+        record = dict(row)
+        budget.charge(record)
+        commits.append(record)
+    if not commits:
+        return []
+    provider = snapshots[0].provider if snapshots else ADAPTER_SPECS[0].name
+    return [
+        validate_snapshot(snapshot)
+        for snapshot in git_activity_snapshots(provider, commits)
+    ]

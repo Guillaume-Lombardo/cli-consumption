@@ -28,6 +28,8 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
   limit name and ID, model alias, credit balance, and individual spend details.
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
+- Git commit counters from explicitly selected repositories, described under
+  [Git activity counters](#git-activity-counters)
 - Content hashes and event counts used only for deduplication
 - Disposable local SQLite file-cache fragments contain the existing minimized
   snapshot record fields and malformed counts, plus salted hashes of file
@@ -54,6 +56,8 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Commands, exit output, file-change details, MCP arguments/results, and item content
 - Raw rate-limit, credit, plan, or spend-control payloads
 - Original working directories and rollout paths in shared exports
+- Commit identifiers, commit messages, file names, branch and tag names, remote URLs,
+  author names, and the local `user.email`
 - Provider-supplied subagent nicknames and arbitrary role, status, or source labels
 
 Adapters may inspect a working directory transiently to apply an explicit project
@@ -154,6 +158,53 @@ overall status and fixed report metadata. That status can still disclose a
 threshold event. Errors use fixed messages and codes. Budget rules and results
 are neither stored in the usage database nor sent to a collector. The documented
 hook ignores its input and returns only fixed messages to the caller.
+
+## Git activity counters
+
+Git is read only when the operator passes `--git-repo PATH` or `--git-activity` to
+`collect`, `snapshot create`, or `sync` ([ADR 0014](decisions/0014-git-activity-counters.md)).
+Each stored commit has exactly these fields:
+
+| Field | Source | Enabled by | Retention |
+| --- | --- | --- | --- |
+| `project` | the `--project` label covering the repository, otherwise the last segment of `remote.origin.url` without `.git` | `--git-repo` or `--git-activity` | until `retention` removes the commit |
+| `fingerprint` | first 32 hex digits of a domain-separated SHA-256 of the commit identifier | same | same |
+| `committed_at` | committer date, truncated to the UTC hour | same | `retention --keep-days` compares it with the cutoff |
+| `additions`, `deletions`, `files_changed` | `git log --numstat` totals | same | same as the commit |
+| `author_identity` | author email: `hmac-sha256:` and an HMAC keyed by `CLI_CONSUMPTION_IDENTITY_KEY`, or `raw:` and the email | `--git-identity hmac` or `--git-identity raw`; absent by default (`off`) | same as the commit |
+
+The commit identifier, message, file names, branch, tag, and remote URL are never
+stored, logged, printed, or transferred. File paths cross the collector process only
+as opaque bytes inside the `--numstat` stream and are discarded while it is parsed.
+Scheme, credentials, host, owner, query, and fragment of the origin URL are dropped
+while deriving the label. The local `user.email` is read to keep the user's own commits
+(`--git-authors mine`, the default) and is compared in memory only. Author names are
+never read. A raw identity is kept only for an email with exactly one `@`. The HMAC key is read from the environment, must hold at least 32 bytes, and
+is never stored, printed, or sent. An HMAC pseudonym is stable for one key, so anyone
+holding the key and a candidate email can confirm it; a raw identity is a personal
+email and should be enabled only with the consent of the people concerned.
+
+The fingerprint lets a commit seen from two clones count once. It is not reversible
+from the database, but a holder of the repository can match it to the commit. Hour
+truncation keeps daily activity visible while hiding exact commit times.
+
+The counters travel in signed snapshot files, sync requests, and `upload-db`
+extraction as schema-7 `git_commits` records. CSV exports, dashboards, and the reporting
+API omit them. `report git` shows them per project and local day next to the usage
+of the same projects. Collection output adds only the number of repositories read and
+commits found, per-code skip counts (such as `git_repository_untrusted` or
+`git_origin_unavailable`), and a bounded flag; it never echoes a path, label, or git
+error message.
+
+Repositories are untrusted input. The collector runs git with a minimal environment
+and no system or global configuration, disables hooks, `core.fsmonitor`, pagers,
+external diff and text conversion drivers, signature verification, the mailmap, lazy
+fetching of a partial clone's missing objects, and every transport protocol, closes
+standard input, discards standard error, bounds time and output, and skips repositories
+whose directories, including the git directory a `.git` file points to, the current
+user does not own. Git's `safe.directory` protection is never widened. The user's
+email is read only from the global configuration and its includes, never from the
+repository's own configuration.
 
 ## Threat model
 
@@ -427,6 +478,12 @@ a public price applied to visible token counters, a recipient can compare the ra
 with public price lists and may narrow down which vendor model family a pseudonymized
 model belongs to; share-safe output remains minimized, not anonymous.
 
+`report git` adds the same notices plus a correlation notice: commits and usage are
+matched by project label and local day, are not attributed to agents, and are not a
+productivity measure. Its JSON uses `cli-consumption/git-activity-report` schema
+version 1 and contains only project labels, local days, commit, line, file, and
+conversation counts, token totals, estimated costs, and their ratios.
+
 ## Claude Code status line
 
 `statusline` treats the JSON that Claude Code writes on stdin as untrusted input. It
@@ -451,7 +508,7 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 
 Statusline quota observations are local only. They are explicitly excluded from
 snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
-schema remains 6. Only the local `report blocks` view exposes these observations.
+schema is 7. Only the local `report blocks` view exposes these observations.
 It does not associate them with a conversation, machine, or account.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`

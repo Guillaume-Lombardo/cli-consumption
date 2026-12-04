@@ -1101,7 +1101,7 @@ def test_schema_4_snapshots_keep_their_normalization_version(tmp_path: Path) -> 
 
     upgraded = Snapshot.from_dict(payload)
 
-    assert upgraded.schema_version == 6
+    assert upgraded.schema_version == 7
     assert upgraded.partial is False
     assert upgraded.conversations[0]["normalization_version"] == 3
     with pytest.raises(SnapshotValidationError):

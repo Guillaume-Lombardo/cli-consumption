@@ -14,6 +14,7 @@ from cli_consumption.storage import (
     FILE_CACHE_SALT_KEY,
     Conversation,
     FileParseCache,
+    GitCommit,
     IngestionRun,
     StatuslineQuotaObservation,
     Subagent,
@@ -28,6 +29,7 @@ class RetentionResult:
     subagents: int
     ingestion_runs: int
     applied: bool
+    git_commits: int = 0
     statusline_quota_observations: int = 0
 
 
@@ -51,6 +53,7 @@ def retain_before(
         func.coalesce(Subagent.updated_at_ms, Subagent.created_at_ms) < cutoff_ms
     )
     ingestion_filter = IngestionRun.ingested_at < canonical_cutoff
+    git_filter = GitCommit.committed_at < canonical_cutoff
 
     quota_filter = StatuslineQuotaObservation.observed_at < canonical_timestamp(
         datetime.now(UTC) - RETENTION
@@ -66,6 +69,9 @@ def retain_before(
         )
         ingestion_runs = session.scalar(
             select(func.count()).select_from(IngestionRun).where(ingestion_filter)
+        )
+        git_commits = session.scalar(
+            select(func.count()).select_from(GitCommit).where(git_filter)
         )
         quota_observations = session.scalar(
             select(func.count())
@@ -89,6 +95,7 @@ def retain_before(
             session.execute(delete(Conversation).where(conversation_filter))
             session.execute(delete(Subagent).where(subagent_filter))
             session.execute(delete(IngestionRun).where(ingestion_filter))
+            session.execute(delete(GitCommit).where(git_filter))
     return RetentionResult(
         cutoff=normalized,
         conversations=conversations or 0,
@@ -96,4 +103,5 @@ def retain_before(
         ingestion_runs=ingestion_runs or 0,
         statusline_quota_observations=quota_observations or 0,
         applied=apply,
+        git_commits=git_commits or 0,
     )

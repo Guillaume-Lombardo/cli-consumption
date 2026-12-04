@@ -40,7 +40,7 @@ class FakeClient:
             return self.get_handler(url)
         payload: dict[str, int | bool] = {
             "snapshot_schema_min": 1,
-            "snapshot_schema_max": 5,
+            "snapshot_schema_max": 6,
         }
         if self.idempotency is not None:
             payload["idempotent_snapshot_uploads"] = self.idempotency
@@ -82,7 +82,7 @@ def test_sync_client_reuses_http_client_and_negotiates_capabilities_once() -> No
     assert first_request["headers"]["Content-Type"] == "application/json"
     sent = json.loads(first_request["content"])
     assert sent["provider"] == "codex"
-    assert sent["schema_version"] == 5
+    assert sent["schema_version"] == 6
     keys = [request["headers"]["Idempotency-Key"] for _, request in fake.post_calls]
     assert all(str(uuid.UUID(key)) == key for key in keys)
     assert keys[0] != keys[1]
@@ -135,12 +135,13 @@ def test_explicit_idempotency_key_is_reused_across_calls_and_validated() -> None
 @pytest.mark.parametrize(
     "supported",
     (
-        # A collector released before snapshot schema 5 must be upgraded first.
+        # A collector released before snapshot schema 6 must be upgraded first.
         (1, 1),
         (1, 2),
         (1, 3),
         (1, 4),
-        (6, 7),
+        (1, 5),
+        (7, 8),
     ),
 )
 def test_sync_client_rejects_incompatible_collector(supported: tuple[int, int]) -> None:

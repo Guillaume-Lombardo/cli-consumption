@@ -20,6 +20,12 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Whitelisted work-item categories, normalized technical status, and timing
 - Model input-to-context-window samples and bounded provider configuration labels
 - Timestamped compaction counts without replacement content or window identifiers
+- Provider-reported quota window slot, duration, percentage used, observation and
+  reset timestamps, and coarse limit reason and spend-control state. These samples
+  travel in signed snapshots and sync requests. The detailed terminal block report
+  displays quota details with the provider and source-machine label. Dashboard and
+  CSV output omit the quota samples. The collection path discards account, plan,
+  limit name and ID, model alias, credit balance, and individual spend details.
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
 - Content hashes and event counts used only for deduplication

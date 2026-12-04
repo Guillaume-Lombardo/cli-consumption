@@ -70,6 +70,7 @@ READINESS_TABLES = (
     "context_samples",
     "turn_settings",
     "compaction_events",
+    "rate_limit_samples",
     "subagents",
     "subagent_scopes",
     "ingestion_runs",

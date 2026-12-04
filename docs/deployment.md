@@ -221,10 +221,9 @@ run mixed application versions through a migration. Roll back the image only whe
 schema is compatible; otherwise restore the pre-upgrade backup.
 
 Upgrade the collector before the clients that send it snapshots. Clients send snapshot
-schema 5, which adds the `partial` flag for batched `sync` transfers
-([ADR 0012](decisions/0012-partial-transfer-snapshots.md)); they refuse a collector
-that does not advertise schema 5, so an older collector fails cleanly instead of
-treating a batch as a complete snapshot. Batched `sync` keeps every request within
+schema 6, which adds rate limit observations and retains the `partial` flag for
+batched transfers ([ADR 0013](decisions/0013-rate-limit-samples.md)). Older collectors
+that do not advertise schema 6 are refused. Batched `sync` keeps every request within
 the collector's advertised `max_request_bytes`; a reverse proxy in front of the
 collector must accept at least that body size (32 MiB by default). A batched transfer
 can send many requests in one run, so size rate limits for large first

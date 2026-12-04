@@ -22,7 +22,8 @@ class SchemaCompatibilityError(RuntimeError):
 # Stable signed-bigint advisory-lock namespace for ``b"cli-cons"``.
 POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
-CURRENT_DATABASE_REVISION = "0011"
+CURRENT_DATABASE_REVISION = "0012"
+TABLE_ADDED_IN_0012 = "rate_limit_samples"
 TABLE_ADDED_IN_0011 = "file_parse_cache"
 COLUMNS_ADDED_IN_0010: dict[str, frozenset[str]] = {
     "conversations": frozenset({"normalization_version"}),
@@ -197,6 +198,19 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
     "subagent_scopes": frozenset({"provider", "source_machine", "lock_version"}),
     "sync_receipts": frozenset({"idempotency_key", "ingestion_run_id"}),
     "dashboard_layouts": frozenset({"owner_key", "layout_json", "revision"}),
+    TABLE_ADDED_IN_0012: frozenset(
+        {
+            "conversation_id",
+            "sequence",
+            "window",
+            "window_minutes",
+            "used_percent",
+            "timestamp",
+            "resets_at",
+            "rate_limit_reached_type",
+            "spend_control_reached",
+        }
+    ),
     TABLE_ADDED_IN_0011: frozenset({"key", "stamp", "digest", "read_bytes", "payload"}),
     "ingestion_runs": frozenset(
         {
@@ -515,7 +529,12 @@ def _matches_revision_0004_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES)
-        - {"sync_receipts", "dashboard_layouts", TABLE_ADDED_IN_0011},
+        - {
+            "sync_receipts",
+            "dashboard_layouts",
+            TABLE_ADDED_IN_0011,
+            TABLE_ADDED_IN_0012,
+        },
         COLUMNS_ADDED_AFTER_0007,
         INDEXES_ADDED_IN_0009,
     )
@@ -529,7 +548,8 @@ def _matches_revision_0005_layout(connection: Connection) -> bool:
         return False
     return _matches_declared_layout(
         connection,
-        frozenset(SCHEMA_TABLES) - {"dashboard_layouts", TABLE_ADDED_IN_0011},
+        frozenset(SCHEMA_TABLES)
+        - {"dashboard_layouts", TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
         COLUMNS_ADDED_AFTER_0007,
         INDEXES_ADDED_IN_0009,
     )
@@ -541,13 +561,17 @@ def _matches_revision_0006_layout(connection: Connection) -> bool:
 
     if not _matches_declared_layout(
         connection,
-        frozenset(SCHEMA_TABLES) - {"dashboard_layouts", TABLE_ADDED_IN_0011},
+        frozenset(SCHEMA_TABLES)
+        - {"dashboard_layouts", TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
         COLUMNS_ADDED_AFTER_0007,
         INDEXES_ADDED_IN_0009,
     ):
         return False
     inspector = inspect(connection)
-    if set(inspector.get_table_names()) != set(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011}:
+    if set(inspector.get_table_names()) != set(SCHEMA_TABLES) - {
+        TABLE_ADDED_IN_0011,
+        TABLE_ADDED_IN_0012,
+    }:
         return False
     columns = inspector.get_columns("dashboard_layouts")
     if [column["name"] for column in columns] != ["owner_key", "layout_json"]:
@@ -588,7 +612,7 @@ def _matches_revision_0007_layout(connection: Connection) -> bool:
 
     return _matches_declared_layout(
         connection,
-        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011},
+        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
         COLUMNS_ADDED_AFTER_0007,
         INDEXES_ADDED_IN_0009,
     )
@@ -600,7 +624,7 @@ def _matches_revision_0008_layout(connection: Connection) -> bool:
 
     return _matches_declared_layout(
         connection,
-        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011},
+        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
         COLUMNS_ADDED_IN_0009 | COLUMNS_ADDED_IN_0010,
         INDEXES_ADDED_IN_0009,
     )
@@ -611,7 +635,7 @@ def _matches_revision_0009_layout(connection: Connection) -> bool:
 
     return _matches_declared_layout(
         connection,
-        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011},
+        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
         COLUMNS_ADDED_IN_0010,
     )
 
@@ -620,7 +644,8 @@ def _matches_revision_0010_layout(connection: Connection) -> bool:
     from cli_consumption.storage import SCHEMA_TABLES
 
     return _matches_declared_layout(
-        connection, frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011}
+        connection,
+        frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0011, TABLE_ADDED_IN_0012},
     )
 
 
@@ -694,8 +719,16 @@ def upgrade_database(engine: Engine) -> None:
                 _preflight_unversioned(connection)
                 if _matches_current_head_layout(connection):
                     adopt_revision = expected_heads[0]
-                elif TABLE_ADDED_IN_0011 in inspect(connection).get_table_names():
+                elif TABLE_ADDED_IN_0012 in inspect(connection).get_table_names():
                     _reject_unpublished_schema()
+                elif TABLE_ADDED_IN_0011 in inspect(connection).get_table_names():
+                    from cli_consumption.storage import SCHEMA_TABLES
+
+                    if not _matches_declared_layout(
+                        connection, frozenset(SCHEMA_TABLES) - {TABLE_ADDED_IN_0012}
+                    ):
+                        _reject_unpublished_schema()
+                    adopt_revision = "0011"
                 elif _matches_revision_0010_layout(connection):
                     adopt_revision = "0010"
                 elif _matches_revision_0009_layout(connection):

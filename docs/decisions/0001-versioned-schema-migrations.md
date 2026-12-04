@@ -82,6 +82,12 @@ An exact unversioned `0010` layout is adopted before upgrading. Downgrading to
 `0010` drops cache entries and preserves all normalized usage. Mixed-version writers
 remain unsupported.
 
+Revision `0012` adds conversation-owned quota observations in `rate_limit_samples`.
+An exact unversioned `0011` layout can be adopted before upgrading. Downgrading to
+`0011` removes the observations and preserves prior usage data. It clears sync
+receipts for affected providers so the same upload can restore observations after an
+upgrade. See [ADR 0013](0013-rate-limit-samples.md).
+
 Schema inspection, adoption, and migration are serialized for concurrent processes of
 the same application version in one outer transaction. SQLite waits at most 15 seconds
 for `BEGIN IMMEDIATE`, then holds that transaction across the decision and migration.

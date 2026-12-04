@@ -39,6 +39,7 @@ _CHILD_TABLE_COLLECTIONS = {
     "context_samples": "context_samples",
     "turn_settings": "turn_settings",
     "compaction_events": "compaction_events",
+    "rate_limit_samples": "rate_limit_samples",
 }
 _EXTRACTED_TABLES = (
     "conversations",

@@ -109,7 +109,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 to 5, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 6, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A
@@ -516,7 +516,7 @@ holding the file is alone, skips that group, and reports it through
 `CollectionBatch.oversized_groups`. Strict mode refuses such a skip.
 
 `sync` and `snapshot create` use the same automatic switch and stream the same
-batches. Each batch is transferred as a schema-5 partial snapshot
+batches. Each batch is transferred as a partial snapshot
 ([ADR 0012](decisions/0012-partial-transfer-snapshots.md)), which receivers ingest
 with the same empty authoritative scope set. `sync` splits a partial batch into
 conversation-complete parts within the collector's advertised `max_request_bytes`.
@@ -621,3 +621,12 @@ migration, and rollback boundary are documented in
 The bounded chart calculations and identical online/offline rendering semantics are
 defined by [ADR 0006](decisions/0006-bounded-dashboard-chart-catalog.md). Daily attribution
 uses UTC and never guesses timestamps for aggregate provider counters.
+
+### Rate limit sample ownership
+
+Schema-6 snapshots may carry rate limit observations with the selected conversation
+copy. The record budget, partial splitting, retries, and signed-file bounds include
+these samples. The collector stores them in the conversation transaction and deletes
+them with the conversation on retention. The terminal block report reads them from
+the same database snapshot as local call activity. See
+[ADR 0013](decisions/0013-rate-limit-samples.md).

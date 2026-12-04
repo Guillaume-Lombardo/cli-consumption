@@ -63,6 +63,7 @@ same database. Afterwards, `report` reads that database without collecting:
 uv tool run cli-consumption report daily
 uv tool run cli-consumption report monthly --by model --since 2026-09-01
 uv tool run cli-consumption report session --provider claude --json
+uv tool run cli-consumption report blocks --timezone Europe/Paris
 ```
 
 Tables show input, cache-read, cache-write, output, reasoning, and total tokens, the
@@ -172,7 +173,7 @@ for ingestion, idempotency, migrations, report limits, and collector behavior.
 | --- | --- |
 | `quick` | Collect detected providers, then print the daily usage report. |
 | `collect` | Collect local or copied provider data into SQL. |
-| `report` | Print daily, weekly, monthly, or session usage tables from SQL. |
+| `report` | Print usage tables and active quota or activity blocks from SQL. |
 | `snapshot` | Create or ingest signed, compressed offline snapshot files. |
 | `sync` | Collect and send metadata-only snapshots to a central API. |
 | `upload-db` | Upload validated snapshots reconstructed from a local collect database. |

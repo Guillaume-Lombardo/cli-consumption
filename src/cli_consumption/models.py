@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, SupportsIndex
 
 from pydantic import (
@@ -20,7 +21,7 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 5
+CURRENT_SNAPSHOT_SCHEMA = 6
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
@@ -32,6 +33,8 @@ _MODEL_CALL_FIELDS_BY_SCHEMA = {2: CACHE_WRITE_1H_FIELD, 3: DEDUP_KEY_FIELD}
 NORMALIZATION_VERSION_SCHEMA = 4
 # Snapshot schema 5 adds the top-level partial-batch marker (ADR 0012).
 PARTIAL_SNAPSHOT_SCHEMA = 5
+RATE_LIMIT_SAMPLE_SCHEMA = 6
+MAX_RATE_LIMIT_WINDOW_MINUTES = 366 * 24 * 60
 MAX_SNAPSHOT_RECORDS = 250_000
 MAX_SNAPSHOT_CONVERSATIONS = 10_000
 MAX_MODELS_PER_CONVERSATION = 256
@@ -257,6 +260,29 @@ class CompactionEventRecord(StrictRecord):
     timestamp: Timestamp | None
 
 
+class RateLimitSampleRecord(StrictRecord):
+    conversation_id: Identifier512
+    sequence: Annotated[StrictInt, Field(gt=0, le=MAX_SNAPSHOT_RECORDS)]
+    window: Literal["primary", "secondary"]
+    window_minutes: Annotated[StrictInt, Field(gt=0, le=MAX_RATE_LIMIT_WINDOW_MINUTES)]
+    used_percent: Annotated[StrictFloat, Field(ge=0, le=100, allow_inf_nan=False)]
+    timestamp: Timestamp
+    resets_at: Timestamp
+    rate_limit_reached_type: Literal["rate-limit", "credits", "usage-limit"] | None
+    spend_control_reached: StrictBool | None
+
+    @model_validator(mode="after")
+    def validate_window(self) -> RateLimitSampleRecord:
+        reset = datetime.fromisoformat(self.resets_at)
+        try:
+            start = reset - timedelta(minutes=self.window_minutes)
+        except OverflowError:
+            raise ValueError("invalid rate limit window") from None
+        if not start <= datetime.fromisoformat(self.timestamp) <= reset:
+            raise ValueError("invalid rate limit window")
+        return self
+
+
 class SubagentRecord(StrictRecord):
     id: Identifier1024
     provider: Normalized64
@@ -274,7 +300,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2, 3, 4, 5] = 1
+    schema_version: Literal[1, 2, 3, 4, 5, 6] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -286,6 +312,7 @@ class SnapshotPayload(StrictRecord):
     context_samples: list[ContextSampleRecord] = Field(default_factory=list)
     turn_settings: list[TurnSettingRecord] = Field(default_factory=list)
     compaction_events: list[CompactionEventRecord] = Field(default_factory=list)
+    rate_limit_samples: list[RateLimitSampleRecord] = Field(default_factory=list)
     subagents: list[SubagentRecord] = Field(default_factory=list)
     malformed_records: NonNegativeInt = 0
     duplicate_conversations: NonNegativeInt = 0
@@ -302,6 +329,7 @@ class SnapshotPayload(StrictRecord):
         "context_samples",
         "turn_settings",
         "compaction_events",
+        "rate_limit_samples",
         "subagents",
     )
     @classmethod
@@ -323,6 +351,7 @@ class SnapshotPayload(StrictRecord):
                 self.context_samples,
                 self.turn_settings,
                 self.compaction_events,
+                self.rate_limit_samples,
                 self.subagents,
             )
         )
@@ -355,6 +384,11 @@ class SnapshotPayload(StrictRecord):
                 and "partial" in self.model_fields_set
             ):
                 raise ValueError("field requires a newer snapshot schema")
+            if (
+                self.schema_version < RATE_LIMIT_SAMPLE_SCHEMA
+                and "rate_limit_samples" in self.model_fields_set
+            ):
+                raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA
         return self
 
@@ -381,6 +415,7 @@ class Snapshot:
     context_samples: list[dict[str, Any]] = field(default_factory=list)
     turn_settings: list[dict[str, Any]] = field(default_factory=list)
     compaction_events: list[dict[str, Any]] = field(default_factory=list)
+    rate_limit_samples: list[dict[str, Any]] = field(default_factory=list)
     subagents: list[dict[str, Any]] = field(default_factory=list)
     malformed_records: int = 0
     duplicate_conversations: int = 0
@@ -404,6 +439,7 @@ class Snapshot:
             **{
                 name: [deepcopy(record) for record in getattr(self, name)]
                 for name in _SNAPSHOT_COLLECTIONS
+                if name != "rate_limit_samples" or self.rate_limit_samples
             },
             "malformed_records": self.malformed_records,
             "duplicate_conversations": self.duplicate_conversations,
@@ -436,6 +472,7 @@ _SNAPSHOT_COLLECTIONS = (
     "context_samples",
     "turn_settings",
     "compaction_events",
+    "rate_limit_samples",
     "subagents",
 )
 

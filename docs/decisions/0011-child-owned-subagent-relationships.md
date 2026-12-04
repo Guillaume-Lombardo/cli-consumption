@@ -55,11 +55,12 @@ collections would store different graphs. With child ownership, the adapter sele
 each agent conversation copy with the storage rank and attaches the relationship
 from that copy's session, so normal collection, batches, `sync`, and signed
 snapshots apply identical rules. An equal copy fills a missing relationship only
-from the machine of the selected copy, as rule 2 does. When equal copies exist on
-several machines, a whole collection cannot know which one storage holds, so only
-batches can repair a stored copy whose state file gained its relationship later
-without any wire change. Existing Kimi relationships are preserved at upgrade and
-follow rules 1 to 3 from then on; Kimi normalization version 2 lets every
-recollected copy replace its stored row once. As for Claude Code, upgrade every
+from the machine of the selected copy, as rule 2 does. A whole collection does not
+know which machine storage holds: when it selects an equal copy from another
+machine than the stored one, only batches can fill a relationship missing from
+the stored copy. Existing Kimi relationships are preserved at upgrade and follow
+rules 1 to 3 from then on. Kimi normalization version 2 lets a recollected copy
+replace a stored version 1 row with the same event count once; event count still
+takes precedence over the normalization version. As for Claude Code, upgrade every
 writer and collector of a database together: an older collector still treats Kimi
 relationships as scope-owned and rejects a partial Kimi snapshot carrying one.

@@ -256,9 +256,11 @@ ADAPTER_SPECS = (
             "CLI 1.0.119 / event schema v1",
             "session event JSONL",
             "https://github.com/github/copilot-cli/tree/v1.0.119",
-            "Shutdown aggregates only; no per-turn token attribution; split-journal "
-            "archives not followed.",
+            "Shutdown aggregates only; no per-turn token attribution; bounded "
+            "split-journal history.",
         ),
+        # 2: restore linked journal history and exclude duplicate events (G1L-881).
+        normalization_version=2,
     ),
     AdapterSpec(
         "continue",

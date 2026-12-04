@@ -5,9 +5,11 @@ import json
 import os
 import signal
 import socket
+import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_aider_adapter import analytics
@@ -161,9 +163,9 @@ def test_special_file_is_refused_and_regular_source_still_collects(
     opened = _shared._open_provider_descriptor
     refusals = []
 
-    def record_refusal(path: Path) -> int:
+    def record_refusal(path: Path, **kwargs) -> int:
         try:
-            return opened(path)
+            return opened(path, **kwargs)
         except _shared.ProviderFileTypeError as error:
             assert path == bad_path
             refusals.append(str(error))
@@ -196,6 +198,7 @@ def test_provider_raw_file_openers_are_confined_to_shared_helpers() -> None:
     allowed = {
         "_open_provider_descriptor": {"os.open"},
         "_open_provider_file": {"os.fdopen"},
+        "hold_provider_subdirectory": {"os.open"},
         "open_provider_sqlite": {"sqlite3.connect"},
     }
     violations = []
@@ -224,6 +227,25 @@ def test_provider_raw_file_openers_are_confined_to_shared_helpers() -> None:
             ):
                 violations.append(f"{path.name}:{node.lineno}")
     assert not violations, f"Use the shared provider file readers at {violations}"
+
+
+def test_provider_session_directory_refuses_windows_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / PATH_CANARY
+    monkeypatch.setattr(
+        Path,
+        "lstat",
+        lambda _path: SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=0xA0000003),
+    )
+    with (
+        pytest.raises(
+            _shared.ProviderFileTypeError,
+            match=r"^provider_directory_link_not_allowed$",
+        ),
+        _shared.hold_provider_subdirectory(directory),
+    ):
+        pytest.fail("A provider session junction was accepted")
 
 
 @pytest.mark.parametrize("suffix", ["", "-wal", "-shm", "-journal"])

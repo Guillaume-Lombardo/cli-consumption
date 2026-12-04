@@ -21,6 +21,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Copilot CLI collection restores linked journal archives under one session ID
+  and excludes replayed activity from usage totals.
+
 - Discover relocated provider stores from documented directory environment
   variables. Report unavailable overrides without exposing paths or interrupting
   discovery of other providers.

@@ -199,7 +199,16 @@ def test_registry_marks_only_rank_compatible_adapters_incremental() -> None:
         for spec in ADAPTER_SPECS
         if isinstance(spec.adapter_type(), IncrementalAdapter)
     }
-    assert capable == {"amp", "claude", "codex", "continue", "gemini", "pi", "qwen"}
+    assert capable == {
+        "amp",
+        "claude",
+        "codex",
+        "continue",
+        "copilot",
+        "gemini",
+        "pi",
+        "qwen",
+    }
 
 
 def test_claude_batches_keep_each_session_with_its_subagents(

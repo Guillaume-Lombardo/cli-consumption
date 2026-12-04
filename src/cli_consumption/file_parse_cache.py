@@ -174,7 +174,9 @@ class FileCache:
         maximum: int,
         *,
         accept: Callable[[Snapshot], bool] | None = None,
+        verified_read: tuple[str, int] | None = None,
     ) -> FileFragment | None:
+        """Reuse metadata after verifying bytes here or in a multi-file reader."""
         if self._reader is None:
             return None
         stamp = self._keyed_digest(probe.stamp)
@@ -199,7 +201,14 @@ class FileCache:
             return None
         # A matching cache candidate larger than the remaining raw-read budget
         # requires a split. Recheck the file with a fresh budget in its sub-batch.
-        if size > budget.remaining_file_bytes():
+        if verified_read is not None:
+            verified_digest, verified_bytes = verified_read
+            if (
+                verified_bytes != read_bytes
+                or self._keyed_digest(verified_digest) != digest
+            ):
+                return None
+        elif size > budget.remaining_file_bytes():
             budget.file_data(size)
         try:
             decompressor = zlib.decompressobj()
@@ -236,20 +245,21 @@ class FileCache:
             or (accept is not None and not accept(result))
         ):
             return None
-        observed = hashlib.sha256()
-        bytes_read = 0
-        for block in iter_bounded_prefix_bytes(
-            path, size, ProviderInputBudget(), maximum=maximum
-        ):
-            observed.update(block)
-            bytes_read += len(block)
-        if (
-            bytes_read != size
-            or provider_file_stamp(path) != probe.stamp
-            or self._keyed_digest(observed.hexdigest()) != digest
-        ):
-            return None
-        budget.file_data(read_bytes)
+        if verified_read is None:
+            observed = hashlib.sha256()
+            bytes_read = 0
+            for block in iter_bounded_prefix_bytes(
+                path, size, ProviderInputBudget(), maximum=maximum
+            ):
+                observed.update(block)
+                bytes_read += len(block)
+            if (
+                bytes_read != size
+                or provider_file_stamp(path) != probe.stamp
+                or self._keyed_digest(observed.hexdigest()) != digest
+            ):
+                return None
+            budget.file_data(read_bytes)
         self._hits.add(probe.key)
         return FileFragment(result, read_malformed)
 

@@ -104,7 +104,7 @@ To collect one provider or select another database:
 uv run cli-consumption collect --provider codex --database usage.sqlite
 ```
 
-When a Claude Code, Codex, Amp, Continue, Gemini, Pi, or Qwen store exceeds aggregate
+When a Claude Code, Codex, Copilot, Amp, Continue, Gemini, Pi, or Qwen store exceeds aggregate
 collection limits, the command automatically writes bounded, restart-safe batches to
 the same database; `sync` and `snapshot create` batch the same way. Individual file
 and line safety limits remain enforced: in batches, only the conversation holding an

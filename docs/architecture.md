@@ -470,6 +470,10 @@ malformed counters are replayed. Cache hits go through regular ranking, validati
 and SQL ingestion. An unsupported, missing, oversized, or invalid fragment is
 parsed normally. Fragment writes are best effort and follow successful collection.
 
+Copilot CLI rereads the linked journals with the shared bounded reader before
+consulting the cache. It reuses normalized metadata only when the ordered digest
+of all validated journals and the total read size match.
+
 The cache is internal to local SQLite collection and limited to 50,000 entries
 and 128 MiB of compressed fragments. A fragment can contain at most 64 MiB of
 uncompressed metadata and 8 MiB compressed. Codex subagent SQLite state is read

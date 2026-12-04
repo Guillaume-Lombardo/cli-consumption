@@ -38,7 +38,10 @@ from cli_consumption.adapters.goose import GooseAdapter
 from cli_consumption.adapters.grok import GrokAdapter
 from cli_consumption.adapters.kilo import KiloAdapter
 from cli_consumption.adapters.kimi import KimiAdapter
-from cli_consumption.adapters.mistral_vibe import MistralVibeAdapter
+from cli_consumption.adapters.mistral_vibe import (
+    MistralVibeAdapter,
+    MistralVibeSessionRootAdapter,
+)
 from cli_consumption.adapters.opencode import (
     DATABASE_MARKERS as OPENCODE_DATABASE_MARKERS,
 )
@@ -100,6 +103,7 @@ class HomeOverride:
     # Some session directory overrides change the layout passed to the reader.
     markers: tuple[str, ...] = ()
     adapter_type: type[Adapter] | None = None
+    allow_relative: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,8 +505,23 @@ ADAPTER_SPECS = (
             "logs/session/unified/*/CURRENT",
         ),
         documented_source="~/.vibe/logs/session/",
-        home_overrides=(HomeOverride("VIBE_HOME"),),
+        home_overrides=(
+            HomeOverride(
+                "MISTRAL_VIBE_SESSION_ROOT",
+                markers=(
+                    "*/meta.json",
+                    "unified/*/meta.json",
+                    "unified/*/listing-summary.json",
+                    "unified/*/CURRENT",
+                ),
+                adapter_type=MistralVibeSessionRootAdapter,
+                allow_relative=True,
+            ),
+            HomeOverride("VIBE_HOME"),
+        ),
         token_semantics="conversation-aggregate",
+        subagent_ownership="child",
+        normalization_version=2,
         qualification=_qualification(
             "mistral-vibe",
             "CLI 3.2.1 and 2.25.0 layouts",
@@ -642,9 +661,11 @@ def _override_values(override: HomeOverride) -> list[str]:
     return [value] if value.strip() else []
 
 
-def _override_path(value: str, suffix: str) -> Path | None:
+def _override_path(
+    value: str, suffix: str, *, allow_relative: bool = False
+) -> Path | None:
     root = Path(value).expanduser()
-    if not root.is_absolute():
+    if not allow_relative and not root.is_absolute():
         raise ValueError
     root = root.resolve(strict=True)
     _check_directory(root)
@@ -684,7 +705,11 @@ def detect_local_sources(
             selected_markers = override.markers or markers
             for candidate in candidates:
                 try:
-                    path = _override_path(candidate, override.suffix)
+                    path = _override_path(
+                        candidate,
+                        override.suffix,
+                        allow_relative=override.allow_relative,
+                    )
                     if path is not None and has_provider_data(
                         spec,
                         path,

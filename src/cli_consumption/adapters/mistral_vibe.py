@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,9 +17,11 @@ from cli_consumption.adapters._incremental import (
     bounded_sorted_paths,
     charge_candidates,
     is_aggregate_limit,
+    is_per_file_limit,
     iter_source_batches,
 )
 from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSON_BYTES,
     MAX_PROVIDER_JSONL_BYTES,
     ProviderDataLimitError,
     ProviderFileTypeError,
@@ -37,6 +42,18 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import MAX_INTEGER, Snapshot, empty_tokens
 
+logger = logging.getLogger(__name__)
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_MISSING_IDENTITY = object()
+_MAX_LEGACY_PARENT_BYTES = 512 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _Relationship:
+    parent: str | None
+    root: str | None
+    can_parent: bool
+
 
 @dataclass(slots=True)
 class _Candidate:
@@ -48,28 +65,98 @@ class _Candidate:
     digest: str
     usage: dict[str, int]
     model: str
+    relationship: _Relationship
     aggregate_only: bool = False
 
 
+class _LegacyParents:
+    """Resolve legacy IDs using the bounded discovery listing for one source."""
+
+    def __init__(self, directories: list[Path]) -> None:
+        self._directories = directories
+        self._paths: dict[str, Iterator[Path]] | None = None
+        self._relationships: dict[str, _Relationship] = {}
+        self._limited_prefixes: set[str] = set()
+        self._budget = ProviderInputBudget(max_read_bytes=_MAX_LEGACY_PARENT_BYTES)
+
+    def find(self, parent_id: str) -> tuple[_Relationship | None, bool]:
+        """Return verified metadata and whether the lookup ran out of budget."""
+        if self._paths is None:
+            paths: dict[str, list[Path]] = defaultdict(list)
+            for path in self._directories:
+                # Vibe appends an underscore and up to eight ID characters.
+                name = path.name
+                for index in range(max(0, len(name) - 9), len(name) - 1):
+                    if name[index] == "_":
+                        paths[name[index + 1 :]].append(path)
+            self._paths = {prefix: iter(matches) for prefix, matches in paths.items()}
+
+        if parent_id in self._relationships:
+            return self._relationships[parent_id], False
+        prefix = parent_id[:8]
+        if prefix in self._limited_prefixes:
+            return None, True
+        for path in self._paths.get(prefix, ()):
+            if path.is_symlink() or path.parent.is_symlink():
+                continue
+            remaining = self._budget.remaining_file_bytes()
+            if not remaining:
+                self._limited_prefixes.add(prefix)
+                return None, True
+            maximum = min(MAX_PROVIDER_JSON_BYTES, remaining - 1)
+            try:
+                # The reader uses one byte to detect truncation. Count it
+                # inside the source-wide lookup budget as well.
+                data = read_bounded_bytes(
+                    path / "meta.json",
+                    self._budget,
+                    maximum=maximum,
+                    read_ahead=False,
+                )
+                metadata = mapping(json.loads(data))
+            except (OSError, ProviderDataLimitError, ValueError, RecursionError):
+                # If the sentinel disqualified an oversized file, the lookup
+                # is only limited if another candidate still needs reading.
+                if (
+                    maximum < MAX_PROVIDER_JSON_BYTES
+                    and self._budget.remaining_file_bytes() == 0
+                ):
+                    self._limited_prefixes.add(prefix)
+                    return None, True
+                continue
+            session_id = _session_id(metadata.get("session_id"))
+            if session_id is not None and session_id[:8] == prefix:
+                self._relationships.setdefault(
+                    session_id, _relationship(session_id, metadata)
+                )
+                if session_id == parent_id:
+                    return self._relationships[session_id], False
+        return None, False
+
+
+_Location = tuple[Path, _LegacyParents | None]
+
+
 def _session_paths(
-    home: Path, sort: Callable[[Iterable[Path]], list[Path]]
-) -> list[Path]:
-    sessions = home / "logs" / "session"
+    sessions: Path, sort: Callable[[Iterable[Path]], list[Path]]
+) -> Iterator[_Location]:
     if not sessions.is_dir():
-        raise ValueError(f"Missing Mistral Vibe session log directory: {sessions}")
-    paths = sort(
+        raise ValueError("Missing Mistral Vibe session log directory")
+    legacy = sort(
         path.parent
         for path in glob_provider_files(sessions, "*/meta.json")
         if path.parent.name != "unified"
     )
-    paths.extend(sort((sessions / "unified").glob("*/")))
-    return paths
+    legacy_parents = _LegacyParents(legacy)
+    yield from ((path, legacy_parents) for path in legacy)
+    yield from ((path, None) for path in sort((sessions / "unified").glob("*/")))
 
 
 class MistralVibeAdapter:
     """Read Mistral Vibe session logs without retaining conversation content."""
 
     name = "mistral-vibe"
+    source_subdirectory = "logs/session"
 
     def collect(
         self,
@@ -79,9 +166,11 @@ class MistralVibeAdapter:
         budget = ProviderInputBudget()
         return self._collect_candidates(
             (
-                (machine, path)
+                (machine, location)
                 for machine, home in sources
-                for path in _session_paths(home, budget.sorted_paths)
+                for location in _session_paths(
+                    home / self.source_subdirectory, budget.sorted_paths
+                )
             ),
             project_mappings or [],
             budget,
@@ -97,13 +186,17 @@ class MistralVibeAdapter:
         return iter_source_batches(
             self.name,
             sources,
-            lambda home: _session_paths(home, bounded_sorted_paths),
+            lambda home: _session_paths(
+                home / self.source_subdirectory, bounded_sorted_paths
+            ),
             lambda candidates: self._collect_batch(candidates, mappings),
             candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
         )
 
     def _collect_batch(
-        self, candidates: list[tuple[str, Path]], mappings: list[tuple[str, str]]
+        self,
+        candidates: list[tuple[str, _Location]],
+        mappings: list[tuple[str, str]],
     ) -> Snapshot:
         budget = ProviderInputBudget()
         return self._collect_candidates(
@@ -112,38 +205,87 @@ class MistralVibeAdapter:
 
     def _collect_candidates(
         self,
-        candidates: Iterable[tuple[str, Path]],
+        candidates: Iterable[tuple[str, _Location]],
         mappings: list[tuple[str, str]],
         budget: ProviderInputBudget,
     ) -> Snapshot:
         selector = CopySelector()
         malformed = 0
-        for machine, session_path in candidates:
-            # Legacy sessions sit directly under logs/session/, unified ones under
-            # logs/session/unified/; discovery never yields a legacy "unified" ID.
-            reader = (
-                _read_unified
-                if session_path.parent.name == "unified"
-                else _read_candidate
-            )
+        missing_legacy_parents = 0
+        limited_legacy_parents = 0
+        unified_parents: dict[tuple[Path, str], _Relationship | None] = {}
+        # A child still fits on its own when a batch splits. Bound the parent
+        # lookups separately so they cannot make that candidate indivisible.
+        parent_budget = ProviderInputBudget()
+        for machine, (session_path, legacy_parents) in candidates:
+            reader = _read_unified if legacy_parents is None else _read_candidate
             candidate, invalid = reader(machine, session_path, budget)
             malformed += invalid
             if candidate is None:
                 continue
+            parent_id = candidate.relationship.parent
+            if parent_id is not None and parent_id != candidate.external_id:
+                if legacy_parents is None:
+                    key = (session_path.parent, parent_id)
+                    if key not in unified_parents:
+                        unified_parents[key] = _read_unified_parent(*key, parent_budget)
+                    parent = unified_parents[key]
+                else:
+                    parent, limited = legacy_parents.find(parent_id)
+                    if parent is None:
+                        limited_legacy_parents += int(limited)
+                        missing_legacy_parents += int(not limited)
+                if (
+                    parent is None
+                    or not parent.can_parent
+                    or (
+                        candidate.relationship.root is not None
+                        and candidate.relationship.root != (parent.root or parent_id)
+                    )
+                ):
+                    parent_id = None
+            else:
+                parent_id = None
             selector.offer(
                 candidate.external_id,
                 candidate.event_count,
-                lambda candidate=candidate: self._fragment(candidate, mappings),
+                lambda candidate=candidate, parent_id=parent_id: self._fragment(
+                    candidate, mappings, parent_id
+                ),
             )
         snapshot = Snapshot(provider=self.name, malformed_records=malformed)
         selector.merge_into(snapshot)
+        if missing_legacy_parents or limited_legacy_parents:
+            logger.warning(
+                "mistral_vibe_legacy_parent_lookup missing=%d limit_reached=%d",
+                missing_legacy_parents,
+                limited_legacy_parents,
+            )
         return snapshot
 
     def _fragment(
-        self, candidate: _Candidate, mappings: list[tuple[str, str]]
+        self,
+        candidate: _Candidate,
+        mappings: list[tuple[str, str]],
+        parent_id: str | None,
     ) -> Snapshot:
         fragment = Snapshot(provider=self.name)
         self._normalize(fragment, candidate, mappings)
+        if parent_id is not None:
+            fragment.subagents.append(
+                {
+                    "id": f"{self.name}:{candidate.machine}:{candidate.external_id}",
+                    "provider": self.name,
+                    "source_machine": candidate.machine,
+                    "parent_thread_id": parent_id,
+                    "child_thread_id": candidate.external_id,
+                    "status": "unknown",
+                    "created_at_ms": _as_epoch_ms(candidate.metadata.get("start_time")),
+                    "updated_at_ms": _as_epoch_ms(candidate.metadata.get("end_time")),
+                    "agent_role": "unspecified",
+                    "tokens_used": candidate.usage["total_tokens"],
+                }
+            )
         return fragment
 
     def _normalize(
@@ -273,6 +415,72 @@ class MistralVibeAdapter:
         )
 
 
+class MistralVibeSessionRootAdapter(MistralVibeAdapter):
+    """Read the session directory selected by the local root override."""
+
+    source_subdirectory = ""
+
+
+def _session_id(value: object) -> str | None:
+    return value if isinstance(value, str) and _SESSION_ID.fullmatch(value) else None
+
+
+def _relationship(
+    session_id: str,
+    metadata: dict[str, Any],
+    *,
+    sidecar: dict[str, Any] | None = None,
+    identity: object = _MISSING_IDENTITY,
+) -> _Relationship:
+    root = metadata.get("root_session_id")
+    root_id = _session_id(root)
+    if root is not None and root_id is None:
+        return _Relationship(None, None, False)
+    if identity is _MISSING_IDENTITY:
+        parent = metadata.get(
+            "parent_session_id", (sidecar or {}).get("parent_session_id")
+        )
+        return _Relationship(_session_id(parent), root_id, parent is None)
+
+    parent = metadata.get("parent_session_id")
+    if (
+        not isinstance(identity, dict)
+        or identity.get("session_id") != session_id
+        or root_id is None
+        or identity.get("root_session_id") != root_id
+        or identity.get("parent_session_id") != parent
+        or type(identity.get("depth")) is not int
+    ):
+        return _Relationship(None, None, False)
+
+    kind, depth = identity.get("kind"), identity["depth"]
+    if kind == "root" and depth == 0 and parent is None and root_id == session_id:
+        return _Relationship(None, root_id, True)
+    parent_id = _session_id(parent)
+    if parent_id is None or parent_id == session_id:
+        return _Relationship(None, None, False)
+    if kind == "subagent" and depth == 1 and root_id != session_id:
+        return _Relationship(parent_id, root_id, False)
+    return _Relationship(None, root_id, kind == "fork" and depth == 0)
+
+
+def _read_unified_parent(
+    directory: Path, parent_id: str, budget: ProviderInputBudget
+) -> _Relationship | None:
+    path = directory / parent_id
+    if directory.is_symlink() or path.is_symlink():
+        return None
+    try:
+        candidate, _ = _read_unified("", path, budget, parent_lookup=True)
+    except ProviderDataLimitError as error:
+        if not is_per_file_limit(error):
+            raise
+        return None
+    if candidate is not None and candidate.external_id == parent_id:
+        return candidate.relationship
+    return None
+
+
 def _read_candidate(
     machine: str, session_path: Path, budget: ProviderInputBudget
 ) -> tuple[_Candidate | None, int]:
@@ -330,13 +538,18 @@ def _read_candidate(
                 visible=stats.get("session_completion_tokens"),
             ),
             model=label(config.get("active_model"), 255) or "unknown",
+            relationship=_relationship(external_id, metadata),
         ),
         malformed,
     )
 
 
 def _read_unified(
-    machine: str, session_path: Path, budget: ProviderInputBudget
+    machine: str,
+    session_path: Path,
+    budget: ProviderInputBudget,
+    *,
+    parent_lookup: bool = False,
 ) -> tuple[_Candidate | None, int]:
     metadata_path = session_path / "meta.json"
     summary_path = session_path / "listing-summary.json"
@@ -351,6 +564,19 @@ def _read_unified(
     summary: dict[str, Any] | None = None
     missing_summary = False
     malformed = 0
+    current: dict[str, Any] | None = None
+    current_bytes = b""
+    if provider_file_present(current_path):
+        try:
+            current_bytes = read_bounded_bytes(current_path, budget)
+            current = mapping(json.loads(current_bytes))
+        except (OSError, ProviderFileTypeError, ValueError, RecursionError):
+            malformed += 1
+        if current is not None and "layout" in current:
+            if not parent_lookup:
+                logger.warning("mistral_vibe_unsupported_session_layout")
+            return None, malformed + 1
+
     digest = hashlib.sha256()
     for path in (metadata_path, summary_path):
         try:
@@ -386,10 +612,8 @@ def _read_unified(
     external_id = external_id or summary_id
     event_count = int(summary_id is not None)
     attribution_metadata = metadata
-    if provider_file_present(current_path):
+    if current is not None:
         try:
-            current_bytes = read_bounded_bytes(current_path, budget)
-            current = mapping(json.loads(current_bytes))
             current_id = label(current.get("session_id"))
             if current_id is None or (
                 external_id is not None and current_id != external_id
@@ -406,9 +630,10 @@ def _read_unified(
             journal_records = 0
             if summary_key.get("current_sha256") == current_hash:
                 try:
-                    journal_records = _summary_journal_records(
-                        session_path, sequence, summary_key, budget
-                    )
+                    if not parent_lookup:
+                        journal_records = _summary_journal_records(
+                            session_path, sequence, summary_key, budget
+                        )
                 except ProviderFileTypeError:
                     malformed += 1
             else:
@@ -428,6 +653,7 @@ def _read_unified(
                 attribution_metadata = {}
                 entry = {
                     "metadata": runtime_metadata,
+                    "identity": runtime.get("identity", _MISSING_IDENTITY),
                     "import_provenance": runtime.get("import_provenance"),
                 }
             digest.update(current_bytes)
@@ -507,6 +733,12 @@ def _read_unified(
                 or "unknown"
             ),
             aggregate_only=True,
+            relationship=_relationship(
+                external_id,
+                stored_metadata,
+                sidecar=attribution_metadata,
+                identity=entry.get("identity", _MISSING_IDENTITY),
+            ),
         ),
         malformed,
     )
@@ -620,3 +852,11 @@ def _duration(started_at: datetime | None, ended_at: datetime | None) -> float |
     if started_at is None or ended_at is None:
         return None
     return max(0.0, (ended_at - started_at).total_seconds())
+
+
+def _as_epoch_ms(value: object) -> int | None:
+    instant = timestamp(value)
+    if instant is None:
+        return None
+    milliseconds = round(instant.timestamp() * 1000)
+    return milliseconds if milliseconds >= 0 else None

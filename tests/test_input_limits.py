@@ -1,10 +1,12 @@
 import json
+import os
 import sqlite3
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
 
+from cli_consumption.adapters import _shared
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
     ProviderInputBudget,
@@ -24,6 +26,52 @@ def test_monolithic_provider_files_are_read_with_a_hard_limit(tmp_path: Path) ->
     assert read_bounded_bytes(path, maximum=5) == b"12345"
     with pytest.raises(ProviderDataLimitError, match="provider_file_too_large"):
         read_bounded_bytes(path, maximum=4)
+
+
+def test_provider_read_without_read_ahead_stops_at_the_sentinel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "session.json"
+    path.write_bytes(b"x" * 10_000)
+    position = None
+    open_file = _shared._open_provider_file
+
+    @contextmanager
+    def observe(candidate: Path):
+        nonlocal position
+        with open_file(candidate) as handle:
+            try:
+                yield handle
+            finally:
+                position = os.lseek(handle.fileno(), 0, os.SEEK_CUR)
+
+    monkeypatch.setattr(_shared, "_open_provider_file", observe)
+    budget = ProviderInputBudget(max_read_bytes=3)
+    with pytest.raises(ProviderDataLimitError, match="provider_file_too_large"):
+        read_bounded_bytes(path, budget, maximum=2, read_ahead=False)
+    assert position == budget.file_bytes == 3
+
+
+def test_provider_read_without_read_ahead_counts_bytes_before_io_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class InterruptedStream:
+        def __init__(self) -> None:
+            self.blocks = iter([b"12"])
+
+        def read1(self, size: int) -> bytes:
+            block = next(self.blocks, None)
+            if block is None:
+                raise OSError("synthetic read failure")
+            return block
+
+    monkeypatch.setattr(
+        _shared, "_open_provider_file", lambda _path: nullcontext(InterruptedStream())
+    )
+    budget = ProviderInputBudget(max_read_bytes=5)
+    with pytest.raises(OSError, match="synthetic read failure"):
+        read_bounded_bytes(tmp_path / "ignored", budget, maximum=4, read_ahead=False)
+    assert budget.file_bytes == 2
 
 
 def test_jsonl_lines_are_read_with_a_hard_limit(tmp_path: Path) -> None:

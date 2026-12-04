@@ -14,6 +14,7 @@ from test_opencode_adapter import database as opencode_database
 from typer.testing import CliRunner
 
 from cli_consumption import cli
+from cli_consumption.adapters.mistral_vibe import MistralVibeSessionRootAdapter
 from cli_consumption.adapters.openhands import OpenHandsConversationDirectoryAdapter
 from cli_consumption.adapters.pi import PiSessionDirectoryAdapter
 from cli_consumption.adapters.registry import (
@@ -28,6 +29,7 @@ from cli_consumption.models import Snapshot
 CANARY = "PRIVATE_PROVIDER_HOME_CANARY"
 PI_SESSION = "renamed.jsonl"
 DIRECT_ADAPTERS = {
+    "MISTRAL_VIBE_SESSION_ROOT": MistralVibeSessionRootAdapter,
     "OPENHANDS_CONVERSATIONS_DIR": OpenHandsConversationDirectoryAdapter,
     "PI_CODING_AGENT_SESSION_DIR": PiSessionDirectoryAdapter,
 }
@@ -71,6 +73,7 @@ OVERRIDES = [
     ("kimi", "KIMI_SHARE_DIR", "", "sessions/project/session/wire.jsonl"),
     ("kimi", "KIMI_CODE_HOME", "", "sessions/project/session_1/state.json"),
     ("mistral-vibe", "VIBE_HOME", "", "logs/session/session1/meta.json"),
+    ("mistral-vibe", "MISTRAL_VIBE_SESSION_ROOT", "", "session1/meta.json"),
     ("opencode", "XDG_DATA_HOME", "opencode", "opencode.db"),
     ("openhands", "OPENHANDS_CONVERSATIONS_DIR", "", "id/base_state.json"),
     ("openhands", "OPENHANDS_PERSISTENCE_DIR", "", "conversations/id/base_state.json"),
@@ -267,6 +270,8 @@ def test_override_selects_store_and_handles_empty_missing_and_symlink(
         default_home = f".cursor/{Path(suffix).name}"
     if variable == "KIMI_CODE_HOME":
         default_home = ".kimi-code"
+    if variable == "MISTRAL_VIBE_SESSION_ROOT":
+        default_marker = f"logs/session/{marker}"
     if variable == "OPENHANDS_CONVERSATIONS_DIR":
         default_marker = f"conversations/{marker}"
     if variable == "PI_CODING_AGENT_SESSION_DIR":

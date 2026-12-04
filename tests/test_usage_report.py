@@ -57,12 +57,15 @@ ROW_KEYS = {
     "cache_rate",
     "calls",
     "conversations",
+    "estimated_cost",
     "flags",
     "period",
+    "priced_calls",
     "session",
     "token_semantics",
     "tokens",
     "turns",
+    "unpriced_calls",
 }
 TOKEN_KEYS = {
     "cache_read",
@@ -441,6 +444,7 @@ def test_json_contract_is_versioned_and_deterministic(engine: Engine) -> None:
         "breakdown",
         "filters",
         "notice",
+        "pricing",
         "rows",
         "schema",
         "schema_version",

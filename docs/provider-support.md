@@ -75,7 +75,8 @@ paths, and record values are never included.
 Explicit `--source` values take priority over environment discovery. For each store
 below, the first nonblank variable selects the source. When none is set, the default
 in the matrix applies. A home can be an absolute directory or a directory symlink that
-resolves to an accessible target. Tilde expansion must yield an absolute path.
+resolves to an accessible target. Tilde expansion must yield an absolute path unless
+the provider row documents a relative-path rule.
 Unavailable overrides are skipped with a fixed warning. Other configured stores
 remain eligible, including the other entries in a Claude list or the other Kimi
 generation. A shared root may exist before a CLI creates its store.
@@ -97,7 +98,7 @@ generation. A shared root may exist before a CLI creates its store.
 | Grok Build | `GROK_HOME` selects the parent of `sessions/`. | [Session documentation](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md#L18) |
 | Kilo Code | `XDG_DATA_HOME/kilo`. The adapter expects the standard `kilo.db` filename. | [Session history](https://github.com/Kilo-Org/kilocode/blob/v7.8.40/packages/kilo-docs/pages/code-with-ai/agents/session-history.md#L154) |
 | Kimi | `KIMI_SHARE_DIR` selects the legacy home. Independently, `KIMI_CODE_HOME` selects the 2.x home. | [Legacy share directory](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/share.py), [2.x bootstrap](https://github.com/MoonshotAI/kimi-code/blob/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58/packages/agent-core-v2/src/app/bootstrap/bootstrap.ts#L208) |
-| Mistral Vibe | `VIBE_HOME` selects the base containing `logs/session/`. | [Vibe home](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/utils/vibe_home.py), [session log path](https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/paths/_vibe_home.py#L18) |
+| Mistral Vibe | `MISTRAL_VIBE_SESSION_ROOT` selects the session directory directly. Relative values resolve from the current working directory. Otherwise `VIBE_HOME` selects the base containing `logs/session/`. | [Harness root resolver](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_host.py#L7416-L7425), [session log path](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/vibe/core/paths/_vibe_home.py#L18) |
 | OpenCode | `OPENCODE_DB` selects one database. Relative values use `XDG_DATA_HOME/opencode` or `~/.local/share/opencode/`. | [Database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts) |
 | OpenHands CLI | `OPENHANDS_CONVERSATIONS_DIR` points directly to conversations. Otherwise use `OPENHANDS_PERSISTENCE_DIR/conversations`. | [CLI locations](https://github.com/OpenHands/OpenHands-CLI/blob/1.16.0/openhands_cli/locations.py#L4-L22) |
 | Pi | `PI_CODING_AGENT_SESSION_DIR` points directly to session files. Otherwise use `PI_CODING_AGENT_DIR/sessions`. | [Environment variables](https://github.com/earendil-works/pi/blob/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/docs/environment-variables.md#L81-L82) |
@@ -278,8 +279,8 @@ journal; a Kimi Code session needs `state.json` and all agent wires to derive it
 relationships; and a Grok, Mistral Vibe, or OpenHands session directory holds one
 conversation spread over several files. A file over a per-file limit skips its
 whole unit, never part of it. Kimi Code then selects each agent conversation on
-its own, and its relationship follows the selected child copy (ADR 0011), so a
-batch never replaces the machine's Kimi graph.
+its own. Kimi Code and Mistral Vibe relationships follow the selected child copy
+([ADR 0011](decisions/0011-child-owned-subagent-relationships.md)) across batches.
 
 Claude Code first reads each transcript only until it finds the session and agent
 identifiers used for duplicate selection, and the whole file only when one is absent.
@@ -319,11 +320,32 @@ Usage in the recovery journal after the saved projection is outside fallback cov
 Model labels prefer `config.model_name`, then `config.active_model`, then the stored
 active model alias.
 
+Set `MISTRAL_VIBE_SESSION_ROOT` to collect from a different session directory on the
+local machine. It follows the root resolution of the upstream harness at
+[`0634fdb`](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_host.py#L7416-L7425).
+An unset or blank override falls back to `VIBE_HOME/logs/session/` or the default
+home. Explicit `--source` paths still point at an offline copy of the Vibe home.
+The [append-only log layout](https://github.com/mistralai/mistral-vibe/blob/0634fdb8368ad71b1f52597c2ad82339f5163d87/docs/adr/0022-session-store-as-an-append-only-log.md)
+and other explicit `CURRENT.layout` values are skipped and counted as malformed,
+with the fixed `mistral_vibe_unsupported_session_layout` warning.
+
 Vibe resets usage counters when importing legacy history. The legacy session
 retains its original ID and historical usage. A resumed import contributes only
 its new usage under the unified session ID. Imports with zero usage and imports
-from other tools are skipped. Unified subagents count as separate conversations
-because Vibe tracks their usage independently. The unified counters cover session
+from other tools are skipped. Subagents keep their own conversations and usage.
+The adapter records a child-owned link from `parent_session_id` when the parent
+can be verified in the same source and layout. Missing parents, cross-source IDs,
+cycles, and explicit Unified fork identities produce no subagent link. Legacy
+parent directories must retain Vibe's shortened ID suffix. Legacy parent lookup
+reads at most 512 MiB of sidecars per source, independently of the session collection
+budget and batch size. A missing parent or an exhausted lookup leaves the child's
+conversation and usage available without a link. The diagnostic reports only
+missing-parent and limit-reached counts. The
+relationship describes the existing child usage, which contributes once to the
+conversation and model-call totals. Normalization version 2 refreshes eligible
+stored copies on re-collection. Upgrade collectors and receivers together before
+transferring partial snapshots with Mistral Vibe relationships.
+The unified counters cover session
 input, cached input, output, and total tokens. Turn, tool, compaction, and per-call
 history require additional store files. Vibe's internal format can change without
 notice. These local counters measure usage.

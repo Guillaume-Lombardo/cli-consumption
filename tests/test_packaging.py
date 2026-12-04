@@ -117,7 +117,9 @@ def test_distribution_artifact_contract(tmp_path: Path) -> None:
                 "assert 'offline_dashboard_root_missing' in _react_dashboard_script(); "
                 "assert '.dashboard-shell' in _react_dashboard_styles(); "
                 "assert 'SIL OPEN FONT LICENSE Version 1.1' in "
-                "_inter_font_license_notice()"
+                "_inter_font_license_notice(); "
+                "from cli_consumption.pricing import bundled_pricing; "
+                "assert bundled_pricing().models"
             ),
         ],
         check=False,

@@ -1,0 +1,898 @@
+{
+  "version": "2026.12.04",
+  "effective_date": "2026-12-04",
+  "currency": "USD",
+  "upstream": {
+    "name": "LiteLLM model price map",
+    "repository": "https://github.com/BerriAI/litellm",
+    "path": "model_prices_and_context_window.json",
+    "commit": "26a596cbd180894e689eafc6479cc5291d249c28",
+    "sha256": "25b5b77d3dcaf949441ed0321a8da009911b9a715cba4ccaaf0fa3ef9210ccf4",
+    "retrieved_on": "2026-12-04"
+  },
+  "sources": {
+    "anthropic": {
+      "name": "Anthropic Claude API pricing",
+      "pricing_url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "reasoning_url": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking",
+      "verified_on": "2026-12-04"
+    },
+    "openai": {
+      "name": "OpenAI API pricing",
+      "pricing_url": "https://developers.openai.com/api/docs/pricing",
+      "reasoning_url": "https://developers.openai.com/api/docs/guides/reasoning",
+      "verified_on": "2026-12-04"
+    },
+    "google": {
+      "name": "Gemini Developer API pricing",
+      "pricing_url": "https://aistudio.google.com/docs/pricing",
+      "verified_on": "2026-12-04"
+    }
+  },
+  "models": [
+    {
+      "id": "claude-fable-5-2",
+      "source": "anthropic",
+      "upstream": "claude-fable-5-2",
+      "aliases": [],
+      "expect": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.2,
+        "cache_write": 10,
+        "cache_write_1h": 16
+      }
+    },
+    {
+      "id": "claude-fable-5-1",
+      "source": "anthropic",
+      "upstream": "claude-fable-5-1",
+      "aliases": [],
+      "expect": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "cache_write_1h": 20
+      }
+    },
+    {
+      "id": "claude-fable-5",
+      "source": "anthropic",
+      "upstream": "claude-fable-5",
+      "aliases": [],
+      "expect": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 1,
+        "cache_write": 12.5,
+        "cache_write_1h": 20
+      }
+    },
+    {
+      "id": "claude-mythos-5-2",
+      "source": "anthropic",
+      "upstream": "claude-mythos-5-2",
+      "aliases": [],
+      "expect": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.2,
+        "cache_write": 10,
+        "cache_write_1h": 16
+      }
+    },
+    {
+      "id": "claude-mythos-5-1",
+      "source": "anthropic",
+      "upstream": "claude-mythos-5-1",
+      "aliases": [],
+      "expect": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 0.25,
+        "cache_write": 12.5,
+        "cache_write_1h": 20
+      }
+    },
+    {
+      "id": "claude-mythos-5",
+      "source": "anthropic",
+      "upstream": "claude-mythos-5",
+      "aliases": [],
+      "expect": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 1,
+        "cache_write": 12.5,
+        "cache_write_1h": 20
+      }
+    },
+    {
+      "id": "claude-opus-5-5",
+      "source": "anthropic",
+      "upstream": "claude-opus-5-5",
+      "aliases": [],
+      "expect": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 5,
+        "cache_write_1h": 8
+      }
+    },
+    {
+      "id": "claude-opus-5",
+      "source": "anthropic",
+      "upstream": "claude-opus-5",
+      "aliases": [],
+      "expect": {
+        "input": 5,
+        "output": 25,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10
+      }
+    },
+    {
+      "id": "claude-opus-4-8",
+      "source": "anthropic",
+      "upstream": "claude-opus-4-8",
+      "aliases": [],
+      "expect": {
+        "input": 5,
+        "output": 25,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10
+      }
+    },
+    {
+      "id": "claude-opus-4-7",
+      "source": "anthropic",
+      "upstream": "claude-opus-4-7",
+      "aliases": [
+        "claude-opus-4-7-20260416"
+      ],
+      "expect": {
+        "input": 5,
+        "output": 25,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10
+      }
+    },
+    {
+      "id": "claude-opus-4-6",
+      "source": "anthropic",
+      "upstream": "claude-opus-4-6",
+      "aliases": [
+        "claude-opus-4-6-20260205"
+      ],
+      "expect": {
+        "input": 5,
+        "output": 25,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10
+      }
+    },
+    {
+      "id": "claude-opus-4-5",
+      "source": "anthropic",
+      "upstream": "claude-opus-4-5",
+      "aliases": [
+        "claude-opus-4-5-20251101"
+      ],
+      "expect": {
+        "input": 5,
+        "output": 25,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
+        "cache_write_1h": 10
+      }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "source": "anthropic",
+      "upstream": "claude-sonnet-5-5",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "cache_write_1h": 4
+      }
+    },
+    {
+      "id": "claude-sonnet-5",
+      "source": "anthropic",
+      "upstream": "claude-sonnet-5",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.2,
+        "cache_write": 2.5,
+        "cache_write_1h": 4
+      }
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "source": "anthropic",
+      "upstream": "claude-sonnet-4-6",
+      "aliases": [],
+      "expect": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "cache_write_1h": 6
+      }
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "source": "anthropic",
+      "upstream": "claude-sonnet-4-5",
+      "aliases": [
+        "claude-sonnet-4-5-20250929"
+      ],
+      "expect": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.3,
+        "cache_write": 3.75,
+        "cache_write_1h": 6
+      },
+      "long_context": {
+        "above_input_tokens": 200000,
+        "rates": null
+      }
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "source": "anthropic",
+      "upstream": "claude-haiku-5-5",
+      "aliases": [],
+      "expect": {
+        "input": 0.1,
+        "output": 0.5,
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "cache_write_1h": 0.2
+      },
+      "long_context": {
+        "above_input_tokens": 100000,
+        "upstream_suffix": "_above_100k_tokens",
+        "expect": {
+          "input": 0.5,
+          "output": 2.5,
+          "cache_read": 0.05,
+          "cache_write": 0.625,
+          "cache_write_1h": 1
+        }
+      }
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "source": "anthropic",
+      "upstream": "claude-haiku-4-5",
+      "aliases": [
+        "claude-haiku-4-5-20251001"
+      ],
+      "expect": {
+        "input": 1,
+        "output": 5,
+        "cache_read": 0.1,
+        "cache_write": 1.25,
+        "cache_write_1h": 2
+      }
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "source": "openai",
+      "upstream": "gpt-6.2-astra",
+      "aliases": [],
+      "expect": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 16,
+          "output": 60,
+          "cache_read": 0.8,
+          "cache_write": 20
+        }
+      }
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "source": "openai",
+      "upstream": "gpt-6.2-sol",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write": 2.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 4,
+          "output": 15,
+          "cache_read": 0.2,
+          "cache_write": 5
+        }
+      }
+    },
+    {
+      "id": "gpt-6-astra",
+      "source": "openai",
+      "upstream": "gpt-6-astra",
+      "aliases": [],
+      "expect": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 1,
+        "cache_write": 12.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 20,
+          "output": 75,
+          "cache_read": 2,
+          "cache_write": 25
+        }
+      }
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "source": "openai",
+      "upstream": "gpt-6.1-sol",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write": 2.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 4,
+          "output": 15,
+          "cache_read": 0.2,
+          "cache_write": 5
+        }
+      }
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "source": "openai",
+      "upstream": "gpt-6.1-terra",
+      "aliases": [],
+      "expect": {
+        "input": 1,
+        "output": 5,
+        "cache_read": 0.05,
+        "cache_write": 1.25
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 2,
+          "output": 7.5,
+          "cache_read": 0.1,
+          "cache_write": 2.5
+        }
+      }
+    },
+    {
+      "id": "gpt-6-luna",
+      "source": "openai",
+      "upstream": "gpt-6-luna",
+      "aliases": [],
+      "expect": {
+        "input": 0.1,
+        "output": 0.5,
+        "cache_read": 0.01,
+        "cache_write": 0.125
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 0.2,
+          "output": 0.75,
+          "cache_read": 0.02,
+          "cache_write": 0.25
+        }
+      }
+    },
+    {
+      "id": "gpt-6-sol",
+      "source": "openai",
+      "upstream": "gpt-6-sol",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.2,
+        "cache_write": 2.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 4,
+          "output": 15,
+          "cache_read": 0.4,
+          "cache_write": 5
+        }
+      }
+    },
+    {
+      "id": "gpt-5.6-sol",
+      "source": "openai",
+      "upstream": "gpt-5.6-sol",
+      "aliases": [],
+      "expect": {
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5,
+        "cache_write": 6.25
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 10,
+          "output": 45,
+          "cache_read": 1,
+          "cache_write": 12.5
+        }
+      }
+    },
+    {
+      "id": "gpt-5.6-terra",
+      "source": "openai",
+      "upstream": "gpt-5.6-terra",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 12,
+        "cache_read": 0.2,
+        "cache_write": 2.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 4,
+          "output": 18,
+          "cache_read": 0.4,
+          "cache_write": 5
+        }
+      }
+    },
+    {
+      "id": "gpt-5.6-luna",
+      "source": "openai",
+      "upstream": "gpt-5.6-luna",
+      "aliases": [],
+      "expect": {
+        "input": 0.2,
+        "output": 1.2,
+        "cache_read": 0.02,
+        "cache_write": 0.25
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 0.4,
+          "output": 1.8,
+          "cache_read": 0.04,
+          "cache_write": 0.5
+        }
+      }
+    },
+    {
+      "id": "gpt-5.5",
+      "source": "openai",
+      "upstream": "gpt-5.5",
+      "aliases": [
+        "gpt-5.5-2026-04-23"
+      ],
+      "expect": {
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 10,
+          "output": 45,
+          "cache_read": 1
+        }
+      }
+    },
+    {
+      "id": "gpt-5.5-pro",
+      "source": "openai",
+      "upstream": "gpt-5.5-pro",
+      "aliases": [
+        "gpt-5.5-pro-2026-04-23"
+      ],
+      "expect": {
+        "input": 30,
+        "output": 180
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 60,
+          "output": 270
+        }
+      }
+    },
+    {
+      "id": "gpt-5.4",
+      "source": "openai",
+      "upstream": "gpt-5.4",
+      "aliases": [
+        "gpt-5.4-2026-03-05"
+      ],
+      "expect": {
+        "input": 2.5,
+        "output": 15,
+        "cache_read": 0.25
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 5,
+          "output": 22.5,
+          "cache_read": 0.5
+        }
+      }
+    },
+    {
+      "id": "gpt-5.4-pro",
+      "source": "openai",
+      "upstream": "gpt-5.4-pro",
+      "aliases": [
+        "gpt-5.4-pro-2026-03-05"
+      ],
+      "expect": {
+        "input": 30,
+        "output": 180
+      },
+      "long_context": {
+        "above_input_tokens": 272000,
+        "upstream_suffix": "_above_272k_tokens",
+        "expect": {
+          "input": 60,
+          "output": 270
+        }
+      }
+    },
+    {
+      "id": "gpt-5.4-mini",
+      "source": "openai",
+      "upstream": "gpt-5.4-mini",
+      "aliases": [
+        "gpt-5.4-mini-2026-03-17"
+      ],
+      "expect": {
+        "input": 0.75,
+        "output": 4.5,
+        "cache_read": 0.075
+      }
+    },
+    {
+      "id": "gpt-5.4-nano",
+      "source": "openai",
+      "upstream": "gpt-5.4-nano",
+      "aliases": [
+        "gpt-5.4-nano-2026-03-17"
+      ],
+      "expect": {
+        "input": 0.2,
+        "output": 1.25,
+        "cache_read": 0.02
+      }
+    },
+    {
+      "id": "gpt-5.3-codex",
+      "source": "openai",
+      "upstream": "gpt-5.3-codex",
+      "aliases": [],
+      "expect": {
+        "input": 1.75,
+        "output": 14,
+        "cache_read": 0.175
+      }
+    },
+    {
+      "id": "gpt-5.2",
+      "source": "openai",
+      "upstream": "gpt-5.2",
+      "aliases": [
+        "gpt-5.2-2025-12-11"
+      ],
+      "expect": {
+        "input": 1.75,
+        "output": 14,
+        "cache_read": 0.175
+      }
+    },
+    {
+      "id": "gpt-5.2-pro",
+      "source": "openai",
+      "upstream": "gpt-5.2-pro",
+      "aliases": [
+        "gpt-5.2-pro-2025-12-11"
+      ],
+      "expect": {
+        "input": 21,
+        "output": 168
+      }
+    },
+    {
+      "id": "gpt-5.1",
+      "source": "openai",
+      "upstream": "gpt-5.1",
+      "aliases": [
+        "gpt-5.1-2025-11-13"
+      ],
+      "expect": {
+        "input": 1.25,
+        "output": 10,
+        "cache_read": 0.125
+      }
+    },
+    {
+      "id": "gpt-5",
+      "source": "openai",
+      "upstream": "gpt-5",
+      "aliases": [
+        "gpt-5-2025-08-07"
+      ],
+      "expect": {
+        "input": 1.25,
+        "output": 10,
+        "cache_read": 0.125
+      }
+    },
+    {
+      "id": "gpt-5-mini",
+      "source": "openai",
+      "upstream": "gpt-5-mini",
+      "aliases": [
+        "gpt-5-mini-2025-08-07"
+      ],
+      "expect": {
+        "input": 0.25,
+        "output": 2,
+        "cache_read": 0.025
+      }
+    },
+    {
+      "id": "gpt-5-nano",
+      "source": "openai",
+      "upstream": "gpt-5-nano",
+      "aliases": [
+        "gpt-5-nano-2025-08-07"
+      ],
+      "expect": {
+        "input": 0.05,
+        "output": 0.4,
+        "cache_read": 0.005
+      }
+    },
+    {
+      "id": "gpt-5-pro",
+      "source": "openai",
+      "upstream": "gpt-5-pro",
+      "aliases": [
+        "gpt-5-pro-2025-10-06"
+      ],
+      "expect": {
+        "input": 15,
+        "output": 120
+      }
+    },
+    {
+      "id": "gpt-4.1",
+      "source": "openai",
+      "upstream": "gpt-4.1",
+      "aliases": [
+        "gpt-4.1-2025-04-14"
+      ],
+      "expect": {
+        "input": 2,
+        "output": 8,
+        "cache_read": 0.5
+      }
+    },
+    {
+      "id": "gpt-4.1-mini",
+      "source": "openai",
+      "upstream": "gpt-4.1-mini",
+      "aliases": [
+        "gpt-4.1-mini-2025-04-14"
+      ],
+      "expect": {
+        "input": 0.4,
+        "output": 1.6,
+        "cache_read": 0.1
+      }
+    },
+    {
+      "id": "gpt-4o",
+      "source": "openai",
+      "upstream": "gpt-4o",
+      "aliases": [
+        "gpt-4o-2024-08-06",
+        "gpt-4o-2024-11-20"
+      ],
+      "expect": {
+        "input": 2.5,
+        "output": 10,
+        "cache_read": 1.25
+      }
+    },
+    {
+      "id": "gpt-4o-mini",
+      "source": "openai",
+      "upstream": "gpt-4o-mini",
+      "aliases": [
+        "gpt-4o-mini-2024-07-18"
+      ],
+      "expect": {
+        "input": 0.15,
+        "output": 0.6,
+        "cache_read": 0.075
+      }
+    },
+    {
+      "id": "o3",
+      "source": "openai",
+      "upstream": "o3",
+      "aliases": [
+        "o3-2025-04-16"
+      ],
+      "expect": {
+        "input": 2,
+        "output": 8,
+        "cache_read": 0.5
+      }
+    },
+    {
+      "id": "o3-pro",
+      "source": "openai",
+      "upstream": "o3-pro",
+      "aliases": [
+        "o3-pro-2025-06-10"
+      ],
+      "expect": {
+        "input": 20,
+        "output": 80
+      }
+    },
+    {
+      "id": "gemini-4-carbon",
+      "source": "google",
+      "upstream": "gemini/gemini-4-carbon",
+      "aliases": [],
+      "expect": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2
+      }
+    },
+    {
+      "id": "gemini-4-neon",
+      "source": "google",
+      "upstream": "gemini/gemini-4-neon",
+      "aliases": [],
+      "expect": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.15
+      }
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "source": "google",
+      "upstream": "gemini/gemini-4-hydrogen",
+      "aliases": [],
+      "expect": {
+        "input": 1.5,
+        "output": 7.5,
+        "cache_read": 0.075
+      }
+    },
+    {
+      "id": "gemini-4-argon",
+      "source": "google",
+      "upstream": "gemini/gemini-4-argon",
+      "aliases": [],
+      "expect": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2
+      }
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "source": "google",
+      "upstream": "gemini/gemini-3.5-flash-lite",
+      "aliases": [],
+      "expect": {
+        "input": 0.3,
+        "output": 2.5,
+        "cache_read": 0.03
+      }
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "source": "google",
+      "upstream": "gemini/gemini-3.1-flash-lite",
+      "aliases": [],
+      "expect": {
+        "input": 0.25,
+        "output": 1.5,
+        "cache_read": 0.025
+      }
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "source": "google",
+      "upstream": "gemini/gemini-3.1-pro-preview",
+      "aliases": [],
+      "expect": {
+        "input": 2,
+        "output": 12,
+        "cache_read": 0.2
+      },
+      "long_context": {
+        "above_input_tokens": 200000,
+        "upstream_suffix": "_above_200k_tokens",
+        "expect": {
+          "input": 4,
+          "output": 18,
+          "cache_read": 0.4
+        }
+      }
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "source": "google",
+      "upstream": "gemini/gemini-3-flash-preview",
+      "aliases": [],
+      "expect": {
+        "input": 0.5,
+        "output": 3,
+        "cache_read": 0.05
+      }
+    }
+  ]
+}

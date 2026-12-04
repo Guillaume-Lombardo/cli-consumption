@@ -129,6 +129,19 @@ therefore appear in the actual `written` or `skipped` totals. The database resul
 independent of the boundary even though physical ingestion-run counts necessarily
 are not.
 
+### Reuse unchanged local files
+
+`collect` against a local SQLite file can reuse fragments for Amp, Codex (plain or
+Zstandard), Continue, Pi, and standalone Claude Code sessions. Claude Code parent
+and agent transcripts that participate in replay filtering still use the parser.
+The cache works with normal and batched collection. PostgreSQL collection uses
+the normal parser so cache state stays local.
+
+Collect with `--full` to bypass cache reads and writes. Add `--cache-stats` to
+print the reused file count to standard error alongside the human or JSON summary.
+Removing a transcript never
+deletes its saved usage. Applying retention discards all disposable cache entries.
+
 ## Transfer signed offline snapshots
 
 Install the `snapshots` extra on both machines. Generate an Ed25519 PEM key pair with

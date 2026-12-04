@@ -75,6 +75,13 @@ arrives with snapshot schema 3, so the collector must migrate and advertise that
 schema before clients upgrade. Schema-1 and schema-2 clients remain accepted and store
 null keys.
 
+Revision `0011` adds `file_parse_cache`, a disposable internal table with no foreign
+keys to normalized usage. The local SQLite collector stores only bounded normalized
+fragments and salted fingerprints. PostgreSQL receives the same schema revision.
+An exact unversioned `0010` layout is adopted before upgrading. Downgrading to
+`0010` drops cache entries and preserves all normalized usage. Mixed-version writers
+remain unsupported.
+
 Schema inspection, adoption, and migration are serialized for concurrent processes of
 the same application version in one outer transaction. SQLite waits at most 15 seconds
 for `BEGIN IMMEDIATE`, then holds that transaction across the decision and migration.

@@ -111,6 +111,9 @@ and line safety limits remain enforced: in batches, only the conversation holdin
 oversized file is skipped and counted. Pass `--no-incremental` to fail instead, or
 `--incremental` to force batches.
 
+When collecting into a local SQLite file, unchanged eligible transcripts reuse
+normalized metadata from the file cache. Use `collect --full` to force parsing.
+
 Local collection honors supported provider directory overrides, such as `CODEX_HOME`
 and `CLAUDE_CONFIG_DIR`. Use `--source [LABEL=]PATH` for trusted offline copies and repeated
 `--project NAME=PATH_PREFIX` mappings for stable project labels. See the

@@ -23,6 +23,11 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
 - Content hashes and event counts used only for deduplication
+- Disposable local SQLite file-cache fragments contain the existing minimized
+  snapshot record fields and malformed counts, plus salted hashes of file
+  identity, content, and collection parameters. They contain no raw provider
+  paths or events and are excluded from CSV, dashboards, snapshot files,
+  database-to-snapshot extraction, API responses, and network transfers.
 - One SHA-256 digest per model call of the provider name and either the response and
   request identifiers and call position (Claude Code) or the turn identifier and
   cumulative usage counters (Codex), used only to count a replicated response once;

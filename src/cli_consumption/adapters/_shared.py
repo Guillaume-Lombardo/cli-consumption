@@ -429,6 +429,18 @@ def _open_provider_file(path: Path) -> Any:
     return os.fdopen(_open_provider_descriptor(path), "rb")
 
 
+def provider_file_stamp(path: Path) -> tuple[int, int, int, int, int]:
+    metadata = path.stat(follow_symlinks=False)
+    _require_regular_file(metadata)
+    return (
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
+    )
+
+
 @dataclass(slots=True)
 class _HeldSQLiteFile:
     path: Path

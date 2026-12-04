@@ -23,6 +23,7 @@ from cli_consumption.adapters._shared import (
     MAX_BIGINT as MAX_BIGINT,
 )
 from cli_consumption.adapters._shared import (
+    MAX_PROVIDER_JSONL_BYTES,
     ProviderDataLimitError,
     ProviderFileTypeError,
     ProviderInputBudget,
@@ -41,6 +42,10 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.copy_rank import snapshot_copy_rank
+from cli_consumption.file_parse_cache import (
+    ACTIVE_FILE_CACHE,
+    ACTIVE_NORMALIZATION_VERSION,
+)
 from cli_consumption.models import Snapshot, empty_tokens
 
 
@@ -147,6 +152,8 @@ class ClaudeAdapter:
         parents = {item.parent for item in agents if item.parent is not None}
         has_legacy_agents = any(item.parent is None for item in agents)
         parent_messages: dict[str, set[str]] = {}
+        cache = ACTIVE_FILE_CACHE.get() if not has_legacy_agents else None
+        version = ACTIVE_NORMALIZATION_VERSION.get()
 
         def could_win(key: str, event_count: int) -> bool:
             nonlocal duplicates
@@ -176,20 +183,61 @@ class ClaudeAdapter:
             return True
 
         for item in sessions:
+            before = budget.file_bytes
+            probe = None
             try:
-                events, content_hash, session_id, invalid = _load_events(
-                    item.path, budget
-                )
+                hit = None
+                if cache is not None:
+                    probe = cache.probe(
+                        self.name, version, item.machine, item.path, mappings
+                    )
+                    hit = cache.lookup(
+                        probe,
+                        item.path,
+                        budget,
+                        MAX_PROVIDER_JSONL_BYTES,
+                        # Parent replays need response IDs which are deliberately
+                        # absent from cached fragments.
+                        accept=lambda fragment: (
+                            fragment.conversations[0]["external_id"] not in parents
+                        ),
+                    )
+                if hit is None:
+                    events, content_hash, session_id, invalid = _load_events(
+                        item.path, budget
+                    )
+                    rank = (len(events), content_hash)
+                else:
+                    events = []
+                    record = hit.snapshot.conversations[0]
+                    session_id = record["external_id"]
+                    rank = (record["event_count"], record["content_hash"])
+                    invalid = hit.read_malformed
             except ProviderFileTypeError:
                 malformed += 1
                 continue
             malformed += invalid
-            rank = (len(events), content_hash)
             if not could_win(session_id, rank[0]):
                 del events
                 continue
-            records = Snapshot(provider=self.name)
-            self._read(records, item.machine, events, rank, session_id, mappings)
+            if hit is not None:
+                records = hit.snapshot
+            else:
+                records = Snapshot(provider=self.name)
+                self._read(records, item.machine, events, rank, session_id, mappings)
+                if (
+                    cache is not None
+                    and probe is not None
+                    and session_id not in parents
+                ):
+                    cache.remember(
+                        probe,
+                        item.path,
+                        rank[1],
+                        budget.file_bytes - before,
+                        records,
+                        read_malformed=invalid,
+                    )
             if not choose(session_id, records):
                 del events
                 continue

@@ -8,6 +8,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Reuse unchanged eligible provider-file parses during local SQLite collection.
+  `collect --full` forces a fresh parse.
 - `report daily|weekly|monthly|session` prints token usage tables from the database
   without collecting. It supports `--since`, `--until`, `--timezone`, repeated
   `--provider`, `--project`, `--machine`, and `--model` filters, `--by

@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 if sys.version_info >= (3, 14):
@@ -34,10 +34,16 @@ class InvalidCompressedRollout(ValueError):
 
 
 class _RolloutReader(io.RawIOBase):
-    def __init__(self, source: io.BufferedReader, budget: ProviderInputBudget) -> None:
+    def __init__(
+        self,
+        source: io.BufferedReader,
+        budget: ProviderInputBudget,
+        observe_raw: Callable[[bytes], None] | None = None,
+    ) -> None:
         super().__init__()
         self._source = source
         self._budget = budget
+        self._observe_raw = observe_raw
         self._compressed = 0
         self._decoded = 0
         self._source_size = os.fstat(source.fileno()).st_size
@@ -59,6 +65,8 @@ class _RolloutReader(io.RawIOBase):
             raise ProviderDataLimitError("provider_file_too_large")
         self._budget.file_data(len(data))
         self._compressed += len(data)
+        if self._observe_raw is not None:
+            self._observe_raw(data)
         return data
 
     def readinto(self, buffer, /) -> int:
@@ -103,11 +111,17 @@ class _RolloutReader(io.RawIOBase):
         return 0
 
 
-def iter_rollout_zstd_lines(path: Path, budget: ProviderInputBudget) -> Iterator[bytes]:
+def iter_rollout_zstd_lines(
+    path: Path,
+    budget: ProviderInputBudget,
+    observe_raw: Callable[[bytes], None] | None = None,
+) -> Iterator[bytes]:
     try:
         with (
             _open_provider_file(path) as source,
-            io.BufferedReader(_RolloutReader(source, budget), _CHUNK_BYTES) as stream,
+            io.BufferedReader(
+                _RolloutReader(source, budget, observe_raw), _CHUNK_BYTES
+            ) as stream,
         ):
             # The decoder accounts for output even when readline never yields it,
             # such as when a partially decoded line ends in a truncated frame.

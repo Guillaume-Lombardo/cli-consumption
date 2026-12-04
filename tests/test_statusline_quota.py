@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
-import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime, timedelta
@@ -17,7 +16,7 @@ from test_snapshot_extraction import _snapshot
 from test_statusline import _command, _environment, _stdin
 from typer.testing import CliRunner
 
-from cli_consumption import statusline
+from cli_consumption import statusline, statusline_quota
 from cli_consumption.block_report import aggregate_blocks, render_blocks
 from cli_consumption.cli import app
 from cli_consumption.reporting import ReportFilters
@@ -289,7 +288,7 @@ def test_purge_and_insert_rollback_together(tmp_path: Path) -> None:
 
 
 def test_parallel_processes_deduplicate_and_busy_writer_keeps_output(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
 
@@ -327,12 +326,29 @@ def test_parallel_processes_deduplicate_and_busy_writer_keeps_output(
         assert all("5h 42%" in output for output in pool.map(invoke, range(16)))
     assert [row[1] for row in _rows(path)] == ["5h", "7d"]
 
+    connect = sqlite3.connect
+    busy_timeouts = []
+
+    class ObservedConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "BEGIN IMMEDIATE":
+                busy_timeouts.append(
+                    super().execute("PRAGMA busy_timeout").fetchone()[0]
+                )
+            return super().execute(sql, parameters)
+
+    def observe_write_connection(database, *args, **kwargs):
+        if str(database).endswith("mode=rw"):
+            return connect(database, *args, **kwargs, factory=ObservedConnection)
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(statusline_quota, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(sqlite3, "connect", observe_write_connection)
     later = now + timedelta(minutes=1)
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
-        started = time.monotonic()
         assert "5h 42%" in _output(path, later, data)
-        assert time.monotonic() - started < 0.1
+    assert busy_timeouts == [0]
     assert len(_rows(path)) == 2
 
 
@@ -426,8 +442,6 @@ def test_migration_constraints_reporting_and_maintenance(
 def test_elapsed_write_budget_discards_sample(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay: str
 ) -> None:
-    from cli_consumption import statusline_quota
-
     path = tmp_path / "quota.sqlite"
     initialize_database(create_database_engine(path))
     now = datetime.now(UTC)

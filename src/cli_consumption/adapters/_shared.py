@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from io import BufferedReader
 from pathlib import Path
 from typing import IO, Any
 
@@ -48,7 +49,10 @@ class ProviderFileTypeError(ProviderDataLimitError):
 class ProviderInputBudget:
     """Bound untrusted discovery and SQLite work across one collection."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_read_bytes: int | None = None) -> None:
+        self._max_read_bytes = (
+            MAX_PROVIDER_READ_BYTES if max_read_bytes is None else max_read_bytes
+        )
         self.candidates = 0
         self.file_bytes = 0
         self.sqlite_file_bytes = 0
@@ -73,11 +77,11 @@ class ProviderInputBudget:
 
     def file_data(self, size: int) -> None:
         self.file_bytes += size
-        if self.file_bytes > MAX_PROVIDER_READ_BYTES:
+        if self.file_bytes > self._max_read_bytes:
             raise ProviderDataLimitError("provider_read_limit_exceeded")
 
     def remaining_file_bytes(self) -> int:
-        return max(0, MAX_PROVIDER_READ_BYTES - self.file_bytes)
+        return max(0, self._max_read_bytes - self.file_bytes)
 
     def sqlite_files(self, size: int) -> None:
         self.sqlite_file_bytes += size
@@ -285,14 +289,33 @@ def read_bounded_bytes(
     path: Path,
     budget: ProviderInputBudget | None = None,
     maximum: int = MAX_PROVIDER_JSON_BYTES,
+    *,
+    read_ahead: bool = True,
 ) -> bytes:
     active_budget = budget or ProviderInputBudget()
+    size = min(maximum, active_budget.remaining_file_bytes()) + 1
     with _open_provider_file(path) as handle:
-        payload = handle.read(min(maximum, active_budget.remaining_file_bytes()) + 1)
-    active_budget.file_data(len(payload))
+        if read_ahead:
+            payload = handle.read(size)
+            active_budget.file_data(len(payload))
+        else:
+            payload = b"".join(_read_prefix(handle, size, active_budget))
     if len(payload) > maximum:
         raise ProviderDataLimitError("provider_file_too_large")
     return payload
+
+
+def _read_prefix(
+    handle: BufferedReader, remaining: int, budget: ProviderInputBudget
+) -> Iterator[bytes]:
+    # read1 bounds each underlying read, including the final partial block.
+    while remaining > 0:
+        block = handle.read1(min(remaining, 64 * 1024))
+        if not block:
+            break
+        budget.file_data(len(block))
+        yield block
+        remaining -= len(block)
 
 
 def iter_bounded_prefix_bytes(
@@ -305,14 +328,7 @@ def iter_bounded_prefix_bytes(
     if size > budget.remaining_file_bytes():
         raise ProviderDataLimitError("provider_read_limit_exceeded")
     with _open_provider_file(path) as handle:
-        remaining = size
-        while remaining > 0:
-            block = handle.read1(min(remaining, 64 * 1024))
-            if not block:
-                break
-            budget.file_data(len(block))
-            remaining -= len(block)
-            yield block
+        yield from _read_prefix(handle, size, budget)
 
 
 def iter_bounded_jsonl_bytes(

@@ -8,6 +8,12 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Collect OpenHands Agent Canvas conversations from the local agent server
+  store (`~/.openhands/agent-canvas/conversations/` or `OH_CONVERSATIONS_PATH`).
+  Usage copied into a fork counts once in reports, even after the source is
+  deleted or collected in another batch. Fork usage without a per-call response
+  ID, and all usage in ACP forks, is excluded.
+
 - Declare which usage insight signals each adapter can report. The dashboard and
   `report insights` can show zero measured events for a supported signal even
   when it has never appeared in storage. Unsupported signals remain unavailable.

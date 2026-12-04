@@ -70,7 +70,10 @@ def test_qualification_age_boundary_is_deterministic() -> None:
     assert qualification_problems(as_of=date(2027, 3, 3)) == ()
     problems = qualification_problems(as_of=date(2027, 3, 4))
     assert {problem.provider for problem in problems} == {
-        spec.name for spec in ADAPTER_SPECS
+        spec.name
+        for spec in ADAPTER_SPECS
+        if spec.qualification is not None
+        and spec.qualification.qualified_on == "2026-12-03"
     }
     assert {problem.reason for problem in problems} == {
         "qualification is 91 days old (maximum 90)"

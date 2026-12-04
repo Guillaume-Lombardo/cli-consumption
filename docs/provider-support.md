@@ -30,12 +30,12 @@ It does not mean that token counters are equivalent to invoices.
 
 `--provider all` detects every supported provider from its expected data directory and
 ingests each metadata-only snapshot independently. With no explicit source it checks
-local stores using the directory precedence below. Repeated `--source` paths are
-filtered by detected format.
+local stores using the directory precedence below. With repeated `--source` paths,
+only those directories are checked against provider store layouts.
 
 Provider metadata is maintained in one registry: canonical name, aliases, adapter,
 default home, detection markers, support state, and token semantics. `providers --json`
-uses that same registry to check default local stores and emits deterministic schema-v2
+uses that same registry to check default local stores and emits deterministic
 JSON. Only implemented, supported adapters appear in command output; planned adapters
 do not. Token semantics are one of `additive`, `conversation-aggregate`,
 `context-snapshot`, or `unavailable`; a missing counter is never presented as a measured
@@ -667,8 +667,13 @@ data.
 
 ## Pi
 
-Pi reads session JSONL files under `~/.pi/agent/sessions/` (or copied agent
-directories). It extracts user turns, assistant and compaction model calls, provider
+Pi discovers workspace journals at `sessions/--<encoded-cwd>--/*.jsonl` inside
+`~/.pi/agent/`, `PI_CODING_AGENT_DIR`, or a copied agent directory. Keep that layout
+when copying a store. For a custom session directory, `PI_CODING_AGENT_SESSION_DIR`
+selects its top-level JSONL files. The workspace layout follows
+[Pi's session manager](https://github.com/earendil-works/pi/blob/867444aa64f64a5dd69efe74a620530fa5fd37ea/packages/coding-agent/src/core/session-manager.ts#L549-L564).
+
+Pi extracts user turns, assistant and compaction model calls, provider
 and model identifiers, token usage, tool names, thinking-level changes, and compaction
 timestamps while discarding prompts, responses, thinking, tool arguments/results,
 commands/output, summaries, errors, costs, paths, extension data, and arbitrary

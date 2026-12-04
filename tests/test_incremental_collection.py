@@ -879,11 +879,10 @@ def test_automatic_switch_batches_only_the_overflowing_provider(
         "codex",
         "continue",
         "claude",
-        "pi",
     ]
     assert outcomes["claude"] == (True, 2, 3)
     assert outcomes["codex"] == (False, 1, 1)
-    assert not outcomes["continue"][0] and not outcomes["pi"][0]
+    assert not outcomes["continue"][0]
     assert "Ingestion codex: 1 written, 0 unchanged" in human.stdout
     assert "Incremental ingestion claude: 2 batches" in human.stdout
 

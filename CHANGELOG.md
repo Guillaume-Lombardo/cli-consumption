@@ -31,6 +31,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Discover Pi journals in Pi's workspace directories so Codex rollouts and
+  unrelated session directories no longer generate Pi malformed-record warnings.
+
 - Copilot CLI collection restores linked journal archives under one session ID
   and excludes replayed activity from usage totals.
 - Count OpenCode title and generate usage recorded in SQLite events. Discover

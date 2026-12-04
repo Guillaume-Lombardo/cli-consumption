@@ -382,6 +382,48 @@ def providers(
 
 
 @app.command()
+def retry_links(
+    source: Annotated[
+        list[Path],
+        typer.Option("--source", help="Copilot CLI home. Repeat to scan copies."),
+    ],
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit aggregate observations and coverage.")
+    ] = False,
+) -> None:
+    """Inspect explicit retry links in qualified local journals without storing them."""
+    from cli_consumption.adapters.copilot import CopilotAdapter
+
+    try:
+        report = CopilotAdapter().inspect_retry_links(source)
+    except ProviderDataLimitError:
+        error = "provider_limit_exceeded"
+    except (OSError, ValueError):
+        error = "provider_source_unavailable"
+    else:
+        if json_output:
+            typer.echo(json.dumps(report, sort_keys=True, separators=(",", ":")))
+        else:
+            typer.echo("Technical retry observations")
+            for label, key in (
+                ("Linked user-turn retries", "linked_user_turn_retries"),
+                ("Linked tool-call retries", "linked_tool_call_retries"),
+                ("Journals with a supported prefix", "journals_with_supported_prefix"),
+                ("Journals unavailable", "unavailable_journals"),
+                (
+                    "Owner-scoped recovery episodes observed",
+                    "observed_recovery_episodes",
+                ),
+                ("Recovery episodes unresolved", "unresolved_recovery_episodes"),
+            ):
+                value = report[key]
+                typer.echo(f"{label}  {value if value is not None else 'n/d'}")
+        return
+    typer.echo(json.dumps({"error": error}) if json_output else error, err=True)
+    raise typer.Exit(2)
+
+
+@app.command()
 def collect(
     source: Annotated[
         list[str] | None,

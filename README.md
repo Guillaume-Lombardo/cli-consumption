@@ -187,6 +187,7 @@ for ingestion, idempotency, migrations, report limits, and collector behavior.
 | `budget check` | Check local token and estimated cost budgets. |
 | `export` | Write the HTML dashboard and optional CSV tables. |
 | `providers` | List provider names and compatibility status. |
+| `retry-links` | Inspect aggregate retry evidence in qualified local Copilot CLI journals. |
 | `retention` | Preview or apply deletion outside a retention window. |
 
 Run `uv run cli-consumption COMMAND --help` for every option. The

@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
@@ -13,6 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from cli_consumption import models
+from cli_consumption.adapters._copilot_retry import (
+    RetryCoverage,
+    observed_retry_episodes,
+    retry_event_metadata,
+    retry_resume_boundary,
+    summarize_retry_links,
+)
 from cli_consumption.adapters._incremental import (
     INCREMENTAL_CANDIDATES_PER_BATCH,
     bounded_sorted_paths,
@@ -99,6 +107,60 @@ class CopilotAdapter:
     """Read GitHub Copilot CLI session metadata without retaining content."""
 
     name = "copilot"
+
+    def inspect_retry_links(self, homes: list[Path]) -> dict[str, int | None]:
+        """Return aggregate coverage from original, unsplit local journals."""
+        budget = ProviderInputBudget()
+        selected: dict[str, RetryCoverage | None] = {}
+        observed: dict[str, set[str]] = defaultdict(set)
+        unknown = 0
+        for home in homes:
+            for path in _session_heads(home, budget.sorted_paths):
+                try:
+                    with hold_provider_subdirectory(path.parent) as directory_fd:
+                        journal = _read_journal(
+                            path, budget, directory_fd, audit_only=True
+                        )
+                except (OSError, ProviderFileDisappearedError, ProviderFileTypeError):
+                    unknown += 1
+                    continue
+                session_id = journal.session_id
+                if session_id is None:
+                    unknown += 1
+                    continue
+                observed[session_id].update(
+                    observed_retry_episodes(journal.events, session_id)
+                )
+                result = (
+                    summarize_retry_links(journal.events, session_id)
+                    if path.name == _ACTIVE_JOURNAL and journal.malformed == 0
+                    else None
+                )
+                if session_id in selected and selected[session_id] != result:
+                    selected[session_id] = None
+                else:
+                    selected[session_id] = result
+
+        measured = [result for result in selected.values() if result is not None]
+        episodes = sum(result.episodes for result in measured)
+        episode_journals = Counter(
+            episode
+            for episodes_for_session in observed.values()
+            for episode in episodes_for_session
+        )
+        linked = sum(
+            episode_journals[episode] == 1
+            for result in measured
+            for episode, _, _ in result.links
+        )
+        return {
+            "linked_user_turn_retries": None,
+            "linked_tool_call_retries": linked or None,
+            "journals_with_supported_prefix": len(measured),
+            "unavailable_journals": len(selected) + unknown - len(measured),
+            "observed_recovery_episodes": episodes,
+            "unresolved_recovery_episodes": episodes - linked,
+        }
 
     def collect(
         self,
@@ -522,30 +584,47 @@ def _read_chain(
 
 
 def _read_journal(
-    path: Path, budget: ProviderInputBudget, directory_fd: int | None
+    path: Path,
+    budget: ProviderInputBudget,
+    directory_fd: int | None,
+    *,
+    audit_only: bool = False,
 ) -> _Journal:
-    digest = hashlib.sha256()
+    digest = None if audit_only else hashlib.sha256()
     events: list[dict[str, Any]] = []
     session_id = linked_id = checkpoint_id = previous_file = None
     ambiguous_link = False
     malformed = 0
     for line in iter_bounded_jsonl_bytes(path, budget, directory_fd=directory_fd):
-        digest.update(line)
+        if digest is not None:
+            digest.update(line)
         if not line.strip():
             continue
         try:
-            event = json.loads(line)
+            event = json.loads(
+                line, object_pairs_hook=_unique_keys if audit_only else None
+            )
         except (ValueError, RecursionError):
             malformed += 1
             continue
         if not isinstance(event, dict):
             malformed += 1
             continue
+        if audit_only:
+            event = retry_event_metadata(event)
+            if retry_resume_boundary(event):
+                # Resume does not establish a version for the following records.
+                events.append(event)
+                break
 
         event_type = event.get("type")
         checkpoint = event.get("checkpoint") is True
         data = event.get("data")
         if event_type == "session.journal_link":
+            if audit_only:
+                # The audit qualifies original, unrotated journals only.
+                malformed += 1
+                continue
             if checkpoint or not _root_event(event):
                 continue
             if not isinstance(data, dict):
@@ -579,6 +658,8 @@ def _read_journal(
             else:
                 session_id = session_id or _label(data.get("sessionId"), 512)
         if not checkpoint:
+            if audit_only and len(events) >= models.MAX_SNAPSHOT_RECORDS:
+                raise ProviderDataLimitError("provider_retry_journal_limit_exceeded")
             events.append(event)
 
     if ambiguous_link or (
@@ -591,8 +672,17 @@ def _read_journal(
         session_id or linked_id or checkpoint_id,
         previous_file,
         malformed,
-        digest.hexdigest(),
+        digest.hexdigest() if digest is not None else "",
     )
+
+
+def _unique_keys(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
 
 
 def _usage(metric: Any) -> dict[str, int] | None:

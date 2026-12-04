@@ -12,6 +12,14 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 
 ## Allowed data
 
+`retry-links` inspects explicitly selected local Copilot journals. Source
+version, event and owner scope, episode, attempt, turn and call identifiers,
+ordinals, relation and terminal state are transient correlation data.
+The command publishes counts and coverage only and
+discards the correlation data after the scan. Normalized snapshots, databases,
+reporting responses, share-safe datasets and exports contain no retry data from
+this command. See the [retry qualification](retry-link-qualification.md#data-boundary).
+
 - Provider, source-machine label, project category, and stable provider IDs
 - Conversation and turn timestamps, status, and durations
 - Model identifiers and token counters emitted by the provider, including the

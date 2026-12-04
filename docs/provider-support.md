@@ -913,6 +913,11 @@ local token events are not billing data.
 
 ## GitHub Copilot CLI
 
+The local `retry-links` command qualifies a limited permission-recovery signal
+in original Copilot CLI 1.0.119 journals. It reports aggregate observations and
+coverage. See [retry link qualification](retry-link-qualification.md#copilot-permission-recovery)
+for the exact evidence and version limits.
+
 **Usage insight signals.** `cache`, `compaction`.
 
 Interrupted-turn coverage is unavailable because the adapter does not normalize

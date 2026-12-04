@@ -181,12 +181,27 @@ stored winner could depend on where a batch boundary falls.
 | `gemini` | yes | One session file. |
 | `pi` | yes | One session file. |
 | `qwen` | yes | One chat file. |
-| `copilot` | yes | One session journal, including its linked archives. |
-| `grok` | no | Duplicate ranking uses the summary `updated_at` before the hash. |
-| `kimi` | no | Legacy duplicate ranking uses file modification time. Kimi Code keeps each session and its agent wires together. |
-| `mistral-vibe` | no | Unified event counts use the saved projection sequence when available. Duplicate ranking uses the session end time before the hash. |
-| `openhands` | no | Duplicate ranking uses the token-usage count before the hash. |
+| `copilot` | yes | One session directory: the active journal and every archive its `session.journal_link` chain reaches. |
+| `grok` | yes | One session directory: `summary.json`, `updates.jsonl`, and `events.jsonl`. |
+| `kimi` | yes | One legacy `wire.jsonl` session directory, or one Kimi Code `session_*` directory with `state.json` and every `agents/*/wire.jsonl`. |
+| `mistral-vibe` | yes | One legacy session directory (`meta.json`, `messages.jsonl`) or one unified session directory (summary, metadata, `CURRENT`, projection, and journal prefix). |
+| `openhands` | yes | One conversation directory: `base_state.json` and every `events/event-*.json`. |
 | `aider`, `amazon-q`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | Outside the per-session-file scope of this mechanism; they keep one bounded snapshot. |
+
+Copilot CLI, Grok Build, Kimi, Mistral Vibe, and OpenHands select duplicate copies
+in memory with the storage rank itself: event count, then the other stored rank
+fields, then the content hash, keeping the earlier copy on an exact tie. Their
+earlier tie-breaks (file path, summary `updated_at`, file modification time,
+session end time, or token-usage count) are gone, so the copy kept does not depend
+on source order, file names, file times, or batch boundaries. Each unit in the
+table above is read whole within one batch: a Copilot `journal_link` chain is
+followed from its head, so an archive is never collected apart from its active
+journal; a Kimi Code session needs `state.json` and all agent wires to derive its
+relationships; and a Grok, Mistral Vibe, or OpenHands session directory holds one
+conversation spread over several files. A file over a per-file limit skips its
+whole unit, never part of it. Kimi Code then selects each agent conversation on
+its own, and its relationship follows the selected child copy (ADR 0011), so a
+batch never replaces the machine's Kimi graph.
 
 Claude Code first reads each transcript only until it finds the session and agent
 identifiers used for duplicate selection, and the whole file only when one is absent.
@@ -806,8 +821,10 @@ The adapter accepts Wire 1.0 through 1.5, checked against [Kimi Code CLI 2.9.0](
 Sessions marked `imported_from_kimi_cli` or `imported_from` are skipped in full,
 including turns created after import. Working directories are used only for explicit
 project mappings. Separate agent conversations retain their own usage, with subagent
-relationships derived from session metadata. When copies overlap, the adapter selects
-the session with the most wire events to keep its agent graph together.
+relationships derived from session metadata. When copies overlap, each agent
+conversation keeps the copy with the greatest storage rank, and its relationship
+comes from that copy's session. Relationships are child-owned as for Claude Code
+([ADR 0011](decisions/0011-child-owned-subagent-relationships.md)).
 
 Each accepted `usage.record` contributes one model call with uncached input, cache
 reads, cache writes, and output. `turn` contributes to the current turn. `session`

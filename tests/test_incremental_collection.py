@@ -13,6 +13,7 @@ from test_claude_adapter import _agent_events, _write_jsonl, transcript
 from test_continue_adapter import session as continue_session
 from test_gemini_adapter import session as gemini_session
 from test_pi_adapter import session as pi_session
+from test_plandex_adapter import _fixture as plandex_fixture
 from test_qwen_adapter import session as qwen_session
 from typer.testing import CliRunner
 
@@ -206,6 +207,10 @@ def test_registry_marks_only_rank_compatible_adapters_incremental() -> None:
         "continue",
         "copilot",
         "gemini",
+        "grok",
+        "kimi",
+        "mistral-vibe",
+        "openhands",
         "pi",
         "qwen",
     }
@@ -885,11 +890,8 @@ def test_automatic_switch_batches_only_the_overflowing_provider(
 def test_non_incremental_provider_keeps_all_or_nothing_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    home = tmp_path / "kimi"
-    for session in ("a", "b"):
-        path = home / "sessions" / "hash" / session / "wire.jsonl"
-        path.parent.mkdir(parents=True)
-        path.write_text('{"type":"metadata","protocol_version":"1"}\n')
+    home = tmp_path / "plandex"
+    plandex_fixture(home)
     monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 1)
 
     result = runner.invoke(
@@ -897,18 +899,18 @@ def test_non_incremental_provider_keeps_all_or_nothing_limit(
         [
             "collect",
             "--provider",
-            "kimi",
+            "plandex",
             "--source",
             f"desktop={home}",
             "--database",
-            str(tmp_path / "kimi.sqlite"),
+            str(tmp_path / "plandex.sqlite"),
             "--json",
         ],
     )
 
     assert result.exit_code == 2
     assert json.loads(result.stdout) == {
-        "error": {"code": "provider_limit_exceeded", "provider": "kimi"},
+        "error": {"code": "provider_limit_exceeded", "provider": "plandex"},
         "ingestions": [],
     }
 

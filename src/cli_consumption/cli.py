@@ -2162,22 +2162,27 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 
 
 def _metrics_client_tokens(
-    specs: list[str], label_pattern: re.Pattern[str]
+    specs: list[str], label_pattern: re.Pattern[str], other_tokens: set[str | None]
 ) -> _MetricsClientTokens:
     """Resolve ``LABEL=ENV_VAR`` specs without echoing values in errors."""
+    pairs = [spec.partition("=") for spec in specs]
+    if any(
+        not separator
+        or label_pattern.fullmatch(label) is None
+        or _ENV_NAME.fullmatch(env_name) is None
+        for label, separator, env_name in pairs
+    ):
+        raise typer.BadParameter(
+            "--metrics-client must be LABEL=ENV_VAR with a lowercase label of "
+            "at most 32 characters and an environment variable name."
+        )
+    # Check before any message quotes a label, which could be a mistyped token.
+    configured = other_tokens | {os.environ.get(name) for *_, name in pairs}
+    if any(label in configured for label, *_ in pairs):
+        raise typer.BadParameter("--metrics-client labels must differ from tokens.")
     tokens: dict[str, str] = {}
     env_names: set[str] = set()
-    for spec in specs:
-        label, separator, env_name = spec.partition("=")
-        if (
-            not separator
-            or label_pattern.fullmatch(label) is None
-            or _ENV_NAME.fullmatch(env_name) is None
-        ):
-            raise typer.BadParameter(
-                "--metrics-client must be LABEL=ENV_VAR with a lowercase label of "
-                "at most 32 characters and an environment variable name."
-            )
+    for label, _, env_name in pairs:
         if label in tokens or env_name in env_names:
             raise typer.BadParameter(
                 f"--metrics-client {label!r} repeats a label or environment variable."
@@ -2286,7 +2291,17 @@ def serve(
     read_token = os.environ.get(read_token_env)
     export_token = os.environ.get(export_token_env)
     layout_token = os.environ.get(layout_token_env) or None
-    metrics_clients = _metrics_client_tokens(metrics_client or [], METRICS_CLIENT_LABEL)
+    metrics_clients = _metrics_client_tokens(
+        metrics_client or [],
+        METRICS_CLIENT_LABEL,
+        {
+            token,
+            read_token,
+            export_token,
+            layout_token,
+            os.environ.get(metrics_token_env),
+        },
+    )
     if metrics_token_env in metrics_clients.env_names:
         # Removing such a client would silently re-enable its token as default.
         raise typer.BadParameter(

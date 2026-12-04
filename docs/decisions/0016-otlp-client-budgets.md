@@ -43,7 +43,8 @@ revoke one exporter without rotating the token for all of them.
   for every client. They are checked before the client's budget.
 - With several clients, each one may hold two of the four concurrent request
   slots. A client over that limit receives 429 `otlp_busy` with
-  `Retry-After: 10`. A single-client deployment keeps all four slots.
+  `Retry-After: 10` before the shared 503 applies. A single-client deployment
+  keeps all four slots and the shared 503.
 - A replay of an existing observation, from any client, succeeds without a
   charge. Deduplication, overlap checks and the first-writer rule are unchanged.
 - Revocation removes the label from the configuration and restarts the
@@ -51,8 +52,9 @@ revoke one exporter without rotating the token for all of them.
 
 ## Consequences
 
-- A compromised token can no longer exhaust the write rate of the other
-  clients. The combined rate grows with the number of clients. The global
+- A compromised token can no longer exhaust the write rate or the request
+  slots of the other clients. Two compromised tokens can still hold all four
+  request slots. The combined rate grows with the number of clients. The global
   storage caps and retention still bound total storage.
 - A token holder can still fill global storage, and can still occupy a series
   that another client would write, as described in ADR 0015. Series and intervals

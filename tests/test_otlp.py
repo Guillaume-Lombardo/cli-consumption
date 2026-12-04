@@ -1241,8 +1241,9 @@ def test_shared_series_cap_wins_over_client_interval_budget(
 
 
 def test_named_metrics_client_requires_a_distinct_token(sqlite: Engine):
-    with pytest.raises(ValueError, match="for metrics client 'build'"):
+    with pytest.raises(ValueError, match="invalid API credential") as raised:
         create_app(sqlite, metrics_clients=cast(Any, {"build": None}))
+    assert "build" not in str(raised.value)
     # A label equal to a configured token would store that token in SQL.
     label_shaped = "synthetic-token-shaped-as-label"
     with pytest.raises(ValueError, match="invalid API credential") as raised:
@@ -1250,6 +1251,11 @@ def test_named_metrics_client_requires_a_distinct_token(sqlite: Engine):
             sqlite, metrics_clients={"laptop": label_shaped, label_shaped: "x" * 32}
         )
     assert label_shaped not in str(raised.value)
+    # The collision is refused before any message quotes the label.
+    for clients in ({label_shaped: ""}, {label_shaped: cast(Any, None)}):
+        with pytest.raises(ValueError, match="invalid API credential") as raised:
+            create_app(sqlite, read_token=label_shaped, metrics_clients=clients)
+        assert label_shaped not in str(raised.value)
 
 
 @pytest.mark.anyio
@@ -1293,3 +1299,41 @@ async def test_one_client_cannot_hold_every_request_slot(sqlite: Engine):
     assert Status.FromString(busy.content).message == "otlp_busy"
     assert other.status_code == 200
     assert [response.status_code for response in responses] == [200, 200]
+
+
+@pytest.mark.anyio
+async def test_single_metrics_token_keeps_shared_slots(sqlite: Engine):
+    release = asyncio.Event()
+    started = asyncio.Event()
+    waiting = 0
+
+    async def held_body():
+        nonlocal waiting
+        waiting += 1
+        if waiting == otlp.MAX_CONCURRENT:
+            started.set()
+        await release.wait()
+        yield request()[0].SerializeToString()
+
+    app = create_app(sqlite, metrics_token=METRICS_CREDENTIAL)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        held = [
+            asyncio.create_task(
+                client.post("/v1/metrics", headers=METRICS | PROTO, content=held_body())
+            )
+            for _ in range(otlp.MAX_CONCURRENT)
+        ]
+        await asyncio.wait_for(started.wait(), 5)
+        busy = await client.post(
+            "/v1/metrics",
+            headers=METRICS | PROTO,
+            content=request()[0].SerializeToString(),
+        )
+        release.set()
+        responses = await asyncio.gather(*held)
+    assert busy.status_code == 503
+    assert "retry-after" not in busy.headers
+    assert Status.FromString(busy.content).message == "otlp_busy"
+    assert {response.status_code for response in responses} == {200}

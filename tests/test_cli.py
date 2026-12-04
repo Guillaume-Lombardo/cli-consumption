@@ -2364,6 +2364,8 @@ def test_serve_single_metrics_token_is_unchanged(monkeypatch) -> None:
         (["laptop=LAPTOP_METRICS", "ci=LAPTOP_METRICS"], "repeats"),
         (["laptop=LAPTOP_METRICS", "ci=SHARED_METRICS"], "reuses another"),
         (["default=LAPTOP_METRICS"], "reserved"),
+        (["synthetic-canary-read=UNSET_METRICS"], "differ from tokens"),
+        (["synthetic-canary-ci=LAPTOP_METRICS", "x=CI_METRICS"], "differ from tokens"),
     ],
 )
 def test_serve_rejects_invalid_metrics_clients_without_secrets(
@@ -2371,6 +2373,7 @@ def test_serve_rejects_invalid_metrics_clients_without_secrets(
 ) -> None:
     _capture_serve(monkeypatch, real_app=True)
     monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", "synthetic-canary-legacy")
+    monkeypatch.setenv("CLI_CONSUMPTION_READ_TOKEN", "synthetic-canary-read")
     monkeypatch.setenv("LAPTOP_METRICS", "synthetic-canary-laptop")
     monkeypatch.setenv("CI_METRICS", "synthetic-canary-ci")
     monkeypatch.setenv("SHARED_METRICS", "synthetic-canary-laptop")

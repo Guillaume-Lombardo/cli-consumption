@@ -467,9 +467,8 @@ def _metrics_clients(
             raise ValueError("invalid metrics client label")
         if not isinstance(secret, str):
             # A named client without a token must not silently disable auth.
-            raise ValueError(
-                f"invalid API credential configuration for metrics client {label!r}"
-            )
+            # The label is not quoted: it has not been checked against tokens.
+            raise ValueError("invalid API credential configuration")
     if metrics_token is not None:
         if DEFAULT_METRICS_CLIENT in clients:
             raise ValueError(
@@ -489,6 +488,12 @@ def _configured_credentials(
     layout_token: str | None,
     metrics_clients: Mapping[str, str],
 ) -> tuple[bytes, list[_Credential]]:
+    # Labels are stored in SQL and quoted in errors below. A label equal to a
+    # token would disclose it, so refuse that first with a generic error.
+    if not {api_token, read_token, export_token, layout_token}.union(
+        metrics_clients.values()
+    ).isdisjoint(metrics_clients):
+        raise ValueError("invalid API credential configuration")
     key = secrets.token_bytes(32)
     credentials: list[_Credential] = []
     configured_values: set[str] = set()
@@ -528,9 +533,6 @@ def _configured_credentials(
             )
         configured_values.add(credential)
         credentials.append(_Credential(_digest(key, credential), scopes, client))
-    if not configured_values.isdisjoint(metrics_clients):
-        # Labels are stored in SQL. A label equal to a token would store it.
-        raise ValueError("invalid API credential configuration")
     return key, credentials
 
 

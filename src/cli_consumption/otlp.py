@@ -10,6 +10,7 @@ import re
 import time
 import zlib
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -431,8 +432,8 @@ def install_otlp_routes(
     client_count: int = 1,
 ) -> None:
     slots = asyncio.Semaphore(MAX_CONCURRENT)
-    per_client = MAX_CONCURRENT if client_count <= 1 else MAX_CONCURRENT_PER_CLIENT
-    # Keys are authenticated labels, bounded by the configured clients.
+    # Keys are authenticated labels, bounded by the configured clients. A
+    # single client keeps the shared slots and their 503 response.
     client_slots: dict[str, asyncio.Semaphore] = {}
 
     # A default-value dependency survives postponed annotation evaluation.
@@ -448,8 +449,12 @@ def install_otlp_routes(
         if content_type not in _CONTENT_TYPES or encoding not in {"gzip", "identity"}:
             raise HTTPException(415, "unsupported_otlp_encoding", headers=CACHE_HEADERS)
         label = client or DEFAULT_CLIENT
-        own_slots = client_slots.setdefault(label, asyncio.Semaphore(per_client))
-        if own_slots.locked():
+        own_slots = (
+            client_slots.setdefault(label, asyncio.Semaphore(MAX_CONCURRENT_PER_CLIENT))
+            if client_count > 1
+            else nullcontext()
+        )
+        if isinstance(own_slots, asyncio.Semaphore) and own_slots.locked():
             raise HTTPException(
                 429,
                 "otlp_busy",

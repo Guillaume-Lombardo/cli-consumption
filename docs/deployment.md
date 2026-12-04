@@ -316,8 +316,9 @@ operator frees capacity. The combined rate therefore grows with the number of
 clients, while total storage stays bounded.
 The collector processes four metrics requests at once. With several clients,
 each one may use two of them. A client with two requests in progress receives
-429 `otlp_busy` with `Retry-After: 10`. When all four are busy, any client
-receives 503 `otlp_busy`.
+429 `otlp_busy` with `Retry-After: 10`, even if other slots are busy. Otherwise,
+when all four are busy, the client receives 503 `otlp_busy`. A single-token
+deployment has no per-client limit and receives 503 when all four are busy.
 An admitted prefix may already be committed. Retrying the same payload preserves
 deduplication and consumes budget only for new records. Replaying an
 observation that another client already stored succeeds without a charge.

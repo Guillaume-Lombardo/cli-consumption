@@ -530,6 +530,70 @@ observation timestamp, percentage, nullable limit reason and spend-control state
 nullable projected exhaustion time. Quota timing and machine labels are private
 operational metadata.
 
+## Claude Code status line
+
+`cli-consumption statusline` prints one short line for the
+[Claude Code status line](https://code.claude.com/docs/en/statusline) (stdin schema
+checked on 2026-12-04):
+
+```text
+session 1.2M · today 8.4M · cache 92% · est. session $3.41 today $21.08 · 5h 24% (17:30) · 7d 41% (Mon 09:00)
+```
+
+- `session` and `today` count the tokens of the current Claude Code session and of
+  Claude Code calls since local midnight, each deduplicated model call once, as
+  `report session` and `report daily` do.
+- `cache` is the share of the session's input tokens read from the prompt cache.
+- `est.` is the estimated cost at public API list prices
+  ([ADR 0008](decisions/0008-estimated-cost.md)), not an invoice. `n/a` means that no
+  call could be priced; it is never shown as zero. `>=` marks a lower bound: some
+  calls with tokens have no price, or part of the session could not be read.
+- `5h` and `7d` repeat the quota windows that Claude Code passes in `rate_limits` on
+  stdin for Claude.ai subscriptions, with the local reset time in parentheses.
+  They are displayed only and never stored.
+
+The command never collects. It opens the SQLite database read-only and adds the
+responses of the current session that are not collected yet by reading at most the
+last 2 MiB of the session transcript. Schedule `cli-consumption collect` (for example
+hourly) to keep the daily total current for other sessions. Without a database, the
+session total still comes from the transcript and `today` shows `n/a`. PostgreSQL URLs
+are not supported by this command: its totals then show `n/a`.
+
+Install the package as a tool so that the command starts quickly (`uv run` adds its
+own startup time), then add it to `~/.claude/settings.json`:
+
+```bash
+uv tool install cli-consumption
+cli-consumption collect --provider claude --database ~/.local/share/cli-consumption/usage.sqlite
+```
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "cli-consumption statusline --database ~/.local/share/cli-consumption/usage.sqlite --timezone Europe/Paris"
+  }
+}
+```
+
+Options:
+
+- `--database`, `-d`: SQLite path or `sqlite:///` URL. Defaults to
+  `$CLI_CONSUMPTION_DATABASE`, then `cli-consumption.sqlite` in the current directory,
+  which is the session's working directory: set it explicitly.
+- `--timezone`: IANA name for local midnight and reset times; `local` by default.
+- `--format`: comma-separated segments in display order, from `session`, `today`,
+  `cache`, `cost`, and `quota`. The default shows all of them; for example
+  `--format today,quota`.
+- `--no-color`: plain text. A non-empty `NO_COLOR` also disables colors.
+
+Invalid options exit with status 2 and a fixed message. Any other problem (empty,
+malformed, oversized, or deeply nested stdin, a missing or unreadable database or
+transcript) still prints a line, with `n/a` where a value is unknown, and exits with
+status 0 so that Claude Code keeps the line visible. A measured run on a database with
+4,000 calls of the day and a 2 MiB transcript tail takes about 15 ms of work and about
+70 ms including interpreter startup.
+
 ## Central collector and synchronization
 
 Copied files are simplest for personal or air-gapped use. For recurring collection,

@@ -8,6 +8,12 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `statusline` prints one Claude Code status line in well under 100 ms: session and
+  daily Claude Code tokens, cache rate, estimated cost, and the quota windows that
+  Claude Code passes on stdin. It reads the database read-only plus a bounded tail of
+  the current session transcript, never collects or persists, never echoes text from
+  stdin, and supports `--format` and `--no-color`.
+
 - Record Codex quota window observations without account identifiers, and show active
   quota windows alongside clearly marked five-hour activity blocks in `report blocks`.
   Snapshot schema 6 transfers the new observations.

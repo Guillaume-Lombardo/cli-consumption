@@ -398,6 +398,32 @@ strictly validated, and reduced to fixed error codes that never echo its path or
 content. Only its validated `version` string reaches the output. Pricing makes no
 network request.
 
+## Claude Code status line
+
+`statusline` treats the JSON that Claude Code writes on stdin as untrusted input. It
+reads at most 256 KiB, decodes it strictly as UTF-8 JSON without duplicate keys or
+non-finite constants, and rejects documents nested deeper than 16 levels or holding
+more than 20,000 values. Any violation is handled like an empty input. Only
+`session_id`, `transcript_path`, and the percentage and reset time of the five-hour
+and seven-day `rate_limits` windows are used. Every other field, including paths,
+session names, model names, repository, pull request, and Claude Code's own cost
+figures, is ignored.
+
+Nothing from stdin is persisted, logged, or printed. The output consists of fixed
+words, numbers, and times only: no session identifier, label, path, or model name.
+Quota windows are displayed and discarded; recording them is a separate opt-in
+feature (G1L-669). The database is opened read-only (`mode=ro`, `query_only`) and is
+never created. The session identifier only selects stored rows through a bound
+parameter.
+
+The transcript path is read only when it resolves inside a Claude Code `projects`
+directory (`CLAUDE_CONFIG_DIR`, `~/.config/claude`, or `~/.claude`) at the depth Claude
+Code uses, is named `<session_id>.jsonl`, and is a regular file rather than a symbolic
+link or device. At most its last 2 MiB are read. From each response line the command
+keeps only token counters, the model name used for pricing, the timestamp, and the
+deduplication digest computed by the Claude adapter; content is parsed transiently
+and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
+
 ## Public synthetic demo
 
 The repository preview is generated only by `docs/demo/generate.py`. Its provider,

@@ -2362,7 +2362,7 @@ def serve(
         from cli_consumption.budget import load_budgets
 
         try:
-            budgets = load_budgets(budgets_config)
+            budgets = load_budgets(budgets_config, collector=True)
         except UsageQueryError:
             raise typer.BadParameter(
                 "budget_config_invalid", param_hint="--budgets-config"

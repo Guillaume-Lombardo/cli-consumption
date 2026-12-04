@@ -40,6 +40,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pair Cursor CLI chat metadata discovered under `XDG_CONFIG_HOME` with transcripts
+  from the independent data directory, even when the chat store has a nested
+  directory named `projects`.
+
 - Discover Pi journals in Pi's workspace directories so Codex rollouts and
   unrelated session directories no longer generate Pi malformed-record warnings.
 

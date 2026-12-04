@@ -470,7 +470,12 @@ the latest selected model label while discarding prompts, responses, thinking, t
 arguments/results, titles, modes, credentials, working directories, raw message blobs,
 and arbitrary metadata. Project paths are matched only against explicit mappings and
 are never reconstructed or persisted from Cursor's encoded directory names. The
-adapter was qualified against Cursor CLI 2026.12.02-8b70b6c in December 2026.
+adapter was qualified against [Cursor CLI 2026.12.02-8b70b6c](https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/x64/agent-cli-package.tar.gz)
+in December 2026. The release identifies revision `8b70b6c`. When
+`XDG_CONFIG_HOME` selects `cursor/chats`, transcripts still come from
+`CURSOR_DATA_DIR/projects` or `~/.cursor/projects`. Both stores are paired by
+session ID. An invalid relative override produces a path-free warning for that
+store. An empty override leaves the normal precedence in effect.
 
 Cursor transcripts do not include per-message timestamps, token usage, or model
 identifiers. Assistant records are therefore represented as model calls with an

@@ -50,6 +50,7 @@ REPORT_SCHEMA = "cli-consumption/usage-report"
 REPORT_SCHEMA_VERSION = 1
 BILLING_NOTICE = "Token counters are local usage metadata, not billing data."
 UNAVAILABLE = "unavailable"
+ADDITIVE = "additive"
 COST_QUANTUM = Decimal("0.000001")
 UNTIMED_SEMANTICS = ("conversation-aggregate", "context-snapshot")
 _TOKEN_COLUMNS = (

@@ -1863,7 +1863,7 @@ details[open] > summary {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.conversation-card span,
+.conversation-card > div:first-child span,
 .conversation-card dt {
   color: var(--muted);
   font-size: 0.6875rem;

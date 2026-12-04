@@ -653,12 +653,8 @@ function TokenComposition({
           <div
             className="token-ring"
             role="img"
-            aria-label={`Provider-reported token composition, ${sum.toLocaleString("en")} tokens: ${rows
-              .map(
-                ([label, value], index) =>
-                  `${label} ${value.toLocaleString("en")} (${percent(value, index)})`,
-              )
-              .join(", ")}`}
+            // The parts are read once, from the legend below.
+            aria-label={`Provider-reported token composition, ${sum.toLocaleString("en")} tokens`}
           >
             <svg aria-hidden="true" focusable="false" viewBox="0 0 100 100">
               {sectors}
@@ -1495,6 +1491,7 @@ function TrendPlot({
           className="trend-peak"
           data-edge={position < 0.12 ? "start" : position > 0.88 ? "end" : undefined}
           style={{ left: `${100 * position}%` }}
+          title={bucketTitle(peak, grain)}
         >
           {format(peak.value)}
           <small>

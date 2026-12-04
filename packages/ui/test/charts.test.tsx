@@ -58,8 +58,9 @@ describe("token mix ring", () => {
       name: /Provider-reported token composition/,
     });
     // 47,000 + 93,000 + 17,300 + 4,900: no part is counted twice.
+    // The parts are read once, from the legend, not again in the ring's name.
     expect(ring).toHaveAccessibleName(
-      "Provider-reported token composition, 162,200 tokens: Input 47,000 (29%), Cache 93,000 (57%), Output 17,300 (11%), Reasoning 4,900 (3%)",
+      "Provider-reported token composition, 162,200 tokens",
     );
     expect(ring.querySelector("p")).toHaveTextContent("162ktokens");
     expect(ring.querySelector("p")).toHaveAttribute("title", "162,200 tokens");
@@ -223,6 +224,11 @@ describe("token series", () => {
     expect(dots[2]).toHaveAttribute("data-peak", "true");
     // The same peak label and axis as the columns; one series needs no legend.
     expect(panel()?.querySelector(".trend-peak")).toHaveTextContent("1226 Aug");
+    // The compact peak keeps its exact value on hover.
+    expect(panel()?.querySelector(".trend-peak")).toHaveAttribute(
+      "title",
+      "2026-08-26: 12",
+    );
     expect(panel()?.querySelector(".trend-axis")).toHaveTextContent("24 Aug26 Aug");
     expect(panel()?.querySelector(".activity-legend")).toBeNull();
     expect(panel()?.querySelector(".trend-plot")?.getAttribute("aria-label")).toContain(

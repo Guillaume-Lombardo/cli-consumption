@@ -705,7 +705,7 @@ internal format can change without notice.
 
 ## OpenCode
 
-**Usage insight signals.** `cache`, `compaction`, `aborts`.
+**Usage insight signals.** `cache`, `compaction`, `aborts`, `toolOutcomes`.
 
 The adapter discovers `opencode.db` and `opencode-<channel>.db` in OpenCode's XDG data
 directory (normally `~/.local/share/opencode/`). An explicit `--source` selects
@@ -721,6 +721,15 @@ For OpenCode 2.x, qualified against v2.4.4, the adapter
 reads `session_v2` and `session_message` in message sequence order, with tool calls
 from inline content and `session_part` when present. It deduplicates calls by message
 ID and call ID and keeps stored tool names such as `shell`, `subagent`, and `patch`.
+For qualified 2.x tool parts, `state.status` values `completed` and `error` map
+to `completed` and `failed`. Missing or ambiguous identities, missing or
+nonterminal states, and inconsistent copies in the same message leave the
+outcome unknown. Equivalent conversation copies can supply a missing terminal
+observation. Conflicting terminal observations across equivalent copies also
+remain unknown. Inline, separated, and duplicated representations are
+distinguished in the aggregate. OpenCode 1.x and previously collected rows
+have unknown outcomes. Projection coverage identifies the SQLite format
+generation, with 2.x qualified against v2.4.4.
 It skips messages older than the creation time of a fork. Completed and failed compactions
 contribute their message-reported usage once. The durable `session.usage.recorded.1`
 events for `title` and `generate` add call timestamps and token counters to the session.

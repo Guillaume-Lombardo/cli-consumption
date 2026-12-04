@@ -249,11 +249,11 @@ run mixed application versions through a migration. Roll back the image only whe
 schema is compatible; otherwise restore the pre-upgrade backup.
 
 Upgrade the collector before the clients that send it snapshots. Clients send snapshot
-schema 7, which adds git commit counters
-([ADR 0014](decisions/0014-git-activity-counters.md)) and retains the rate limit
-observations of schema 6 and the `partial` flag for batched transfers
+schema 8, which adds optional reported tool outcomes
+([ADR 0018](decisions/0018-content-free-retry-signals.md)) and retains git commit
+counters, rate limit observations and the `partial` flag for batched transfers
 ([ADR 0013](decisions/0013-rate-limit-samples.md)). Older collectors that do not
-advertise schema 7 are refused. Batched `sync` keeps every request within
+advertise schema 8 are refused. Batched `sync` keeps every request within
 the collector's advertised `max_request_bytes`; a reverse proxy in front of the
 collector must accept at least that body size (32 MiB by default). A batched transfer
 can send many requests in one run, so size rate limits for large first

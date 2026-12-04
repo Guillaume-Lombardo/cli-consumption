@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from storage_helpers import read_table
+from fastapi.testclient import TestClient
+from sqlalchemy import inspect, text
+from storage_helpers import postgresql_engine, read_table
 from typer.testing import CliRunner
 
 from cli_consumption.adapters import _shared
@@ -18,9 +21,15 @@ from cli_consumption.adapters._shared import (
 )
 from cli_consumption.adapters.opencode import OpenCodeAdapter, _timestamp
 from cli_consumption.adapters.registry import diagnose_provider, resolve_adapter_spec
+from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.exporting import export_csv
+from cli_consumption.insights_report import InsightsQuery, aggregate_insights
+from cli_consumption.models import Snapshot, SnapshotValidationError
+from cli_consumption.retention import retain_before
+from cli_consumption.schema import downgrade_database, upgrade_database
+from cli_consumption.snapshot_extraction import extract_snapshots
 from cli_consumption.storage import (
     TABLES,
     create_database_engine,
@@ -412,6 +421,7 @@ def v2_database(home: Path) -> Path:
         )
         shell = assistant["content"][1]
         shell.update(id="call%3Ashell", name="shell")
+        shell["state"].update(status="completed", content=CANARY)
         assistant["content"].append(
             {"type": "tool", "id": "call_patch", "name": "patch"}
         )
@@ -424,7 +434,10 @@ def v2_database(home: Path) -> Path:
                 "call%3Ashell",
                 {key: value for key, value in shell.items() if key != "id"},
             ),
-            ("call_subagent", {"name": "subagent", "state": {"input": CANARY}}),
+            (
+                "call_subagent",
+                {"name": "subagent", "state": {"status": "error", "error": CANARY}},
+            ),
         ]
         connection.executemany(
             "INSERT INTO session_part VALUES "
@@ -620,7 +633,7 @@ def test_opencode_collection_converges_with_and_without_file_cache(
     try:
         conversations = read_table(regular_engine, "conversations")
         assert conversations[0]["total_tokens"] == 200
-        assert conversations[0]["normalization_version"] == 2
+        assert conversations[0]["normalization_version"] == 3
         for table in ("conversations", "turns", "model_calls"):
             assert read_table(regular_engine, table) == read_table(full_engine, table)
     finally:
@@ -728,6 +741,366 @@ def test_collects_v2_before_split_parts_were_introduced(tmp_path: Path) -> None:
 
     snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
     assert [tool["tool_name"] for tool in snapshot.tool_calls] == ["shell", "patch"]
+    assert [tool["outcome"] for tool in snapshot.tool_calls] == ["completed", None]
+    assert {tool["outcome_source"] for tool in snapshot.tool_calls} == {
+        "sqlite-v2-inline"
+    }
+
+
+@pytest.mark.parametrize(
+    "split_data",
+    [
+        {"name": "shell", "state": {"status": "error", "error": CANARY}},
+        {"name": "shell", "state": {"status": "running"}},
+        {"name": "shell", "state": {"status": {"label": CANARY}}},
+        {"name": "shell", "state": {"status": "COMPLETED"}},
+        {"name": "shell", "state": {"output": CANARY}, "status": "completed"},
+        {"id": CANARY, "name": "shell", "state": {"status": "completed"}},
+        {"name": "patch", "state": {"status": "completed"}},
+        '{"name":"shell","state":{"status":"error","status":"completed"}}',
+        "invalid JSON " + CANARY,
+    ],
+)
+def test_v2_tool_outcomes_require_consistent_structured_evidence(
+    tmp_path: Path, split_data: object
+) -> None:
+    path = v2_database(tmp_path)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE session_part SET data = ? WHERE call_id = 'call%3Ashell'",
+            (split_data if isinstance(split_data, str) else json.dumps(split_data),),
+        )
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    assert [(row["tool_name"], row["outcome"]) for row in snapshot.tool_calls] == [
+        ("shell", "unknown"),
+        ("patch", None),
+        ("subagent", "failed"),
+    ]
+    assert CANARY not in json.dumps(snapshot.to_dict())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        '"type":"tool","type":"text","id":"call%3Ashell"',
+        '"type":"tool","id":"call%3Ashell","id":"privacy-canary-id"',
+    ],
+)
+def test_v2_ambiguous_inline_keys_invalidate_matching_split_call(
+    tmp_path: Path, fields: str
+) -> None:
+    path = v2_database(tmp_path)
+    adapter = OpenCodeAdapter()
+    before = adapter.collect([("machine", tmp_path)])
+    prior_shell = next(
+        tool for tool in before.tool_calls if tool["tool_name"] == "shell"
+    )
+    with closing(sqlite3.connect(path)) as connection, connection:
+        # Preserve duplicate keys in the source JSON instead of parsing via dict.
+        connection.execute(
+            "UPDATE session_message SET data = ? WHERE id = 'msg_assistant_1'",
+            (
+                '{"content":[{'
+                + fields
+                + ',"name":"synthetic","time":{"created":1800000000000},'
+                '"state":{"status":"error"}},'
+                '{"type":"tool","type":"text","id":"unmatched","name":"synthetic",'
+                '"time":{"completed":1810000000000}}]}',
+            ),
+        )
+    snapshot = adapter.collect([("machine", tmp_path)])
+    shell = [tool for tool in snapshot.tool_calls if tool["tool_name"] == "shell"]
+    assert len(shell) == 1
+    assert shell[0]["outcome"] == "unknown"
+    assert shell[0]["outcome_source"] == "sqlite-v2-part"
+    assert shell[0]["timestamp"] == prior_shell["timestamp"]
+    assert len(snapshot.tool_calls) == 2
+    assert snapshot.conversations[0]["ended_at"] == before.conversations[0]["ended_at"]
+    assert "privacy-canary-id" not in repr(snapshot.tool_calls)
+
+
+def _patch_status(path: Path, status: str) -> None:
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE session_message "
+            "SET data = json_set(data, '$.content[#-1].state.status', ?), "
+            "time_updated = time_updated + ? "
+            "WHERE id = 'msg_assistant_1'",
+            (status, 0 if status == "running" else 100),
+        )
+
+
+def test_same_rank_opencode_copies_reconcile_terminal_evidence(tmp_path: Path) -> None:
+    homes = [tmp_path / status for status in ("running", "completed", "error")]
+    for home in homes:
+        _patch_status(v2_database(home), home.name)
+    adapter = OpenCodeAdapter()
+    running, completed, failed = [
+        adapter.collect([("machine", home)]) for home in homes
+    ]
+    assert (
+        len(
+            {
+                snap.conversations[0]["content_hash"]
+                for snap in (running, completed, failed)
+            }
+        )
+        == 1
+    )
+    assert [
+        next(
+            call["outcome"]
+            for call in adapter.collect(
+                [("machine", home) for home in group]
+            ).tool_calls
+            if call["tool_name"] == "patch"
+        )
+        for group in (homes[:2], homes, list(reversed(homes)))
+    ] == ["completed", "unknown", "unknown"]
+
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    try:
+        for snapshot, expected in (
+            (running, None),
+            (completed, "completed"),
+            (failed, "unknown"),
+            (completed, "unknown"),
+        ):
+            ingest_snapshot(engine, snapshot)
+            rows = read_table(engine, "tool_calls")
+            assert len(rows) == 3
+            assert (
+                next(row["outcome"] for row in rows if row["tool_name"] == "patch")
+                == expected
+            )
+    finally:
+        engine.dispose()
+
+
+def test_reordered_same_name_tools_do_not_merge_unrelated_outcomes(
+    tmp_path: Path,
+) -> None:
+    homes = [tmp_path / "first", tmp_path / "reordered"]
+    tools = [
+        {
+            "type": "tool",
+            "id": f"synthetic-{status}",
+            "name": "patch",
+            "state": {"status": status},
+        }
+        for status in ("completed", "error")
+    ]
+    for home, order in zip(homes, (tools, list(reversed(tools))), strict=True):
+        path = v2_database(home)
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "UPDATE session_message "
+                "SET data = json_set(data, '$.content', json(?)) "
+                "WHERE id = 'msg_assistant_1'",
+                (json.dumps(order),),
+            )
+    adapter = OpenCodeAdapter()
+    first, reordered = [adapter.collect([("machine", home)]) for home in homes]
+    assert (
+        first.conversations[0]["content_hash"]
+        != reordered.conversations[0]["content_hash"]
+    )
+    combined = adapter.collect([("machine", home) for home in homes])
+    assert sorted(
+        row["outcome"] for row in combined.tool_calls if row["tool_name"] == "patch"
+    ) == ["completed", "failed"]
+    assert "synthetic-completed" not in repr(combined.to_dict())
+
+
+def test_tool_outcomes_snapshot_schema_requires_qualified_evidence(
+    tmp_path: Path,
+) -> None:
+    v2_database(tmp_path)
+    payload = OpenCodeAdapter().collect([("machine", tmp_path)]).to_dict()
+    assert Snapshot.from_dict(payload).tool_calls[0]["outcome"] == "completed"
+    payload["schema_version"] = 7
+    with pytest.raises(SnapshotValidationError, match="invalid_snapshot"):
+        Snapshot.from_dict(payload)
+    for row in payload["tool_calls"]:
+        del row["outcome"]
+        del row["outcome_source"]
+    assert Snapshot.from_dict(payload).tool_calls[0]["outcome"] is None
+
+    payload["schema_version"] = 8
+    for invalid in (
+        {"outcome": CANARY, "outcome_source": "sqlite-v2-both"},
+        {"outcome": "failed", "outcome_source": "sqlite-v1"},
+        {"outcome": "completed", "outcome_source": CANARY},
+        {"outcome": "failed", "outcome_source": None},
+    ):
+        payload["tool_calls"][0].update(invalid)
+        with pytest.raises(SnapshotValidationError, match="invalid_snapshot"):
+            Snapshot.from_dict(payload)
+
+
+def test_tool_outcomes_reingestion_report_export_and_retention(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    home = tmp_path / "source"
+    v2_database(home)
+    legacy_home = tmp_path / "legacy"
+    database(legacy_home)
+    usage = tmp_path / "usage.sqlite"
+    engine = create_database_engine(usage)
+    runner = CliRunner()
+    args = ["collect", "--provider", "opencode", "--source", f"machine={home}"]
+    report_args = ["report", "insights", "--database", str(usage)]
+    safe_query = {
+        "version": 1,
+        "profile": "share-safe",
+        "window": {"since": None, "until": None},
+        "filters": {},
+    }
+    detailed_query = {**safe_query, "profile": "detailed"}
+    reader = "reader"
+    writer = "writer"
+    headers = {"Authorization": f"Bearer {reader}"}
+    route = "/api/v1/reporting/tool-outcomes"
+    try:
+        legacy = OpenCodeAdapter().collect([("machine", legacy_home)])
+        assert all(row["outcome"] is None for row in legacy.tool_calls)
+        assert {row["outcome_source"] for row in legacy.tool_calls} == {"sqlite-v1"}
+        legacy_payload = legacy.to_dict()
+        legacy_payload["schema_version"] = 7
+        for row in legacy_payload["tool_calls"]:
+            del row["outcome"]
+            del row["outcome_source"]
+        ingest_snapshot(engine, Snapshot.from_dict(legacy_payload))
+        before = runner.invoke(app, report_args)
+        assert before.exit_code == 0, before.output
+        assert "n/a (0 of 0 known outcomes)" in before.output
+
+        for _ in range(2):
+            result = runner.invoke(app, [*args, "--database", str(usage)])
+            assert result.exit_code == 0, result.output
+            assert CANARY not in result.output
+        rows = read_table(engine, "tool_calls")
+        assert sorted(
+            (row["outcome"] or "", row["outcome_source"]) for row in rows
+        ) == [
+            ("", "sqlite-v2-inline"),
+            ("completed", "sqlite-v2-both"),
+            ("failed", "sqlite-v2-part"),
+        ]
+        assert "call%3Ashell" not in repr(rows)
+        assert CANARY not in repr(rows)
+        [transfer] = extract_snapshots(usage)
+        assert sorted(row["outcome"] or "" for row in transfer.tool_calls) == [
+            "",
+            "completed",
+            "failed",
+        ]
+        assert CANARY not in json.dumps(transfer.to_dict())
+        assert "call%3Ashell" not in json.dumps(transfer.to_dict())
+
+        detailed = runner.invoke(app, [*report_args, "--json"])
+        assert detailed.exit_code == 0, detailed.output
+        metric = json.loads(detailed.output)["indicators"]["tool_outcomes"]
+        assert (
+            metric["failed"],
+            metric["known"],
+            metric["unknown"],
+            metric["rate"],
+        ) == (1, 2, 1, 0.5)
+        assert "quality or productivity" in metric["label"]
+        safe = runner.invoke(app, [*report_args, "--share-safe", "--json"])
+        assert safe.exit_code == 0, safe.output
+        assert "tool_outcomes" not in safe.output
+
+        with TestClient(create_app(engine)) as client:
+            assert client.post(route, json=detailed_query).status_code == 401
+
+        with TestClient(
+            create_app(engine, api_token=writer, read_token=reader)
+        ) as client:
+            assert client.post(route, json=detailed_query).status_code == 401
+            denied = {"Authorization": f"Bearer {writer}"}
+            assert (
+                client.post(route, json=detailed_query, headers=denied).status_code
+                == 403
+            )
+            response = client.post(route, json=detailed_query, headers=headers)
+            assert response.headers["Cache-Control"] == "no-store"
+            assert response.json() == {"tool_outcomes": metric}
+            assert CANARY not in response.text
+            assert "call%3Ashell" not in response.text
+            assert client.post(route, json=safe_query, headers=headers).json() == {}
+            for query in (detailed_query, safe_query):
+                dashboard = client.post(
+                    "/api/v1/reporting/dashboard", json=query, headers=headers
+                )
+                assert dashboard.status_code == 200
+                assert "toolOutcomes" not in dashboard.text
+                assert "outcome_source" not in dashboard.text
+                assert CANARY not in dashboard.text
+
+        export_csv(engine, tmp_path / "exports")
+        for profile in (False, True):
+            html = tmp_path / f"dashboard-{profile}.html"
+            generate_dashboard(engine, html, share_safe=profile)
+            contents = html.read_text()
+            assert CANARY not in contents
+            assert "toolOutcomes" not in contents
+            assert "sqlite-v2-both" not in contents
+        csv_text = (tmp_path / "exports" / "tool_calls.csv").read_text()
+        assert "outcome" not in csv_text
+        assert CANARY not in csv_text
+        assert CANARY not in caplog.text
+
+        retain_before(engine, datetime(2027, 1, 1, tzinfo=UTC), apply=True)
+        assert read_table(engine, "tool_calls") == []
+        empty = runner.invoke(app, report_args)
+        assert empty.exit_code == 0, empty.output
+        assert "n/a (0 of 0 known outcomes)" in empty.output
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgresql"])
+@pytest.mark.parametrize("unversioned", [False, True])
+def test_tool_outcome_migration_preserves_invocations(
+    tmp_path: Path, backend: str, unversioned: bool
+) -> None:
+    v2_database(tmp_path)
+    snapshot = OpenCodeAdapter().collect([("machine", tmp_path)])
+    sqlite_engine = (
+        create_database_engine(tmp_path / "usage.sqlite")
+        if backend == "sqlite"
+        else None
+    )
+    try:
+        with (
+            nullcontext(sqlite_engine)
+            if sqlite_engine
+            else postgresql_engine() as engine
+        ):
+            ingest_snapshot(engine, snapshot)
+            metric = aggregate_insights(engine, InsightsQuery()).indicators[
+                "tool_outcomes"
+            ]
+            assert (metric["failed"], metric["known"], metric["unknown"]) == (1, 2, 1)
+            before = read_table(engine, "tool_calls")
+            downgrade_database(engine, "0016")
+            assert {"outcome", "outcome_source"}.isdisjoint(
+                column["name"] for column in inspect(engine).get_columns("tool_calls")
+            )
+            if unversioned:
+                with engine.begin() as connection:
+                    connection.execute(text("DROP TABLE alembic_version"))
+            upgrade_database(engine)
+            assert read_table(engine, "tool_calls") == [
+                {**row, "outcome": None, "outcome_source": None} for row in before
+            ]
+            ingest_snapshot(engine, snapshot)
+            assert read_table(engine, "tool_calls") == before
+    finally:
+        if sqlite_engine is not None:
+            sqlite_engine.dispose()
 
 
 @pytest.mark.parametrize(("status", "usage"), [("failed", 6), ("running", 0)])

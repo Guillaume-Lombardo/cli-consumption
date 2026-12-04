@@ -6,7 +6,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,8 +41,14 @@ from cli_consumption.adapters._shared import (
     sqlite_columns as _columns,
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
-from cli_consumption.copy_rank import prefer_candidate
-from cli_consumption.models import Snapshot, empty_tokens
+from cli_consumption.copy_rank import snapshot_copy_rank
+from cli_consumption.models import (
+    Snapshot,
+    ToolOutcome,
+    ToolOutcomeSource,
+    empty_tokens,
+    merge_tool_outcome,
+)
 
 _ESCAPED_MESSAGE_ID = re.compile(r"msg_(?:[A-Za-z0-9_.:/+-]|%[0-9A-Fa-f]{2})+")
 _TOKEN_KEYS = ("input", "output", "reasoning", "total")
@@ -58,6 +64,9 @@ class _Part:
     created_at: datetime | None
     updated_at: datetime | None
     data: dict[str, Any]
+    outcome: ToolOutcome | None = None
+    outcome_source: ToolOutcomeSource = "sqlite-v1"
+    conflicting_call_ids: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -69,6 +78,22 @@ class _Message:
     updated_at: datetime | None
     data: dict[str, Any]
     parts: list[_Part]
+    projection_id: str | None = None
+
+
+@dataclass(slots=True)
+class _Tool:
+    name: str
+    timestamp: datetime | None
+    outcome: ToolOutcome | None
+    source: ToolOutcomeSource
+    identity: str
+
+
+@dataclass(slots=True)
+class _RepeatedKey:
+    ids: set[str] = field(default_factory=set)
+    tool: bool = False
 
 
 @dataclass(slots=True)
@@ -82,6 +107,7 @@ class _Conversation:
     event_usage: list[tuple[datetime | None, dict[str, int]]]
     digest: str
     version_two: bool
+    equivalent_outcomes: list[tuple[str | None, str | None]] | None = None
 
     @property
     def event_count(self) -> int:
@@ -152,12 +178,7 @@ class OpenCodeAdapter:
                     selected[candidate.external_id] = candidate
                     continue
                 duplicates += 1
-                if prefer_candidate(
-                    candidate,
-                    previous,
-                    lambda snapshot, value: self._normalize(snapshot, value, mappings),
-                    self.name,
-                ):
+                if self._prefer_copy(candidate, previous, mappings):
                     selected[candidate.external_id] = candidate
 
         if not readable and read_error is not None:
@@ -174,6 +195,35 @@ class OpenCodeAdapter:
             self._normalize(snapshot, conversation, mappings)
         return snapshot
 
+    def _prefer_copy(
+        self,
+        candidate: _Conversation,
+        previous: _Conversation,
+        mappings: list[tuple[str, str]],
+    ) -> bool:
+        if candidate.event_count != previous.event_count:
+            return candidate.event_count > previous.event_count
+        incoming, stored = Snapshot(provider=self.name), Snapshot(provider=self.name)
+        self._normalize(incoming, candidate, mappings)
+        self._normalize(stored, previous, mappings)
+        incoming_rank, stored_rank = (
+            snapshot_copy_rank(incoming),
+            snapshot_copy_rank(stored),
+        )
+        if (
+            incoming_rank == stored_rank
+            and candidate.version_two
+            and previous.version_two
+        ):
+            previous.equivalent_outcomes = [
+                merge_tool_outcome(
+                    (old["outcome"], old["outcome_source"]),
+                    (new["outcome"], new["outcome_source"]),
+                )
+                for old, new in zip(stored.tool_calls, incoming.tool_calls, strict=True)
+            ]
+        return incoming_rank > stored_rank
+
     def _normalize(
         self,
         snapshot: Snapshot,
@@ -186,8 +236,10 @@ class OpenCodeAdapter:
         active: str | None = None
         effective_model: str | None = None
         calls: list[tuple[str | None, datetime | None, str, dict[str, int]]] = []
-        tools: list[tuple[str | None, datetime | None, str]] = []
-        seen_tool_calls: set[tuple[str, str]] = set()
+        tools: list[tuple[str | None, str, _Tool]] = []
+        tool_digest = (
+            hashlib.sha256(source.digest.encode()) if source.version_two else None
+        )
         compactions: list[tuple[str | None, datetime | None]] = []
         timestamps = [source.created_at]
 
@@ -208,6 +260,10 @@ class OpenCodeAdapter:
                 and (timestamp is None or message.updated_at >= timestamp)
             ):
                 completed_at = message.updated_at
+            if tool_digest is not None:
+                # Row updates caused solely by tool state can leave the
+                # normalized timeline unchanged.
+                tool_digest.update(repr((message.external_id, completed_at)).encode())
             timestamps.extend((timestamp, completed_at))
             for part in message.parts:
                 timestamps.extend((part.created_at, part.updated_at))
@@ -266,31 +322,10 @@ class OpenCodeAdapter:
             for part in message.parts:
                 if part.kind == "compaction":
                     compactions.append((active, part.created_at or timestamp))
-                    continue
-                if part.kind != "tool":
-                    continue
-                name = _label(part.data.get("tool") or part.data.get("name"), 512)
-                if not name:
-                    continue
-                if source.version_two and part.external_id:
-                    call_key = (message.external_id, part.external_id)
-                    if call_key in seen_tool_calls:
-                        continue
-                    seen_tool_calls.add(call_key)
-                state_time = _mapping(_mapping(part.data.get("state")).get("time"))
-                part_time = _mapping(part.data.get("time"))
-                tools.append(
-                    (
-                        active,
-                        part.created_at
-                        or _timestamp(
-                            part_time.get("created") or part_time.get("start")
-                        )
-                        or _timestamp(state_time.get("start"))
-                        or timestamp,
-                        name,
-                    )
-                )
+            tools.extend(
+                (active, message.external_id, tool)
+                for tool in _message_tools(message, timestamp)
+            )
 
         ended_at = max(
             (value for value in timestamps if value is not None), default=None
@@ -323,7 +358,20 @@ class OpenCodeAdapter:
                 }
             )
 
-        for sequence, (turn_key, timestamp, name) in enumerate(tools, 1):
+        for sequence, (turn_key, message_id, tool) in enumerate(tools, 1):
+            if tool_digest is not None:
+                # Only the conversation digest retains the ordered identities.
+                # Exclude outcomes so the same invocation can fill missing evidence.
+                tool_digest.update(
+                    repr(
+                        (turn_key, message_id, tool.identity, tool.name, tool.timestamp)
+                    ).encode()
+                )
+            outcome, outcome_source = (
+                source.equivalent_outcomes[sequence - 1]
+                if source.equivalent_outcomes is not None
+                else (tool.outcome, tool.source)
+            )
             turn = turns.get(turn_key or "")
             if turn:
                 turn["tool_calls"] += 1
@@ -333,9 +381,11 @@ class OpenCodeAdapter:
                     "conversation_id": conversation_id,
                     "turn_id": turn["id"] if turn else None,
                     "sequence": sequence,
-                    "timestamp": _iso(timestamp),
-                    "tool_name": name,
-                    "outer_tool_name": name,
+                    "timestamp": _iso(tool.timestamp),
+                    "tool_name": tool.name,
+                    "outer_tool_name": tool.name,
+                    "outcome": outcome,
+                    "outcome_source": outcome_source,
                 }
             )
 
@@ -394,7 +444,11 @@ class OpenCodeAdapter:
                 "tool_calls": len(tools),
                 "compactions": len(compactions),
                 "event_count": source.event_count,
-                "content_hash": source.digest,
+                "content_hash": (
+                    tool_digest.hexdigest()
+                    if tool_digest is not None
+                    else source.digest
+                ),
                 **totals,
             }
         )
@@ -780,12 +834,13 @@ def _read_projection_messages(
         if fork_created_at and created_at and created_at < fork_created_at:
             continue
         budget.json_field(row["data"])
-        digest.update(str(tuple(row)).encode())
+        if not version_two:
+            digest.update(str(tuple(row)).encode())
         message_id = (
             _v2_message_id(row["id"]) if version_two else _label(row["id"], 512)
         )
         kind = _label(row["type"], 64)
-        data = _json_object(row["data"])
+        data = _json_object(row["data"], strict_keys=version_two)
         if not message_id or not kind or data is None:
             malformed += 1
             continue
@@ -800,12 +855,27 @@ def _read_projection_messages(
                 _projection_parts(message_id, data, version_two=version_two)
                 if not version_two or kind == "assistant"
                 else [],
+                row["id"] if version_two else None,
             )
         )
     if part_columns:
         malformed += _read_v2_part_rows(
-            connection, session_id, budget, digest, messages, part_columns
+            connection, session_id, budget, messages, part_columns
         )
+    if version_two:
+        for message in messages:
+            # Keep the existing copy tie-break limited to normalized metadata.
+            digest.update(
+                repr(
+                    (
+                        message.external_id,
+                        message.kind,
+                        message.sequence,
+                        message.created_at,
+                        message.data,
+                    )
+                ).encode()
+            )
     return messages, malformed
 
 
@@ -813,7 +883,6 @@ def _read_v2_part_rows(
     connection: sqlite3.Connection,
     session_id: object,
     budget: ProviderInputBudget,
-    digest: Any,
     messages: list[_Message],
     columns: set[str],
 ) -> int:
@@ -828,27 +897,23 @@ def _read_v2_part_rows(
         )
     )
     by_id = {
-        message.external_id: message
+        message.projection_id: message
         for message in messages
         if message.kind == "assistant"
     }
     malformed = 0
     for row in rows:
-        message = by_id.get(_v2_message_id(row["message_id"]) or "")
+        message = by_id.get(row["message_id"])
         if message is None:  # Includes parts of skipped fork history.
             continue
         budget.json_field(row["data"])
-        digest.update(str(tuple(row)).encode())
-        data = _json_object(row["data"])
-        if data is None:
+        data = _json_object(row["data"], strict_keys=True)
+        part = _v2_tool_part(data or {}, "sqlite-v2-part", row["call_id"])
+        if part.data["name"]:
+            part.created_at = part.created_at or _timestamp(row["time_created"])
+            part.updated_at = part.updated_at or _timestamp(row["time_updated"])
+        else:
             malformed += 1
-            continue
-        part = _v2_tool_part(data, row["call_id"])
-        if part is None:
-            malformed += 1
-            continue
-        part.created_at = part.created_at or _timestamp(row["time_created"])
-        part.updated_at = part.updated_at or _timestamp(row["time_updated"])
         message.parts.append(part)
     return malformed
 
@@ -897,26 +962,117 @@ def _v2_message_metadata(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
-def _v2_tool_part(data: dict[str, Any], call_id: object = None) -> _Part | None:
+def _v2_tool_part(
+    data: dict[str, Any], source: ToolOutcomeSource, call_id: object = None
+) -> _Part:
     name = _label(data.get("name"), 512)
-    if not name:
-        return None
     time = _mapping(data.get("time"))
-    call_id = next(
-        (
-            value
-            for value in (call_id, data.get("id"))
-            if isinstance(value, str) and 0 < len(value) <= 512
-        ),
-        "",
-    )
+    column_id = _tool_id(call_id)
+    embedded = data.get("id")
+    embedded_id = _tool_id(embedded)
+    conflicts = set(embedded.ids) if isinstance(embedded, _RepeatedKey) else set()
+    if column_id and embedded_id and embedded_id != column_id:
+        conflicts.add(embedded_id)
+    identity = column_id or embedded_id
+    state = data.get("state")
+    status = _mapping(state).get("status")
+    kind = data.get("type")
+    outcome: ToolOutcome | None = None
+    if not name or (
+        source == "sqlite-v2-inline"
+        and (isinstance(embedded, _RepeatedKey) or isinstance(kind, _RepeatedKey))
+    ):
+        # Ambiguous entries can invalidate evidence for an identified call.
+        # They supply no invocation, projection coverage, or activity time.
+        if identity:
+            conflicts.add(identity)
+        return _Part(
+            "",
+            "tool",
+            None,
+            None,
+            {"name": None},
+            outcome_source=source,
+            conflicting_call_ids=frozenset(conflicts),
+        )
+    if identity:
+        invalid = (
+            bool(conflicts)
+            or isinstance(embedded, _RepeatedKey)
+            or (call_id is not None and not column_id)
+            or ("type" in data and kind != "tool")
+            or ("id" in data and not embedded_id)
+            or isinstance(state, _RepeatedKey)
+            or isinstance(status, _RepeatedKey)
+        )
+        if invalid:
+            outcome = "unknown"
+        elif status == "completed":
+            outcome = "completed"
+        elif status == "error":
+            outcome = "failed"
     return _Part(
-        call_id,
+        identity,
         "tool",
         _timestamp(time.get("created")),
         _timestamp(time.get("completed")),
         {"name": name},
+        outcome,
+        source,
+        frozenset(conflicts),
     )
+
+
+def _tool_id(value: object) -> str:
+    # Correlation keys can contain percent escapes. Do not normalize or expose them.
+    return value if isinstance(value, str) and 0 < len(value) <= 512 else ""
+
+
+def _message_tools(message: _Message, timestamp: datetime | None) -> list[_Tool]:
+    tools: list[_Tool] = []
+    seen: dict[str, _Tool] = {}
+    ambiguous: set[str] = set()
+    projections: dict[str, ToolOutcomeSource] = {}
+    for part in message.parts:
+        key = part.external_id
+        source = part.outcome_source
+        if source == "sqlite-v1":
+            continue
+        ambiguous.update(part.conflicting_call_ids)
+        if not key:
+            continue
+        if projections.setdefault(key, source) != source:
+            projections[key] = "sqlite-v2-both"
+        if part.conflicting_call_ids:
+            ambiguous.add(key)
+    for part in message.parts:
+        if part.kind != "tool":
+            continue
+        name = _label(part.data.get("tool") or part.data.get("name"), 512)
+        if not name:
+            continue
+        key = part.external_id if part.outcome_source != "sqlite-v1" else ""
+        outcome = "unknown" if key in ambiguous else part.outcome
+        if key and (previous := seen.get(key)) is not None:
+            if previous.outcome != outcome or previous.name != name:
+                previous.outcome = "unknown"
+            continue
+        state_time = _mapping(_mapping(part.data.get("state")).get("time"))
+        part_time = _mapping(part.data.get("time"))
+        tool = _Tool(
+            name,
+            part.created_at
+            or _timestamp(part_time.get("created") or part_time.get("start"))
+            or _timestamp(state_time.get("start"))
+            or timestamp,
+            outcome,
+            projections.get(key, part.outcome_source),
+            key,
+        )
+        tools.append(tool)
+        if key:
+            seen[key] = tool
+    return tools
 
 
 def _projection_parts(
@@ -930,8 +1086,9 @@ def _projection_parts(
         if not isinstance(value, dict):
             continue
         if version_two:
-            if value.get("type") == "tool" and (part := _v2_tool_part(value)):
-                result.append(part)
+            kind = value.get("type")
+            if kind == "tool" or (isinstance(kind, _RepeatedKey) and kind.tool):
+                result.append(_v2_tool_part(value, "sqlite-v2-inline"))
             continue
         kind = _label(value.get("type"), 64)
         if not kind:
@@ -949,11 +1106,34 @@ def _projection_parts(
     return result
 
 
-def _json_object(value: object) -> dict[str, Any] | None:
+def _unique_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key not in result:
+            result[key] = value
+            continue
+        previous = result[key]
+        if isinstance(previous, _RepeatedKey):
+            repeated = previous
+        else:
+            repeated = _RepeatedKey()
+            if key == "id" and (identifier := _tool_id(previous)):
+                repeated.ids.add(identifier)
+            repeated.tool = key == "type" and previous == "tool"
+            result[key] = repeated
+        if key == "id" and (identifier := _tool_id(value)):
+            repeated.ids.add(identifier)
+        repeated.tool |= key == "type" and value == "tool"
+    return result
+
+
+def _json_object(value: object, *, strict_keys: bool = False) -> dict[str, Any] | None:
     if not isinstance(value, str | bytes | bytearray):
         return None
     try:
-        parsed = json.loads(value)
+        parsed = json.loads(
+            value, object_pairs_hook=_unique_json_keys if strict_keys else None
+        )
     except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None

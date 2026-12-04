@@ -24,7 +24,10 @@ class SchemaCompatibilityError(RuntimeError):
 # Stable signed-bigint advisory-lock namespace for ``b"cli-cons"``.
 POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
-CURRENT_DATABASE_REVISION = "0016"
+CURRENT_DATABASE_REVISION = "0017"
+COLUMNS_ADDED_IN_0017: dict[str, frozenset[str]] = {
+    "tool_calls": frozenset({"outcome", "outcome_source"}),
+}
 TABLES_ADDED_IN_0015 = frozenset(
     {
         "metric_series",
@@ -64,10 +67,12 @@ COLUMNS_ADDED_AFTER_0007: dict[str, frozenset[str]] = {
     table_name: COLUMNS_ADDED_IN_0008.get(table_name, frozenset())
     | COLUMNS_ADDED_IN_0009.get(table_name, frozenset())
     | COLUMNS_ADDED_IN_0010.get(table_name, frozenset())
+    | COLUMNS_ADDED_IN_0017.get(table_name, frozenset())
     for table_name in (
         COLUMNS_ADDED_IN_0008.keys()
         | COLUMNS_ADDED_IN_0009.keys()
         | COLUMNS_ADDED_IN_0010.keys()
+        | COLUMNS_ADDED_IN_0017.keys()
     )
 }
 
@@ -157,6 +162,8 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
             "timestamp",
             "tool_name",
             "outer_tool_name",
+            "outcome",
+            "outcome_source",
         }
     ),
     "work_items": frozenset(
@@ -295,6 +302,10 @@ def _preflight_unversioned(connection: Connection) -> None:
         if table_name in COLUMNS_ADDED_IN_0009:
             accepted.add(
                 BASELINE_COLUMNS[table_name] - COLUMNS_ADDED_IN_0009[table_name]
+            )
+        if table_name in COLUMNS_ADDED_IN_0017:
+            accepted.add(
+                BASELINE_COLUMNS[table_name] - COLUMNS_ADDED_IN_0017[table_name]
             )
         if table_name in COLUMNS_ADDED_AFTER_0007:
             accepted.add(
@@ -659,7 +670,7 @@ def _matches_revision_0008_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - TABLES_ADDED_AFTER_0010,
-        COLUMNS_ADDED_IN_0009 | COLUMNS_ADDED_IN_0010,
+        COLUMNS_ADDED_IN_0009 | COLUMNS_ADDED_IN_0010 | COLUMNS_ADDED_IN_0017,
         INDEXES_ADDED_IN_0009,
     )
 
@@ -670,7 +681,7 @@ def _matches_revision_0009_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - TABLES_ADDED_AFTER_0010,
-        COLUMNS_ADDED_IN_0010,
+        COLUMNS_ADDED_IN_0010 | COLUMNS_ADDED_IN_0017,
     )
 
 
@@ -680,6 +691,7 @@ def _matches_revision_0010_layout(connection: Connection) -> bool:
     return _matches_declared_layout(
         connection,
         frozenset(SCHEMA_TABLES) - TABLES_ADDED_AFTER_0010,
+        COLUMNS_ADDED_IN_0017,
     )
 
 
@@ -756,12 +768,22 @@ def upgrade_database(engine: Engine) -> None:
                 elif TABLES_ADDED_IN_0015.intersection(
                     inspect(connection).get_table_names()
                 ):
-                    _reject_unpublished_schema()
+                    from cli_consumption.storage import SCHEMA_TABLES
+
+                    if set(inspect(connection).get_table_names()) != set(
+                        SCHEMA_TABLES
+                    ) or not _matches_declared_layout(
+                        connection, frozenset(SCHEMA_TABLES), COLUMNS_ADDED_IN_0017
+                    ):
+                        _reject_unpublished_schema()
+                    adopt_revision = "0016"
                 elif QUOTA_TABLE in inspect(connection).get_table_names():
                     from cli_consumption.storage import SCHEMA_TABLES
 
                     if not _matches_declared_layout(
-                        connection, frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0015
+                        connection,
+                        frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0015,
+                        COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0014"
@@ -771,6 +793,7 @@ def upgrade_database(engine: Engine) -> None:
                     if not _matches_declared_layout(
                         connection,
                         frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0015 - {QUOTA_TABLE},
+                        COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0013"
@@ -782,6 +805,7 @@ def upgrade_database(engine: Engine) -> None:
                         frozenset(SCHEMA_TABLES)
                         - TABLES_ADDED_IN_0015
                         - {TABLE_ADDED_IN_0013, QUOTA_TABLE},
+                        COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0012"
@@ -793,6 +817,7 @@ def upgrade_database(engine: Engine) -> None:
                         frozenset(SCHEMA_TABLES)
                         - TABLES_ADDED_IN_0015
                         - {TABLE_ADDED_IN_0012, TABLE_ADDED_IN_0013, QUOTA_TABLE},
+                        COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0011"

@@ -109,6 +109,7 @@ SAFE_ROUTES = frozenset(
         "/api/v1/capabilities",
         "/api/v1/snapshots",
         "/api/v1/reporting/dashboard",
+        "/api/v1/reporting/tool-outcomes",
         "/api/v1/reporting/filters",
         "/api/v1/reporting/conversations",
         "/api/v1/reporting/conversation",
@@ -787,7 +788,7 @@ def create_app(
         authorize_read=require_scopes("read"),
         authorize_export=require_scopes("read", "export"),
         authorize_layout=require_scopes("layout"),
-        authorize_budgets=require_scopes("read", authenticated=True),
+        authorize_private_read=require_scopes("read", authenticated=True),
         budgets=budgets,
     )
 

@@ -70,6 +70,7 @@ REPORT_TABLES = (
 UNREPORTED_COLUMNS: dict[str, frozenset[str]] = {
     "conversations": frozenset({"normalization_version"}),
     "model_calls": frozenset({"cache_write_1h_input_tokens", "dedup_key"}),
+    "tool_calls": frozenset({"outcome", "outcome_source"}),
 }
 # Additive token counters stored on conversations, turns, and model calls.
 COUNTER_TOKEN_COLUMNS = (

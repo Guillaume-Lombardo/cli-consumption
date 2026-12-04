@@ -85,7 +85,11 @@ def _aggregated(
     share_safe: bool,
 ) -> dict[str, Any]:
     query = InsightsQuery(window=window, filters=filters, share_safe=share_safe)
-    return aggregate_insights(engine, query).indicators
+    indicators = aggregate_insights(engine, query).indicators
+    indicators.pop(
+        "tool_outcomes", None
+    )  # This metric is omitted from offline datasets.
+    return indicators
 
 
 def test_sql_insights_match_the_crosscheck_fixture(make_engine: Any) -> None:

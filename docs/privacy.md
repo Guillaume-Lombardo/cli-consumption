@@ -17,6 +17,16 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Model identifiers and token counters emitted by the provider, including the
   provider-reported one-hour subset of a model call's cache-write input tokens
 - Tool names and aggregate call counts
+- Reported terminal tool outcomes and fixed projection-format coverage from
+  qualified OpenCode SQLite input. Normalized databases and snapshot transfers
+  carry only `completed`, `failed` or an unknown value, with bounded format
+  labels. Raw tool call IDs correlate parts within a message and contribute to
+  the existing conversation deduplication hash. No raw ID or per-call digest
+  is stored. Tool arguments, results and error text are discarded. Detailed
+  CLI and authorized API output exposes aggregate counts and rates, which
+  can reveal operational activity. Share-safe reports, dashboard datasets,
+  standalone HTML and CSV omit these fields. Retention deletes the outcome
+  with its call.
 - Whitelisted work-item categories, normalized technical status, and timing
 - Model input-to-context-window samples and bounded provider configuration labels
 - Timestamped compaction counts without replacement content or window identifiers
@@ -190,7 +200,7 @@ from the database, but a holder of the repository can match it to the commit. Ho
 truncation keeps daily activity visible while hiding exact commit times.
 
 The counters travel in signed snapshot files, sync requests, and `upload-db`
-extraction as schema-7 `git_commits` records. CSV exports, dashboards, and the reporting
+extraction as `git_commits` records. CSV exports, dashboards, and the reporting
 API omit them. `report git` shows them per project and local day next to the usage
 of the same projects. Collection output adds only the number of repositories read and
 commits found, per-code skip counts (such as `git_repository_untrusted` or

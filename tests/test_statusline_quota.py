@@ -196,7 +196,7 @@ def test_opt_in_records_only_allowed_fields_and_never_transfers_them(
         transferred == original == [item.to_dict() for item in extract_snapshots(path)]
     )
     assert len(transferred) == 2
-    assert all(item["schema_version"] == 7 for item in transferred)
+    assert all(item["schema_version"] == 8 for item in transferred)
     assert len(transferred[0]["rate_limit_samples"]) == 1
     assert transferred[1]["git_commits"] == [git_commit]
     assert any("INSERT INTO" in statement for statement in statements)

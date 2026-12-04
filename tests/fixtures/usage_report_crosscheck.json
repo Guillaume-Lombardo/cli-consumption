@@ -2082,6 +2082,9 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "selectedModels": [
+            "gpt-y"
+          ],
           "shareSafe": false
         },
         "modelCalls": [
@@ -4359,6 +4362,9 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "selectedModels": [
+            "copilot-m"
+          ],
           "shareSafe": false
         },
         "modelCalls": [
@@ -7155,6 +7161,9 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "selectedModels": [
+            "gpt-5"
+          ],
           "shareSafe": false
         },
         "modelCalls": [

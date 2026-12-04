@@ -381,9 +381,9 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
         )
     if unpriced:
         notes.append(
-            "Est. cost n/a: no call could be priced (unknown model, non-additive "
-            "token semantics, no recorded token, or no call); this is not a zero "
-            "value."
+            "Est. cost n/a: no call could be priced (for example an unknown model, "
+            "non-additive token semantics, a counter without a list price, or no "
+            "recorded token); this is not a zero value."
         )
     notes.extend(
         _FLAG_LEGEND[marker]

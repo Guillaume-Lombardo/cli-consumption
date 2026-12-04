@@ -247,7 +247,7 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     name: "Review offline snapshot",
   });
   await expect(exportDialog).toContainText("Share-safe");
-  await expect(exportDialog).toContainText("9 visible widgets");
+  await expect(exportDialog).toContainText("10 visible widgets");
   await expect(exportDialog).toContainText("1 active filters");
   await expect(exportDialog).not.toContainText("project-a");
   await page.getByRole("button", { name: "Download snapshot" }).click();
@@ -258,7 +258,7 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   for await (const chunk of stream) exported += chunk.toString();
   expect(exported).toContain('data-profile="share-safe"');
   expect(exported).toContain('data-theme="dark"');
-  expect(exported).toContain('data-widget-count="9"');
+  expect(exported).toContain('data-widget-count="10"');
   expect(exported).toContain("project-a offline export");
   expect(exported).not.toContain("e2e-export-token");
   expect(exported).not.toMatch(/https?:\/\//);

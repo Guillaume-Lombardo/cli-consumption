@@ -193,9 +193,8 @@ def test_timestamp_export_bounds_preserve_exact_half_open_instant(
     bound: datetime,
 ) -> None:
     canonical = canonical_timestamp(bound)
-    window = parse_export_window(
-        canonical, canonical_timestamp(bound + timedelta(microseconds=1))
-    )
+    end = bound.astimezone(UTC) + timedelta(microseconds=1)
+    window = parse_export_window(canonical, canonical_timestamp(end))
     assert window.since is not None
     assert window.until is not None
     assert canonical_timestamp(window.since) == canonical

@@ -74,7 +74,7 @@ OVERRIDES = [
     ("opencode", "XDG_DATA_HOME", "opencode", "opencode.db"),
     ("openhands", "OPENHANDS_CONVERSATIONS_DIR", "", "id/base_state.json"),
     ("openhands", "OPENHANDS_PERSISTENCE_DIR", "", "conversations/id/base_state.json"),
-    ("pi", "PI_CODING_AGENT_DIR", "", "sessions/project/session.jsonl"),
+    ("pi", "PI_CODING_AGENT_DIR", "", "sessions/--project--/session.jsonl"),
     ("pi", "PI_CODING_AGENT_SESSION_DIR", "", PI_SESSION),
     (
         "plandex",
@@ -270,7 +270,7 @@ def test_override_selects_store_and_handles_empty_missing_and_symlink(
     if variable == "OPENHANDS_CONVERSATIONS_DIR":
         default_marker = f"conversations/{marker}"
     if variable == "PI_CODING_AGENT_SESSION_DIR":
-        default_marker = f"sessions/project/{marker}"
+        default_marker = f"sessions/--project--/{marker}"
     default = local_home / default_home
     _touch(default, default_marker)
     assert detect_local_sources(spec, for_collection=True) == LocalSources((default,))
@@ -588,6 +588,93 @@ def test_direct_session_stores_ignore_nested_legacy_layout(
         assert [row["id"] for row in explicit.conversations] == [
             f"{provider}:nested-id"
         ]
+
+
+@pytest.mark.parametrize(
+    ("store", "status", "malformed"),
+    [
+        ("foreign-only", "no-data", 0),
+        ("valid", "compatible", 0),
+        ("damaged", "degraded", 1),
+    ],
+)
+def test_pi_discovers_only_workspace_journals(
+    local_home: Path, rollout_factory, store: str, status: str, malformed: int
+) -> None:
+    from test_pi_adapter import session
+
+    codex = rollout_factory(local_home / ".codex")
+    pi = local_home / ".pi" / "agent"
+    foreign = pi / "sessions" / "2026" / "08" / "25" / codex.name
+    foreign.parent.mkdir(parents=True)
+    foreign.write_bytes(codex.read_bytes())
+    # Even a Pi-shaped record deep inside an unrelated tree is out of scope.
+    foreign.with_name("forged.jsonl").write_text(
+        json.dumps({"type": "session", "id": CANARY}) + "\n"
+    )
+    (pi / "sessions" / "--linked--").symlink_to(
+        foreign.parent, target_is_directory=True
+    )
+    if store != "foreign-only":
+        journal = session(pi)
+        if store == "damaged":
+            # A real journal with a malformed header is still diagnosable.
+            journal.with_name("2026-08-25T10-00-00.000Z_damaged.jsonl").write_text(
+                json.dumps({"type": "session", "id": [CANARY]}) + "\n"
+            )
+
+    providers = runner.invoke(cli.app, ["providers", "--json"])
+    assert providers.exit_code == 0, providers.output
+    diagnostic = next(
+        row for row in json.loads(providers.stdout)["providers"] if row["name"] == "pi"
+    )
+    assert diagnostic["status"] == status
+    assert diagnostic["issues"] == (["malformed-records"] if malformed else [])
+    assert CANARY not in providers.output
+
+    for mode in ("--no-incremental", "--incremental"):
+        result = runner.invoke(
+            cli.app,
+            [
+                "collect",
+                "--provider",
+                "all",
+                mode,
+                "--database",
+                str(local_home / f"{mode}.sqlite"),
+                "--json",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        rows = {row["provider"]: row for row in json.loads(result.stdout)["ingestions"]}
+        assert rows["codex"]["written"] == 1
+        if store == "foreign-only":
+            assert "pi" not in rows
+        else:
+            assert (rows["pi"]["written"], rows["pi"]["malformed"]) == (1, malformed)
+        assert CANARY not in result.output
+
+
+def test_collect_all_with_explicit_sources_uses_only_their_store_layouts(
+    local_home: Path, rollout_factory
+) -> None:
+    from test_claude_adapter import transcript
+    from test_pi_adapter import session
+
+    session(local_home / ".pi" / "agent")
+    codex = local_home / "codex-copy"
+    claude = local_home / "claude-copy"
+    rollout_factory(codex)
+    transcript(claude)
+    (claude / "sessions").mkdir()
+
+    snapshots = _collect_snapshots("all", [f"codex={codex}", f"claude={claude}"], None)
+    selected = {
+        snapshot.provider: (len(snapshot.conversations), snapshot.malformed_records)
+        for snapshot in snapshots
+    }
+    assert selected["codex"] == selected["claude"] == (1, 0)
+    assert "pi" not in selected
 
 
 def test_openhands_direct_store_ignores_unrelated_inaccessible_directory(

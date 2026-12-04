@@ -21,9 +21,11 @@ Environment values and the selected paths stay private.
 
 ## Collect trusted offline copies
 
-`--source [LABEL=]PATH` points to a provider home directory and can be repeated. With
-`--provider all`, every path is inspected and unmatched sources are rejected. With one
-provider selected, every path must contain that provider's expected store.
+`--source [LABEL=]PATH` points to a provider home directory and can be repeated.
+With `--provider all` and explicit sources, only those directories are inspected.
+Each path can match several providers' store layouts, and unmatched sources are
+rejected. With no explicit sources, `--provider all` discovers local stores.
+With one provider selected, every explicit path must contain that provider's store.
 
 ```bash
 uv run cli-consumption collect --provider codex \

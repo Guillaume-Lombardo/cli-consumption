@@ -469,11 +469,12 @@ def _metrics_clients(
             # A named client without a token must not silently disable auth.
             # The label is not quoted: it has not been checked against tokens.
             raise ValueError("invalid API credential configuration")
+    if DEFAULT_METRICS_CLIENT in clients:
+        # Reserved even without the single token, so restoring it never clashes.
+        raise ValueError(
+            "invalid metrics client label: reserved for the single metrics token"
+        )
     if metrics_token is not None:
-        if DEFAULT_METRICS_CLIENT in clients:
-            raise ValueError(
-                "invalid metrics client label: reserved for the single metrics token"
-            )
         clients = {DEFAULT_METRICS_CLIENT: metrics_token, **clients}
     if len(clients) > MAX_METRICS_CLIENTS:
         raise ValueError(f"at most {MAX_METRICS_CLIENTS} metrics clients are allowed")

@@ -336,7 +336,8 @@ restart again. To rotate the single token without interrupting exporters,
 add a labelled client with a new token, move the exporters to it, then unset
 `CLI_CONSUMPTION_METRICS_TOKEN`. To **revoke** a client, remove its `--metrics-client` entry
 (or unset `CLI_CONSUMPTION_METRICS_TOKEN` for `default`) and restart. The
-revoked token then receives 401, and its budget rows expire within a minute.
+revoked token then receives 401. Its expired budget rows are removed on the next
+metrics write.
 Data cannot be purged per client because no client is recorded on series or
 intervals. If a token is compromised, revoke it and then
 [purge the affected period](#purge-an-affected-otlp-period).

@@ -1129,6 +1129,7 @@ def test_unknown_or_other_scope_tokens_cannot_write_metrics(sqlite: Engine, capl
             {"metrics_token": "a" * 32, "metrics_clients": {"default": "b" * 32}},
             "reserved",
         ),
+        ({"metrics_clients": {"default": "b" * 32}}, "reserved"),
         (
             {"metrics_clients": {"laptop": "a" * 32, "ci": "a" * 32}},
             "a metrics client reuses another credential",

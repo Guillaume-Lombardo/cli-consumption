@@ -636,7 +636,7 @@ collector never logs payloads or rejected values.
 | `metric_identities.value` for `user.account_uuid` | account UUID, keyed HMAC or plaintext | same | same as the series |
 | `metric_identities.value` for `organization.id` | organization UUID, keyed HMAC or plaintext | same | same as the series |
 | `metric_write_budget.client` | operator-chosen, non-secret label of the authenticated metrics client (`default` for `CLI_CONSUMPTION_METRICS_TOKEN`). Never the token or a digest of it | metrics writes | same as the bucket |
-| `metric_write_budget.second`, `intervals`, `series` | server receipt time in epoch seconds and aggregate counts of newly inserted OTLP intervals and series for that client | metrics writes | expired buckets are removed on the next metrics write, about one minute later |
+| `metric_write_budget.second`, `intervals`, `series` | server receipt time in epoch seconds and aggregate counts of newly inserted OTLP intervals and series for that client | metrics writes | expired buckets are removed on the next metrics write after their one-minute window, so a revoked or idle client's rows remain until then |
 | `metric_retention.id`, `cutoff_ns` | fixed singleton and latest applied retention cutoff in epoch nanoseconds | metrics schema. The cutoff advances on `retention --apply` | until schema downgrade, to prevent late replay |
 
 The default `--otlp-identity off` drops identity attributes before inspecting

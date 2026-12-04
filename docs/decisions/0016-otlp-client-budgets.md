@@ -62,8 +62,8 @@ revoke one exporter without rotating the token for all of them.
   record no client, so provenance cannot resolve conflicts and data cannot be
   purged per client. Attributing series to clients changes the deduplication
   rules and needs a separate decision.
-- The label is stored for about one minute in `metric_write_budget`. It is never
-  reported, exported or written to snapshots.
+- The label stays in `metric_write_budget` until the next metrics write after
+  its one-minute window. It is never reported, exported or written to snapshots.
 - The upgrade copies the existing budget rows to the `default` client, so an
   upgrade grants no new budget. The downgrade to `0015` sums the clients' rows
   for each second. Upgrade the collector and stop older binaries before changing

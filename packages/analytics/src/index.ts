@@ -441,12 +441,12 @@ export function createDashboardCalculations(input: unknown) {
       ...calls.map((call) => call.conversationKey),
       ...tools.map((tool) => tool.conversationKey),
     ]);
+    const callConversationKeys = new Set(calls.map((call) => call.conversationKey));
     const conversations = base.filter(
       (conversation) =>
         (conversationInRange(conversation, range) ||
           activeConversationKeys.has(conversation.key)) &&
-        (!filters.model ||
-          calls.some((call) => call.conversationKey === conversation.key)),
+        (!filters.model || callConversationKeys.has(conversation.key)),
     );
     const activeKeys = new Set(conversations.map((conversation) => conversation.key));
     const subagents = data.subagents.filter(

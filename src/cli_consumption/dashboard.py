@@ -798,6 +798,17 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
         metadata["exportWindow"] = context.window.metadata(
             day_precision=context.share_safe
         )
+    if context.filters.models:
+        # The SQL filter keeps whole conversations; the offline dashboard opens on
+        # the selected model so its token and cost totals match the source view.
+        metadata["selectedModels"] = sorted(
+            {
+                context.models.get(model, "model-unmapped")
+                if context.share_safe
+                else model
+                for model in context.filters.models
+            }
+        )
     return metadata
 
 

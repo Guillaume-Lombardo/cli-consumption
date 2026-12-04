@@ -148,11 +148,15 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const calculations = useMemo(() => createDashboardCalculations(data), [data]);
   const [period, setPeriod] = useState("all");
   const [custom, setCustom] = useState({ from: "", to: "" });
-  const [filters, setFilters] = useState<Filters>({
-    machine: "",
-    model: "",
-    project: "",
-    provider: "",
+  const [filters, setFilters] = useState<Filters>(() => {
+    // An export of a single-model query opens on that model, as it was shown.
+    const selected = data.meta.selectedModels ?? [];
+    return {
+      machine: "",
+      model: selected.length === 1 ? (selected[0] ?? "") : "",
+      project: "",
+      provider: "",
+    };
   });
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const embedded = globalThis.__CLI_CONSUMPTION_THEME__;

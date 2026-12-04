@@ -404,6 +404,8 @@ export interface DashboardDatasetV1 {
     shareSafe: boolean;
     exportWindow?: { since: NullableTimestamp; until: NullableTimestamp };
     pricing?: DashboardPricing;
+    /** Model filter of the query that produced the dataset (aliases if share-safe). */
+    selectedModels?: string[];
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -454,6 +456,13 @@ function validCount(value: unknown): boolean {
 }
 
 /** Validate optional pricing metadata; every rendered value is a closed format. */
+function validSelectedModels(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((model) => typeof model === "string"))
+  );
+}
+
 function validPricing(value: unknown): boolean {
   if (value === undefined) return true;
   if (!object(value) || !exactKeys(value, PRICING_KEYS)) return false;
@@ -485,6 +494,7 @@ export function assertDashboardDatasetV1(
     meta === null ||
     typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
     !validPricing((meta as Record<string, unknown>).pricing) ||
+    !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
     throw new TypeError("invalid_dashboard_dataset");

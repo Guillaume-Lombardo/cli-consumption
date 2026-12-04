@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +22,7 @@ from cli_consumption.cli import app
 from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
 from cli_consumption.exporting import MODEL_CALL_COST_COLUMNS, export_csv
 from cli_consumption.pricing import bundled_pricing, load_pricing
+from cli_consumption.reporting import ReportFilters
 from cli_consumption.storage import create_database_engine, ingest_snapshot
 from cli_consumption.usage_report import UsageQuery, aggregate_usage
 
@@ -322,3 +324,63 @@ def test_csv_estimate_stays_exact_and_bounded_for_tiny_override_rates(
     assert len(cell) < 40
     assert Decimal(cell) > 0
     assert Decimal(rows[PRICED_MODEL]["estimated_cost"]) == Decimal("0.041")
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_dataset_records_the_selected_model_with_its_share_safe_alias(
+    engine: Engine, share_safe: bool
+) -> None:
+    unfiltered = build_dashboard_dataset(engine, share_safe=share_safe)
+    dataset = build_dashboard_dataset(
+        engine,
+        share_safe=share_safe,
+        filters=ReportFilters(models=(PRICED_MODEL,)),
+    )
+
+    assert "selectedModels" not in unfiltered["meta"]
+    [selected] = dataset["meta"]["selectedModels"]
+    if share_safe:
+        assert selected.startswith("model-")
+        assert PRICED_MODEL not in json.dumps(dataset["meta"])
+    else:
+        assert selected == PRICED_MODEL
+    # The selection keeps whole conversations; the model is applied when shown.
+    assert {call["model"] for call in dataset["modelCalls"]} >= {selected}
+    assert len({call["model"] for call in dataset["modelCalls"]}) == 2
+
+
+@pytest.mark.skipif(
+    os.environ.get("CLI_CONSUMPTION_BROWSER_GATE") != "1",
+    reason="the dedicated CI job installs Chromium and enables the browser gate",
+)
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_model_filtered_export_opens_on_that_model_and_its_cost(
+    engine: Engine, tmp_path: Path, share_safe: bool
+) -> None:
+    from playwright.sync_api import sync_playwright
+
+    output = tmp_path / "dashboard.html"
+    generate_dashboard(
+        engine,
+        output,
+        share_safe=share_safe,
+        filters=ReportFilters(models=(PRICED_MODEL,)),
+    )
+    selected = _embedded_dataset(output.read_text(encoding="utf-8"))["meta"][
+        "selectedModels"
+    ][0]
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(output.resolve().as_uri(), wait_until="load")
+        model = page.locator("select#model").input_value()
+        headline = (
+            page.locator(".metric-card").filter(has_text="Est. cost").first.inner_text()
+        )
+        browser.close()
+
+    assert model == selected
+    # Only the priced model's call counts; without the filter the sum is partial.
+    assert "$0.04" in headline
+    assert "(partial)" not in headline

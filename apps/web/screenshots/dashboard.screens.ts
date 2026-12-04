@@ -13,8 +13,8 @@ const output = resolve(root, process.env.SCREENSHOT_DIR ?? ".agent-tmp/screens/l
 const demo = pathToFileURL(resolve(root, "docs/demo/dashboard.html")).href;
 const password = "screenshot dashboard password";
 const collector = `http://127.0.0.1:${process.env.SCREENSHOT_COLLECTOR_PORT ?? 4321}`;
-// Phone period views use eight-digit totals: the synthetic counters times 100.
-const TOKEN_SCALE = 100;
+// Phone period views use eight-digit totals: the synthetic counters times 1000.
+const TOKEN_SCALE = 1000;
 
 /** The offline demo with every synthetic token counter multiplied. */
 function scaledDemo(): string {
@@ -97,8 +97,30 @@ async function recordOverflow(page: Page, name: string) {
   );
 }
 
-async function capture(page: Page, name: string) {
+/**
+ * Record the scrolling tables that clip their columns. On a 1440 px desktop every
+ * table outside the explorer must fit whole; phones may scroll a table sideways.
+ */
+async function recordTables(page: Page, name: string) {
+  const clipped = await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        ".table-scroll:not(.conversation-table)",
+      ),
+    ]
+      .filter((region) => region.offsetParent !== null)
+      .filter((region) => region.scrollWidth > region.clientWidth + 1)
+      .map((region) => region.getAttribute("aria-label") ?? region.className),
+  );
+  appendFileSync(
+    resolve(output, "overflow.tsv"),
+    `${name}-tables\t${clipped.length}\t${clipped.join("; ") || "-"}\t${clipped.length ? "CLIPPED" : "ok"}\n`,
+  );
+}
+
+async function capture(page: Page, name: string, device: Device) {
   await recordOverflow(page, name);
+  if (device === "desktop") await recordTables(page, name);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: resolve(output, `${name}-fold.png`) });
   await page.screenshot({ fullPage: true, path: resolve(output, `${name}-full.png`) });
@@ -123,7 +145,7 @@ for (const device of Object.keys(devices) as Device[]) {
       await page.goto(demo);
       await page.locator("[data-widget-type]").first().waitFor();
       await settle(page);
-      await capture(page, `offline-${device}-${theme}`);
+      await capture(page, `offline-${device}-${theme}`, device);
       await context.close();
     });
 
@@ -135,7 +157,7 @@ for (const device of Object.keys(devices) as Device[]) {
       await recordOverflow(page, `login-${device}-${theme}`);
       await page.screenshot({ path: resolve(output, `login-${device}-${theme}.png`) });
       await signIn(page);
-      await capture(page, `persistent-${device}-${theme}`);
+      await capture(page, `persistent-${device}-${theme}`, device);
       await context.close();
     });
   }
@@ -210,6 +232,55 @@ test("period comparison phones", async ({ browser }) => {
     }
   } finally {
     await fetch(`${collector}/__e2e/token-scale/1`, { method: "POST" });
+  }
+});
+
+test("single bound desktop", async ({ browser }) => {
+  for (const theme of themes) {
+    const context = await open(browser, "desktop", theme);
+    const page = await context.newPage();
+    // Only an end date: the label names it rather than "All history". Offline
+    // dates are inclusive; the persistent query's "to" is the exclusive midnight.
+    await page.goto(demo);
+    await page.locator("[data-widget-type]").first().waitFor();
+    await page.locator("#period").selectOption("custom");
+    await page.locator("#customDates").getByLabel("To").fill("2026-08-16");
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `offline-desktop-${theme}-until.png`),
+    });
+    await signIn(page);
+    await page.goto("/dashboard?range=custom&to=2026-08-17");
+    await page.locator("[data-widget-type]").first().waitFor();
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `persistent-desktop-${theme}-until.png`),
+    });
+    await context.close();
+  }
+});
+
+test("token series overall", async ({ browser }) => {
+  // The overall series is a line on the headline's buckets; breakdowns stay columns.
+  for (const device of ["desktop", "mobile"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(demo);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await page.getByLabel("Token series breakdown").selectOption("overall");
+      await settle(page);
+      await page.locator(".catalog-series").screenshot({
+        path: resolve(output, `offline-${device}-${theme}-overall.png`),
+      });
+      await signIn(page);
+      await page.getByLabel("Token series breakdown").selectOption("overall");
+      await settle(page);
+      await page.locator(".catalog-series").screenshot({
+        path: resolve(output, `persistent-${device}-${theme}-overall.png`),
+      });
+      await context.close();
+    }
   }
 });
 

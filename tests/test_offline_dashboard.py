@@ -254,6 +254,18 @@ def test_generated_dashboard_opens_and_interacts_without_network(
 
         page.locator("#period").select_option("custom")
         assert "visible" in (page.locator("#customDates").get_attribute("class") or "")
+        # One bound alone is named as such; "All history" means no bound at all.
+        period_label = page.locator(".headline-period b")
+        custom_from = page.locator("#customDates input[type=date]").nth(0)
+        custom_to = page.locator("#customDates input[type=date]").nth(1)
+        assert period_label.text_content() == "All history"
+        custom_to.fill("2026-08-20")
+        assert period_label.text_content() == "until 20 Aug 2026"
+        custom_to.fill("")
+        custom_from.fill("2026-08-20")
+        assert period_label.text_content() == "from 20 Aug 2026"
+        custom_from.fill("")
+        assert period_label.text_content() == "All history"
 
         first_theme = page.locator("html").get_attribute("data-theme")
         page.locator("#themeToggle").click()

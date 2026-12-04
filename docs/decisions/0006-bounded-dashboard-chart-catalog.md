@@ -31,6 +31,36 @@ visible series, limited to five labelled buckets, and folded into one typed rema
 bucket. Each day carries the same stable bucket IDs; display labels never serve as IDs,
 so legitimate labels such as `Other` or `Overall` cannot collide with UI sentinels.
 
+### Chart forms
+
+Each panel uses the form its data calls for, drawn as inline SVG or CSS without a
+charting library, animation or script-only tooltip. Every value a reader needs is
+written beside its mark, and each chart has a table or text alternative:
+
+- Headline trend and breakdown token series: stacked columns on the shared
+  `ColumnAxis` and `bucketTrend` grain. The rankings stay horizontal bars.
+- Overall token series: one dotted line on the same axis and grain as the headline
+  trend; the peak is labelled and marked in ink. Past 40 buckets only the peak and
+  the last point are marked.
+- Token mix: a single ring of the four mutually exclusive counters, with the total at
+  its centre and a legend giving each count and its share. Shares are whole
+  percentages rounded by largest remainder, so they add up to 100.
+- Turn outcomes: a completion gauge led by "completed / total"; every other status
+  keeps its written count. It is a technical status, not a quality measure.
+- Context pressure: one 0–100% track carrying the median as a fill and the p95 as a
+  tick, both labelled; the panel's other measures stay as readouts.
+- Weekly compaction: a dotted line with the per-100-turn value written at each UTC
+  week; `n/a` breaks the line and is never drawn as zero. The weekly table stays in
+  a disclosure.
+- Activity calendar: active levels fill the cell to 25%, 45%, 65% and 100% of its
+  height inside an outlined cell. Adjacent level fills are below 3:1 against each
+  other, which no four-step single-hue ramp avoids on both themes; the level is read
+  from the filled height, the legend, the cell label and the daily table, while the
+  outline separates an active day from a zero day at 3:1 or more.
+
+`npm run check:contrast` measures every mark colour against its surface at 3:1 and
+every text pair at 4.5:1 in both themes.
+
 ## Consequences
 
 No API or persistence field is added. Detailed operational labels and share-safe

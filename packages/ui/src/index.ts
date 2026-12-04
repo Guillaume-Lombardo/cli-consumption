@@ -235,6 +235,22 @@ export function formatPeriod(start: Date | null, end: Date | null): string {
     : `${startLabel} – ${utcDay(end)} ${year} · ${days} d`;
 }
 
+/**
+ * Name the bounds a selection applies: both as a period, one alone ("from 3 Aug
+ * 2026", "until 16 Aug 2026"), or none ("All history"). A total filtered by a
+ * single bound is never labelled as all history.
+ */
+export function formatBounds(since: Date | null, until: Date | null): string {
+  const valid = (value: Date | null) =>
+    value && !Number.isNaN(value.getTime()) ? value : null;
+  const start = valid(since);
+  const end = valid(until);
+  if (start && end) return formatPeriod(start, end);
+  if (start) return `from ${utcDay(start)} ${start.getUTCFullYear()}`;
+  if (end) return `until ${utcDay(end)} ${end.getUTCFullYear()}`;
+  return "All history";
+}
+
 /** Format a short UTC day label ("8 Aug") for chart axes. */
 export function formatDay(date: string): string {
   const parsed = new Date(`${date}T00:00:00Z`);

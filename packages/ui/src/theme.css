@@ -29,14 +29,10 @@
   --series-5: #6f6a5e;
   /* Token mix: amber and ink only (solid, solid, tint, outline). */
   --mix-0: var(--accent);
-  --mix-text-0: #17120a;
   --mix-1: var(--muted);
-  --mix-text-1: #11110e;
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
   --mix-ring-2: var(--accent);
-  --mix-text-2: var(--ink);
   --mix-ring-3: var(--ink);
-  --mix-text-3: var(--ink);
   /* Calendar: every active day is darker than a zero day and carries an edge at
      3:1 or more against the page and a zero day. */
   --heat-0: var(--sunken);
@@ -80,14 +76,10 @@
   --series-4: #5f8a1c;
   --series-5: #8c8576;
   --mix-0: var(--accent);
-  --mix-text-0: #1a1813;
   --mix-1: var(--ink);
-  --mix-text-1: #fbf8f1;
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
   --mix-ring-2: var(--accent-ink);
-  --mix-text-2: var(--ink);
   --mix-ring-3: var(--ink);
-  --mix-text-3: var(--ink);
   --heat-0: var(--sunken);
   --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
   --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
@@ -122,14 +114,10 @@
     --series-4: #5f8a1c;
     --series-5: #8c8576;
     --mix-0: var(--accent);
-    --mix-text-0: #1a1813;
     --mix-1: var(--ink);
-    --mix-text-1: #fbf8f1;
     --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
     --mix-ring-2: var(--accent-ink);
-    --mix-text-2: var(--ink);
     --mix-ring-3: var(--ink);
-    --mix-text-3: var(--ink);
     --heat-0: var(--sunken);
     --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
     --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
@@ -559,6 +547,19 @@ label {
 
 .metric-delta[data-direction="flat"] b {
   color: var(--muted);
+}
+
+/* Room kept for a change still on its way; only phones stack it under the
+   figure, so only phones would see the page move when it lands. */
+.metric-reserve {
+  display: none;
+  font-size: 0.6875rem;
+  font-weight: 650;
+}
+
+.metric-hero > .metric-reserve {
+  font-size: 1.0625rem;
+  font-weight: 750;
 }
 
 /* The change sits beside the hero figure, bold enough to read at a glance. */
@@ -1045,33 +1046,66 @@ label {
   background: var(--heat-0);
 }
 
-.activity-cell[data-level="1"] {
-  background: var(--heat-1);
-}
-
-.activity-cell[data-level="2"],
-.activity-legend i[data-level="2"] {
-  background: var(--heat-2);
-}
-
-.activity-cell[data-level="3"] {
-  background: var(--heat-3);
-}
-
-.activity-cell[data-level="4"],
-.activity-legend i[data-level="4"] {
-  background: var(--heat-4);
-}
-
-/* An active day of any level is outlined, so a low day never reads as empty. */
+/* An active day of any level is outlined at 3:1 or more, so a low day never reads
+   as empty. Inside the outline the level fills the cell from the bottom (a
+   quarter, under half, two thirds, then the whole cell) in the ramp's tone. Adjacent tones stay under
+   3:1, so the level reads by the filled height; its value is in the label and
+   the table. */
 .activity-cell:is(
   [data-level="1"],
   [data-level="2"],
   [data-level="3"],
   [data-level="4"]
 ),
-.activity-legend i:is([data-level="2"], [data-level="4"]) {
+.activity-legend
+  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) {
+  background: var(--heat-0);
   box-shadow: inset 0 0 0 1px var(--heat-edge);
+}
+
+.activity-cell:is(
+  [data-level="1"],
+  [data-level="2"],
+  [data-level="3"],
+  [data-level="4"]
+)::before,
+.activity-legend
+  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"])::before {
+  /* Inside the outline, which stays visible on every side. */
+  bottom: 1px;
+  content: "";
+  left: 1px;
+  position: absolute;
+  right: 1px;
+}
+
+.activity-cell[data-level="1"]::before,
+.activity-legend i[data-level="1"]::before {
+  background: var(--heat-1);
+  height: 25%;
+}
+
+.activity-cell[data-level="2"]::before,
+.activity-legend i[data-level="2"]::before {
+  background: var(--heat-2);
+  height: 45%;
+}
+
+.activity-cell[data-level="3"]::before,
+.activity-legend i[data-level="3"]::before {
+  background: var(--heat-3);
+  height: 65%;
+}
+
+.activity-cell[data-level="4"]::before,
+.activity-legend i[data-level="4"]::before {
+  /* The busiest level fills the whole cell, outline included (3:1 on the page). */
+  background: var(--heat-4);
+  border-radius: 1px;
+  bottom: 0;
+  height: 100%;
+  left: 0;
+  right: 0;
 }
 
 .activity-cell:focus-visible {
@@ -1100,7 +1134,8 @@ label {
 }
 
 .token-series-panel .activity-legend i,
-.activity-legend.token-legend i {
+.activity-legend.token-legend i,
+.activity-legend.gauge-legend i {
   border-radius: 1px;
   display: inline-block;
   height: 9px;
@@ -1117,7 +1152,7 @@ label {
   min-height: 0;
 }
 
-.trend[data-stack] .trend-plot {
+.token-series-panel .trend-plot {
   height: 8.5rem;
 }
 
@@ -1172,74 +1207,343 @@ label {
   background: var(--series-5);
 }
 
-/* Token mix fills: solid amber, solid neutral, amber tint, outline. */
-.token-segment-0,
-.token-legend .token-segment-0 {
+/* Token mix and turn outcome tones: solid amber, solid neutral, amber tint with
+   its ring, outline. Legends and gauge segments are boxes; ring sectors are SVG. */
+.token-legend .token-segment-0,
+.status-0,
+.gauge-legend .status-0 {
   background: var(--mix-0);
-  color: var(--mix-text-0);
 }
 
-.token-segment-1,
-.token-legend .token-segment-1 {
+.token-legend .token-segment-1,
+.status-1,
+.gauge-legend .status-1 {
   background: var(--mix-1);
-  color: var(--mix-text-1);
 }
 
-.token-segment-2,
-.token-legend .token-segment-2 {
+.token-legend .token-segment-2,
+.status-2,
+.gauge-legend .status-2 {
   background: var(--mix-2);
   box-shadow: inset 0 0 0 1px var(--mix-ring-2);
-  color: var(--mix-text-2);
 }
 
-.token-segment-3,
-.token-legend .token-segment-3 {
+.token-legend .token-segment-3,
+.status-3,
+.gauge-legend .status-3 {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--mix-ring-3);
-  color: var(--mix-text-3);
+}
+
+.mix-sector {
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.mix-sector.token-segment-0 {
+  fill: var(--mix-0);
+}
+
+.mix-sector.token-segment-1 {
+  fill: var(--mix-1);
+}
+
+.mix-sector.token-segment-2 {
+  fill: var(--mix-2);
+  stroke: var(--mix-ring-2);
+}
+
+.mix-sector.token-segment-3 {
+  fill: var(--bg);
+  stroke: var(--mix-ring-3);
 }
 
 .token-composition {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.75rem;
 }
 
 .token-composition h3 {
   margin: 0;
 }
 
-.token-stack {
+/* One ring with the total at its centre, the legend beside it, or under it when
+   the column is narrow. */
+.token-mix {
+  align-items: center;
   display: flex;
-  gap: 2px;
-  height: 1.75rem;
+  flex-wrap: wrap;
+  gap: 1rem 1.75rem;
 }
 
-.token-segment {
-  align-items: center;
-  border-radius: 2px;
-  display: flex;
-  font-size: 0.6875rem;
+.token-ring {
+  flex: 0 0 auto;
+  height: 8.5rem;
+  position: relative;
+  width: 8.5rem;
+}
+
+.token-ring svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.token-ring p {
+  display: grid;
+  inset: 0;
+  line-height: 1.15;
+  margin: 0;
+  place-content: center;
+  position: absolute;
+  text-align: center;
+}
+
+.token-ring b {
+  font-size: 1.125rem;
+  font-stretch: 87.5%;
   font-weight: 700;
-  min-width: 2px;
-  padding: 0 0.4rem;
+}
+
+.token-ring span {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.token-mix .token-legend {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: 0.45rem;
+  /* Keep each count near its label on a wide panel. */
+  max-width: 24rem;
 }
 
 .token-legend li {
   align-items: center;
-  display: inline-flex;
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: 9px minmax(0, 1fr) auto 2.75rem;
+}
+
+.token-legend i {
+  margin: 0;
 }
 
 .token-legend b {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  margin-left: 0.35rem;
+  text-align: right;
 }
 
 .token-share {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  margin-left: 0.3rem;
+  text-align: right;
+}
+
+/* Gauges: one track, its values written beside their marks. */
+.gauge {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.gauge-figure {
+  align-items: baseline;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  gap: 0.25rem 0.6rem;
+  margin: 0;
+}
+
+.gauge-figure b {
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-stretch: 87.5%;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.gauge-track {
+  display: flex;
+  gap: 2px;
+  height: 0.875rem;
+}
+
+.gauge-segment {
+  border-radius: 2px;
+  min-width: 2px;
+}
+
+.gauge-legend li {
+  align-items: center;
+  display: inline-flex;
+}
+
+.gauge-legend b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-left: 0.35rem;
+}
+
+/* Context pressure: 0–100% track, the median filled, the p95 ticked; the p95
+   value sits above the track and the median below, so they never collide. */
+.pressure-plot {
+  padding: 1.35rem 0;
+  position: relative;
+}
+
+.pressure-track {
+  box-shadow: inset 0 0 0 1px var(--rule);
+  display: block;
+  position: relative;
+}
+
+.pressure-track .gauge-segment {
+  display: block;
+  height: 100%;
+}
+
+.pressure-tick {
+  background: var(--ink);
+  bottom: -0.3rem;
+  position: absolute;
+  top: -0.3rem;
+  transform: translateX(-50%);
+  width: 2px;
+}
+
+.pressure-mark {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.pressure-mark b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.pressure-p95 {
+  top: 0;
+}
+
+.pressure-median {
+  bottom: 0;
+}
+
+.pressure-mark[data-edge="start"] {
+  transform: none;
+}
+
+.pressure-mark[data-edge="end"] {
+  transform: translateX(-100%);
+}
+
+/* A line on the trend's own buckets: the polyline spans the plot under the peak
+   rule, points sit on their bucket centres. */
+.trend-area {
+  inset: 2.25rem 0 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.trend-path {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.trend-path polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2px;
+}
+
+.trend-dot {
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  height: 8px;
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, 50%);
+  width: 8px;
+}
+
+.trend-dot[data-peak] {
+  background: var(--ink);
+}
+
+/* Weekly compaction: a point per week with its rate written above it. */
+.point-trend {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.point-trend figcaption {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.point-plot {
+  border-bottom: 1px solid var(--rule);
+  height: 6.5rem;
+  position: relative;
+}
+
+.point-plot .trend-area {
+  inset: 1.6rem 0.25rem 0;
+}
+
+.point-value {
+  height: 0;
+  pointer-events: auto;
+  position: absolute;
+  width: 0;
+}
+
+.point-value .trend-dot {
+  bottom: 0;
+  left: 0;
+}
+
+.point-value b {
+  bottom: 0.45rem;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  left: 0;
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.point-value[data-missing] b {
+  bottom: 0.2rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.compaction-trend {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
 }
 
 .catalog-rankings {
@@ -1427,11 +1731,25 @@ details[open] > summary {
   margin: 0.25rem 0 0;
 }
 
+/* Two tables per row unless three fit whole: a cache table needs about 28rem. */
 .usage-insights .cost-breakdown {
   column-gap: 3rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
   margin-top: 0.5rem;
   row-gap: 1.25rem;
+}
+
+/* Theme toggles name their target theme; phones show its glyph instead. */
+.theme-glyph {
+  display: none;
+  fill: none;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vertical-align: -0.2em;
+  width: 1rem;
 }
 
 /* States. */
@@ -1751,6 +2069,19 @@ footer p {
     padding: 0.3rem 0.45rem;
   }
 
+  .theme-glyph {
+    display: inline-block;
+  }
+
+  .metric-reserve {
+    display: block;
+    visibility: hidden;
+  }
+
+  .theme-word {
+    display: none;
+  }
+
   /* The change drops under the hero figure, so neither is squeezed. */
   .metric-hero {
     grid-template-columns: minmax(0, 1fr);
@@ -1806,6 +2137,12 @@ footer p {
   .custom-range {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* "partial · 12 unpriced" keeps clear of the key figures' middle rule. */
+  .metric-key > p {
+    font-stretch: 75%;
+    letter-spacing: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1824,9 +2161,11 @@ footer p {
 
 @media (forced-colors: active) {
   .trend-col,
+  .trend-dot,
   .fill,
-  .token-segment,
-  .activity-cell {
+  .gauge-segment,
+  .activity-cell,
+  .activity-legend i {
     forced-color-adjust: none;
   }
 }

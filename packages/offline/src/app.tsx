@@ -16,20 +16,24 @@ import {
   formatConversationCost,
   formatDuration,
   formatPercent,
+  formatBounds,
   formatPeriod,
   formatTimestamp,
   plottedSpan,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
+  CompletionGauge,
   Bars,
   ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
   HeadlineMetrics,
   Metric,
+  PressureGauge,
   ScrollRegion,
   Section,
+  ThemeGlyph,
   tokenTrend,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
@@ -234,9 +238,15 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           86_400_000,
       ) + 1
     : 0;
-  const periodLabel = range?.start
-    ? formatPeriod(range.start, range.end)
-    : "All history";
+  // The bounds that apply: a rolling period, a chosen date or the export window.
+  // Only an "all" or open-ended custom period without an export end runs to the
+  // latest data, so its end is not a bound.
+  const openEnd =
+    (period === "all" || (period === "custom" && !custom.to)) && !coverage.until;
+  const periodLabel = formatBounds(
+    range?.start ?? null,
+    openEnd ? null : (range?.end ?? null),
+  );
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,
@@ -409,20 +419,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
     ),
     "turn-outcomes": (
       <Section title="Turn outcomes" note="technical status · not quality">
-        <Bars rows={outcomes} />
+        <CompletionGauge rows={outcomes} />
       </Section>
     ),
     "context-pressure": (
       <Section title="Context pressure" note="input / context window">
+        <PressureGauge
+          median={calculations.percentile(pressures, 0.5)}
+          p95={calculations.percentile(pressures, 0.95)}
+        />
         <div className="mini-grid">
-          <Metric
-            label="Median pressure"
-            value={formatPercent(calculations.percentile(pressures, 0.5))}
-          />
-          <Metric
-            label="Pressure p95"
-            value={formatPercent(calculations.percentile(pressures, 0.95))}
-          />
           <Metric label="Context samples" value={number(slice.contexts.length)} />
           <Metric label="Turn configurations" value={number(slice.settings.length)} />
         </div>
@@ -569,12 +575,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
           </div>
         </div>
         <button
+          aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
           className="secondary"
           id="themeToggle"
           type="button"
           onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}
         >
-          {theme === "dark" ? "Light theme" : "Dark theme"}
+          <ThemeGlyph to={theme === "dark" ? "light" : "dark"} />
+          <span className="theme-word">
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </span>
         </button>
       </header>
       <section className="filter-panel" aria-label="Dashboard filters">

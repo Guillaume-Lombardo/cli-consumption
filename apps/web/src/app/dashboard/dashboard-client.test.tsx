@@ -374,7 +374,47 @@ describe("persistent dashboard", () => {
     expect(container.querySelector(".metric-delta")).toBeNull();
     expect(screen.queryByText(/^compared with/)).toBeNull();
     expect(container.textContent).not.toContain("new");
+    // An answered comparison without a baseline keeps no empty room either.
+    await waitFor(() =>
+      expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0),
+    );
   });
+
+  it.each([
+    ["an end date", "to=2026-08-17", "until 16 Aug 2026"],
+    ["a start date", "from=2026-08-03", "from 3 Aug 2026"],
+  ])(
+    "names a period with only %s instead of All history",
+    async (_case, bound, label) => {
+      window.history.replaceState(null, "", `/dashboard?range=custom&${bound}`);
+      const windows: DashboardQueryV1["window"][] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/dashboard")) {
+          windows.push(requested(init).window);
+          return Response.json(dataset());
+        }
+        if (url.endsWith("/conversations"))
+          return Response.json({ contractVersion: 1, items: [], nextCursor: null });
+        throw new Error("unexpected_test_request");
+      });
+      const { container } = render(<DashboardClient />);
+      await screen.findByRole("heading", { name: "Activity" });
+      expect(container.querySelector(".headline-period b")).toHaveTextContent(label);
+      expect(container.querySelector(".headline-period")).not.toHaveTextContent(
+        "All history",
+      );
+      // One open bound has no equally long previous period, so nothing is reserved.
+      // The selected window is the last one asked for: no previous window follows.
+      const selected = windows.findIndex((window) =>
+        bound.startsWith("to=")
+          ? window.since === null && window.until === "2026-08-17T00:00:00.000Z"
+          : window.since === "2026-08-03T00:00:00.000Z" && window.until === null,
+      );
+      expect(selected).toBe(windows.length - 1);
+      expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0);
+    },
+  );
 
   it("renders the selection before its comparison and explains the attribution", async () => {
     let releasePrevious: (() => void) | undefined;
@@ -392,13 +432,18 @@ describe("persistent dashboard", () => {
       throw new Error("unexpected_test_request");
     });
     const { container } = render(<DashboardClient />);
-    // The current selection is on screen while the previous window is pending.
+    // The current selection is on screen while the previous window is pending,
+    // with room kept for the change lines of the hero and the four key figures.
     await screen.findByRole("heading", { name: "Activity" });
     expect(container.querySelector(".metric-delta")).toBeNull();
+    expect(container.querySelectorAll(".metric-reserve")).toHaveLength(5);
     await waitFor(() => expect(releasePrevious).toBeDefined());
     releasePrevious?.();
     await waitFor(() =>
       expect(container.querySelectorAll(".metric-delta").length).toBeGreaterThan(0),
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0),
     );
     // The same sentence as the offline file, from the shared rule.
     expect(screen.getByText(/^compared with/)).toHaveAttribute(

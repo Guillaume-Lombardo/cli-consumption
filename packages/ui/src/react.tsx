@@ -400,10 +400,14 @@ export function ActivityCatalog({
           <i data-level="-1" />
           <span>Zero</span>
           <i data-level="0" />
+          {/* Each level fills more of its cell, so the level reads by size, not
+              only by a tone close to its neighbours. */}
           <span>Low</span>
+          <i data-level="1" />
           <i data-level="2" />
-          <span>High</span>
+          <i data-level="3" />
           <i data-level="4" />
+          <span>High</span>
         </div>
         <details>
           <summary>Daily values table</summary>
@@ -474,7 +478,9 @@ export function ActivityCatalog({
                   ? "Tokens"
                   : `Tokens by ${effectiveBreakdown}`
               }
-              parts={breakdownBuckets}
+              // The overall total is one series: a line on the headline's buckets
+              // and axis. A breakdown keeps its stacked columns.
+              parts={effectiveBreakdown === "overall" ? undefined : breakdownBuckets}
               points={seriesPoints.map((point) => {
                 const source =
                   effectiveBreakdown === "provider" ? point.providers : point.models;
@@ -488,16 +494,19 @@ export function ActivityCatalog({
                   value: point.total,
                 };
               })}
+              shape={effectiveBreakdown === "overall" ? "line" : "columns"}
               table={false}
             />
-            <div className="activity-legend">
-              {breakdownBuckets.map((bucket, index) => (
-                <span key={bucket.id}>
-                  <i className={`series-color-${index % 6}`} />
-                  {bucket.label}
-                </span>
-              ))}
-            </div>
+            {effectiveBreakdown === "overall" ? null : (
+              <div className="activity-legend">
+                {breakdownBuckets.map((bucket, index) => (
+                  <span key={bucket.id}>
+                    <i className={`series-color-${index % 6}`} />
+                    {bucket.label}
+                  </span>
+                ))}
+              </div>
+            )}
             <details>
               <summary>Token series table</summary>
               <div className="table-scroll">
@@ -546,8 +555,47 @@ export function ActivityCatalog({
 }
 
 /**
- * One whole split into its four mutually exclusive token counters: a tall segmented
- * bar with the share printed where it fits, and a legend carrying every exact count.
+ * Integer percentages of a whole that add up to exactly 100 (largest remainder),
+ * so a printed legend never sums to 99 or 101.
+ */
+export function wholePercentages(values: readonly number[]): number[] {
+  const sum = values.reduce((total, value) => total + Math.max(value, 0), 0);
+  if (!(sum > 0)) return values.map(() => 0);
+  const exact = values.map((value) => (100 * Math.max(value, 0)) / sum);
+  const floors = exact.map(Math.floor);
+  let missing = 100 - floors.reduce((total, value) => total + value, 0);
+  const order = exact
+    .map((value, index) => ({ index, rest: value - Math.floor(value) }))
+    .sort((left, right) => right.rest - left.rest || left.index - right.index);
+  for (const { index } of order) {
+    if (missing <= 0) break;
+    floors[index] = (floors[index] ?? 0) + 1;
+    missing -= 1;
+  }
+  return floors;
+}
+
+/** An annular sector from one angle to another, in a 100 x 100 box. */
+function ringSector(from: number, to: number, outer = 48, inner = 31): string {
+  const point = (radius: number, angle: number) => {
+    const radians = ((angle - 90) * Math.PI) / 180;
+    return `${(50 + radius * Math.cos(radians)).toFixed(3)} ${(50 + radius * Math.sin(radians)).toFixed(3)}`;
+  };
+  const large = to - from > 180 ? 1 : 0;
+  return [
+    `M ${point(outer, from)}`,
+    `A ${outer} ${outer} 0 ${large} 1 ${point(outer, to)}`,
+    `L ${point(inner, to)}`,
+    `A ${inner} ${inner} 0 ${large} 0 ${point(inner, from)}`,
+    "Z",
+  ].join(" ");
+}
+
+/**
+ * One whole split into its four mutually exclusive token counters (ADR 0006):
+ * input, cache reads, visible output and reasoning output never overlap, so the
+ * ring adds up to the total printed at its centre. A legend carries every exact
+ * count and its share; the shares add up to 100%.
  */
 function TokenComposition({
   rows,
@@ -556,50 +604,80 @@ function TokenComposition({
   rows: ReadonlyArray<readonly [string, number]>;
   sum: number;
 }) {
-  const share = (value: number) => (sum > 0 ? (100 * value) / sum : 0);
-  const percent = (value: number) => {
-    const exact = share(value);
-    return exact > 0 && exact < 1 ? "<1%" : `${Math.round(exact)}%`;
+  const shares = wholePercentages(rows.map(([, value]) => value));
+  const percent = (value: number, index: number) => {
+    const rounded = shares[index] ?? 0;
+    return value > 0 && rounded === 0 ? "<1%" : `${rounded}%`;
   };
+  const drawn = rows.filter(([, value]) => value > 0).length;
+  // A gap between sectors, never wider than a small sector itself.
+  const gap = drawn > 1 ? 1.6 : 0;
+  let angle = 0;
+  const sectors = rows.map(([label, value], index) => {
+    const sweep = sum > 0 ? (360 * Math.max(value, 0)) / sum : 0;
+    const from = angle;
+    angle += sweep;
+    if (!(value > 0)) return null;
+    const visible = Math.max(sweep - gap, Math.min(sweep, 0.8));
+    const to = from + Math.min(visible, 359.99);
+    return (
+      <path
+        className={`mix-sector token-segment-${index}`}
+        d={ringSector(from + (sweep - (to - from)) / 2, to + (sweep - (to - from)) / 2)}
+        key={label}
+      >
+        <title>{`${label}: ${value.toLocaleString("en")} (${percent(value, index)})`}</title>
+      </path>
+    );
+  });
   return (
     <div className="token-composition">
       <h3>Token mix</h3>
       {sum > 0 ? (
-        <div
-          className="token-stack"
-          role="img"
-          aria-label={`Provider-reported token composition: ${rows
-            .map(
-              ([label, value]) =>
-                `${label} ${value.toLocaleString("en")} (${percent(value)})`,
-            )
-            .join(", ")}`}
-        >
-          {rows.map(([label, value], index) =>
-            value > 0 ? (
-              <div
-                key={label}
-                className={`token-segment token-segment-${index}`}
-                style={{ flexGrow: value }}
-                title={`${label}: ${value.toLocaleString("en")} (${percent(value)})`}
-              >
-                {share(value) >= 12 ? <span>{percent(value)}</span> : null}
-              </div>
-            ) : null,
-          )}
+        <div className="token-mix">
+          <div
+            className="token-ring"
+            role="img"
+            aria-label={`Provider-reported token composition, ${sum.toLocaleString("en")} tokens: ${rows
+              .map(
+                ([label, value], index) =>
+                  `${label} ${value.toLocaleString("en")} (${percent(value, index)})`,
+              )
+              .join(", ")}`}
+          >
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 100 100">
+              {sectors}
+            </svg>
+            <p aria-hidden="true" title={`${sum.toLocaleString("en")} tokens`}>
+              <b>{compactCount(sum)}</b>
+              <span>tokens</span>
+            </p>
+          </div>
+          <ul className="activity-legend token-legend">
+            {rows.map(([label, value], index) => (
+              <li key={label}>
+                <i className={`token-segment-${index}`} aria-hidden="true" />
+                <span className="token-label">{label}</span>
+                <b>{value.toLocaleString("en")}</b>
+                <span className="token-share">{percent(value, index)}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       ) : (
-        <p className="empty">No token counters in this selection.</p>
+        <>
+          <p className="empty">No token counters in this selection.</p>
+          <ul className="activity-legend token-legend">
+            {rows.map(([label, value], index) => (
+              <li key={label}>
+                <i className={`token-segment-${index}`} aria-hidden="true" />
+                <span className="token-label">{label}</span>
+                <b>{value.toLocaleString("en")}</b>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      <ul className="activity-legend token-legend">
-        {rows.map(([label, value], index) => (
-          <li key={label}>
-            <i className={`token-segment-${index}`} aria-hidden="true" />
-            {label} <b>{value.toLocaleString("en")}</b>
-            {sum > 0 ? <span className="token-share">· {percent(value)}</span> : null}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
@@ -780,6 +858,7 @@ export function Metric({
   deltaLabel,
   help,
   label,
+  reserveDelta = false,
   title,
   value,
   variant,
@@ -788,6 +867,8 @@ export function Metric({
   deltaLabel?: string;
   help?: string;
   label: string;
+  /** Keep the change line's room while a comparison is still expected. */
+  reserveDelta?: boolean;
   title?: string;
   value: string;
   variant?: "hero" | "key" | "readout";
@@ -800,7 +881,13 @@ export function Metric({
     >
       <span>{label}</span>
       <strong>{value}</strong>
-      {delta ? <Delta change={delta} label={deltaLabel} /> : null}
+      {delta ? (
+        <Delta change={delta} label={deltaLabel} />
+      ) : reserveDelta ? (
+        <small aria-hidden="true" className="metric-reserve">
+          &nbsp;
+        </small>
+      ) : null}
       {help ? <p>{help}</p> : null}
     </article>
   );
@@ -928,6 +1015,7 @@ export function HeadlineMetrics({
   id,
   period,
   previous,
+  reserveChanges = false,
   tokensHelp,
   tokensPerTurnTitle,
   trend,
@@ -943,6 +1031,11 @@ export function HeadlineMetrics({
     HeadlineValues,
     "activeDays" | "closedTurns" | "conversations" | "cost" | "tokens"
   > | null;
+  /**
+   * A bounded period whose comparison may still arrive: its change lines keep
+   * their room on phones, so the figures below do not move when it lands.
+   */
+  reserveChanges?: boolean;
   tokensHelp: string;
   tokensPerTurnTitle?: string;
   trend: ReadonlyArray<{ date: string; value: number }>;
@@ -968,6 +1061,7 @@ export function HeadlineMetrics({
           delta={change(values.tokens, previous?.tokens)}
           deltaLabel={deltaLabel}
           help={tokensHelp}
+          reserveDelta={reserveChanges}
           label="Total tokens"
           value={exactCount(values.tokens)}
           variant="hero"
@@ -981,6 +1075,7 @@ export function HeadlineMetrics({
               costComparable ? change(values.cost.amount, previous?.cost.amount) : null
             }
             deltaLabel={deltaLabel}
+            reserveDelta={reserveChanges}
             help={costMarker(values.cost)}
             label="Est. cost"
             title={costHelp(values.cost)}
@@ -990,6 +1085,7 @@ export function HeadlineMetrics({
           <Metric
             delta={change(values.closedTurns, previous?.closedTurns)}
             deltaLabel={deltaLabel}
+            reserveDelta={reserveChanges}
             label="Closed turns"
             value={exactCount(values.closedTurns)}
             variant="key"
@@ -997,6 +1093,7 @@ export function HeadlineMetrics({
           <Metric
             delta={change(values.activeDays, previous?.activeDays)}
             deltaLabel={deltaLabel}
+            reserveDelta={reserveChanges}
             label="Active days"
             value={exactCount(values.activeDays)}
             variant="key"
@@ -1004,6 +1101,7 @@ export function HeadlineMetrics({
           <Metric
             delta={change(values.conversations, previous?.conversations)}
             deltaLabel={deltaLabel}
+            reserveDelta={reserveChanges}
             label="Conversations"
             value={exactCount(values.conversations)}
             variant="key"
@@ -1166,6 +1264,65 @@ function bucketTitle(bucket: TrendBucket, grain: TrendGrain): string {
     : `${monthLabel(bucket.date)}: ${value}${partial}`;
 }
 
+/** Above this many buckets a line keeps only its peak and last points marked. */
+const LINE_DOT_LIMIT = 40;
+
+/**
+ * The same buckets as the columns, drawn as a line through each bucket centre, so
+ * the axis and the peak label stay where the columns would put them. Points are
+ * marked while they stay apart; each keeps its exact value on hover.
+ */
+function TrendLine({
+  buckets,
+  grain,
+  peak,
+  peakIndex,
+}: {
+  buckets: readonly TrendBucket[];
+  grain: TrendGrain;
+  peak: number;
+  peakIndex: number;
+}) {
+  const count = buckets.length;
+  const height = (value: number) => (peak > 0 ? Math.max(0, value) / peak : 0);
+  const marked = (index: number) =>
+    count <= LINE_DOT_LIMIT || index === peakIndex || index === count - 1;
+  return (
+    <span className="trend-area">
+      <svg
+        aria-hidden="true"
+        className="trend-path"
+        focusable="false"
+        preserveAspectRatio="none"
+        viewBox={`0 0 ${count} 100`}
+      >
+        <polyline
+          points={buckets
+            .map(
+              (bucket, index) => `${index + 0.5},${100 - 100 * height(bucket.value)}`,
+            )
+            .join(" ")}
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      {buckets.map((bucket, index) =>
+        marked(index) ? (
+          <span
+            className="trend-dot"
+            data-peak={index === peakIndex ? "true" : undefined}
+            key={bucket.date}
+            style={{
+              bottom: `${100 * height(bucket.value)}%`,
+              left: `${(100 * (index + 0.5)) / count}%`,
+            }}
+            title={bucketTitle(bucket, grain)}
+          />
+        ) : null,
+      )}
+    </span>
+  );
+}
+
 /** One rendering of a trend at one grain: columns, peak, reference rule and axis. */
 function TrendPlot({
   buckets,
@@ -1175,6 +1332,7 @@ function TrendPlot({
   label,
   note,
   parts,
+  shape = "columns",
 }: {
   buckets: readonly TrendBucket[];
   density: "fine" | "coarse";
@@ -1183,6 +1341,7 @@ function TrendPlot({
   label: string;
   note?: string;
   parts?: readonly TrendPart[];
+  shape?: "columns" | "line";
 }) {
   const peakIndex = buckets.reduce(
     (best, bucket, index) =>
@@ -1206,7 +1365,12 @@ function TrendPlot({
       ? buckets.map((bucket) => monthLabel(bucket.date))
       : dayLabels(buckets.map((bucket) => bucket.date));
   return (
-    <div className="trend-variant" data-density={density} data-grain={grain}>
+    <div
+      className="trend-variant"
+      data-density={density}
+      data-grain={grain}
+      data-shape={shape}
+    >
       <p className="trend-caption">{caption}</p>
       <div
         className="trend-plot"
@@ -1214,42 +1378,52 @@ function TrendPlot({
         aria-label={`${caption}: ${buckets.length} ${grain}s from ${first.date} to ${lastDay}; peak ${format(peak.value)} ${grain === "day" ? "on" : `in the ${grain} from`} ${peak.date}.`}
         style={{ "--trend-count": buckets.length } as CSSProperties}
       >
-        {buckets.map((bucket, index) => {
-          const share = bucket.value / peak.value;
-          return (
-            <span
-              className="trend-col"
-              // Separators only where a column is tall enough to keep every part.
-              data-compact={parts && share < 0.2 ? "true" : undefined}
-              data-peak={index === peakIndex ? "true" : undefined}
-              data-stack={parts ? "true" : undefined}
-              data-zero={bucket.value <= 0 ? "true" : undefined}
-              key={bucket.date}
-              style={
-                bucket.value > 0
-                  ? // A measured bucket always keeps a visible column.
-                    { height: `max(3px, ${100 * share}%)` }
-                  : undefined
-              }
-              title={bucketTitle(bucket, grain)}
-            >
-              {parts && bucket.value > 0
-                ? parts.map((part, partIndex) => {
-                    const value = bucket.parts?.[partIndex] ?? 0;
-                    // A part without tokens takes no room and no separator.
-                    return value > 0 ? (
-                      <i
-                        className={`series-color-${partIndex % 6}`}
-                        key={part.id}
-                        style={{ flexGrow: value }}
-                        title={`${part.label}: ${value.toLocaleString("en")}`}
-                      />
-                    ) : null;
-                  })
-                : null}
-            </span>
-          );
-        })}
+        {shape === "line" ? (
+          <TrendLine
+            buckets={buckets}
+            grain={grain}
+            peak={peak.value}
+            peakIndex={peakIndex}
+          />
+        ) : null}
+        {shape === "line"
+          ? null
+          : buckets.map((bucket, index) => {
+              const share = bucket.value / peak.value;
+              return (
+                <span
+                  className="trend-col"
+                  // Separators only where a column is tall enough to keep every part.
+                  data-compact={parts && share < 0.2 ? "true" : undefined}
+                  data-peak={index === peakIndex ? "true" : undefined}
+                  data-stack={parts ? "true" : undefined}
+                  data-zero={bucket.value <= 0 ? "true" : undefined}
+                  key={bucket.date}
+                  style={
+                    bucket.value > 0
+                      ? // A measured bucket always keeps a visible column.
+                        { height: `max(3px, ${100 * share}%)` }
+                      : undefined
+                  }
+                  title={bucketTitle(bucket, grain)}
+                >
+                  {parts && bucket.value > 0
+                    ? parts.map((part, partIndex) => {
+                        const value = bucket.parts?.[partIndex] ?? 0;
+                        // A part without tokens takes no room and no separator.
+                        return value > 0 ? (
+                          <i
+                            className={`series-color-${partIndex % 6}`}
+                            key={part.id}
+                            style={{ flexGrow: value }}
+                            title={`${part.label}: ${value.toLocaleString("en")}`}
+                          />
+                        ) : null;
+                      })
+                    : null}
+                </span>
+              );
+            })}
         <span
           aria-hidden="true"
           className="trend-peak"
@@ -1284,6 +1458,7 @@ export function TrendColumns({
   note,
   parts,
   points,
+  shape = "columns",
   table = true,
 }: {
   emptyText: string;
@@ -1293,6 +1468,8 @@ export function TrendColumns({
   /** Stacked parts drawn in each column, in legend order. */
   parts?: readonly TrendPart[];
   points: readonly TrendPoint[];
+  /** A single series may be drawn as a line on the same buckets and axis. */
+  shape?: "columns" | "line";
   /** A hidden daily table; off when the caller already shows one. */
   table?: boolean;
 }) {
@@ -1307,7 +1484,12 @@ export function TrendColumns({
   const fine = trendGrain(points.length, 120);
   const coarse = trendGrain(points.length, 36);
   return (
-    <figure className="trend" data-stack={parts ? "true" : undefined} ref={trackTrend}>
+    <figure
+      className="trend"
+      data-shape={shape}
+      data-stack={parts ? "true" : undefined}
+      ref={trackTrend}
+    >
       <figcaption className="sr-only">{`${label}, ${points.length} UTC days`}</figcaption>
       <TrendPlot
         buckets={bucketTrend(points, fine)}
@@ -1317,6 +1499,7 @@ export function TrendColumns({
         label={label}
         note={note}
         parts={parts}
+        shape={shape}
       />
       {coarse !== fine ? (
         <TrendPlot
@@ -1327,6 +1510,7 @@ export function TrendColumns({
           label={label}
           note={note}
           parts={parts}
+          shape={shape}
         />
       ) : null}
       {/* Tables ignore a clipped height, so the hidden table sits in a clipped box. */}
@@ -1377,6 +1561,232 @@ export function Bars({
         </li>
       ))}
     </ul>
+  );
+}
+
+const statusLabel = (status: string) => status.replaceAll("_", " ");
+
+/**
+ * Turn outcomes as one segmented gauge: the completed share leads ("6 / 8
+ * completed"), every other status follows as a labelled segment, and each count
+ * is printed under the track. A technical status, never a quality score.
+ */
+export function CompletionGauge({
+  rows,
+}: {
+  rows: ReadonlyArray<readonly [string, number]>;
+}) {
+  const total = rows.reduce((sum, [, value]) => sum + Math.max(value, 0), 0);
+  if (!(total > 0)) return <p className="empty">No matching measurements.</p>;
+  const completed = rows.find(([status]) => status === "completed")?.[1] ?? 0;
+  // Completed is the solid signal; the other statuses take the neutral, tint and
+  // outline tones in descending count.
+  const ordered: Array<readonly [string, number, number]> = [
+    ...(completed > 0 ? [["completed", completed, 0] as const] : []),
+    ...rows
+      .filter(([status, value]) => status !== "completed" && value > 0)
+      .map(
+        ([status, value], index) => [status, value, Math.min(3, index + 1)] as const,
+      ),
+  ];
+  const share = formatPercent((100 * completed) / total);
+  const summary = `${completed.toLocaleString("en")} / ${total.toLocaleString("en")} completed`;
+  return (
+    <div className="gauge completion-gauge">
+      <p className="gauge-figure">
+        <b>{summary}</b> <span>{share}</span>
+      </p>
+      <div
+        className="gauge-track"
+        role="img"
+        aria-label={`Turn outcomes: ${summary} (${share}); ${ordered
+          .map(
+            ([status, value]) => `${statusLabel(status)} ${value.toLocaleString("en")}`,
+          )
+          .join(", ")}.`}
+      >
+        {ordered.map(([status, value, tone]) => (
+          <span
+            className={`gauge-segment status-${tone}`}
+            key={status}
+            style={{ flexGrow: value }}
+            title={`${statusLabel(status)}: ${value.toLocaleString("en")}`}
+          />
+        ))}
+      </div>
+      <ul className="activity-legend gauge-legend">
+        {ordered.map(([status, value, tone]) => (
+          <li key={status}>
+            <i aria-hidden="true" className={`status-${tone}`} />
+            {statusLabel(status)} <b>{value.toLocaleString("en")}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A marker label kept inside its track near either end. */
+function markerEdge(position: number): "start" | "end" | undefined {
+  return position < 12 ? "start" : position > 88 ? "end" : undefined;
+}
+
+/**
+ * Context pressure on one 0–100% track: the median fills it, the p95 is a tick,
+ * and both values are written at their marks. Pressures are percentages of the
+ * context window; an unmeasured value draws no mark.
+ */
+export function PressureGauge({
+  median,
+  p95,
+}: {
+  median: number | null;
+  p95: number | null;
+}) {
+  const clamp = (value: number | null) =>
+    value === null || !Number.isFinite(value)
+      ? null
+      : Math.min(100, Math.max(0, value));
+  const middle = clamp(median);
+  const high = clamp(p95);
+  if (middle === null && high === null)
+    return <p className="empty">No context samples in this selection.</p>;
+  return (
+    <div className="gauge pressure-gauge">
+      <div
+        className="pressure-plot"
+        role="img"
+        aria-label={`Context pressure: median ${formatPercent(median)}, p95 ${formatPercent(p95)} of the context window.`}
+      >
+        {high !== null ? (
+          <span
+            className="pressure-mark pressure-p95"
+            data-edge={markerEdge(high)}
+            style={{ left: `${high}%` }}
+          >
+            p95 <b>{formatPercent(p95)}</b>
+          </span>
+        ) : null}
+        <span className="gauge-track pressure-track">
+          {middle !== null ? (
+            <span className="gauge-segment status-0" style={{ width: `${middle}%` }} />
+          ) : null}
+          {high !== null ? (
+            <span className="pressure-tick" style={{ left: `${high}%` }} />
+          ) : null}
+        </span>
+        {middle !== null ? (
+          <span
+            className="pressure-mark pressure-median"
+            data-edge={markerEdge(middle)}
+            style={{ left: `${middle}%` }}
+          >
+            median <b>{formatPercent(median)}</b>
+          </span>
+        ) : null}
+      </div>
+      <div className="trend-axis pressure-axis" aria-hidden="true">
+        <span>0%</span>
+        <span className="trend-axis-middle" style={{ left: "50%" }}>
+          50%
+        </span>
+        <span>100%</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The weekly compaction rate as a line with a point per UTC week and its value
+ * written above it; a week without turns has no rate and breaks the line. The
+ * counts stay in a table under a disclosure.
+ */
+function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"] }) {
+  const count = trend.length;
+  const peak = Math.max(0, ...trend.map((week) => week.per100Turns ?? 0));
+  const height = (value: number) => (peak > 0 ? value / peak : 0);
+  const runs: string[] = [];
+  let run: string[] = [];
+  trend.forEach((week, index) => {
+    if (week.per100Turns === null) {
+      if (run.length) runs.push(run.join(" "));
+      run = [];
+      return;
+    }
+    run.push(`${index + 0.5},${100 - 100 * height(week.per100Turns)}`);
+  });
+  if (run.length) runs.push(run.join(" "));
+  const rate = (value: number | null) => (value === null ? "n/a" : value.toFixed(1));
+  return (
+    <figure className="point-trend">
+      <figcaption>Weekly compaction trend · per 100 turns</figcaption>
+      <div
+        className="point-plot"
+        role="img"
+        aria-label={`Compactions per 100 turns by UTC week: ${trend
+          .map((week) => `week of ${week.week} ${rate(week.per100Turns)}`)
+          .join(", ")}.`}
+        style={{ "--trend-count": count } as CSSProperties}
+      >
+        <span className="trend-area">
+          <svg
+            aria-hidden="true"
+            className="trend-path"
+            focusable="false"
+            preserveAspectRatio="none"
+            viewBox={`0 0 ${count} 100`}
+          >
+            {runs.map((points) => (
+              <polyline
+                key={points}
+                points={points}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </svg>
+          {trend.map((week, index) => (
+            <span
+              className="point-value"
+              data-missing={week.per100Turns === null ? "true" : undefined}
+              key={week.week}
+              style={{
+                bottom: `${100 * height(week.per100Turns ?? 0)}%`,
+                left: `${(100 * (index + 0.5)) / count}%`,
+              }}
+              title={`Week of ${week.week}: ${week.events.toLocaleString("en")} compactions over ${week.turns.toLocaleString("en")} turns`}
+            >
+              {week.per100Turns === null ? null : <i className="trend-dot" />}
+              <b>{rate(week.per100Turns)}</b>
+            </span>
+          ))}
+        </span>
+      </div>
+      <ColumnAxis labels={dayLabels(trend.map((week) => week.week))} />
+    </figure>
+  );
+}
+
+/**
+ * A moon or a sun for the theme a toggle switches to. Phones show it in place of
+ * the word; the button keeps its accessible name either way.
+ */
+export function ThemeGlyph({ to }: { to: "dark" | "light" }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className="theme-glyph"
+      focusable="false"
+      viewBox="0 0 24 24"
+    >
+      {to === "dark" ? (
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+        </>
+      )}
+    </svg>
   );
 }
 
@@ -1471,9 +1881,15 @@ function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[
         <thead>
           <tr>
             <th scope="col">Label</th>
-            <th scope="col">Cache read rate</th>
-            <th scope="col">Cache reads</th>
-            <th scope="col">Input tokens</th>
+            <th scope="col" title="Cache read rate: cache reads / input tokens">
+              Hit rate
+            </th>
+            <th scope="col" title="Cache read tokens">
+              Reads
+            </th>
+            <th scope="col" title="Input tokens">
+              Input
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1597,31 +2013,39 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
         <CacheTable caption="Cache read rate by model" rows={cache.byModel} />
         <CacheTable caption="Cache read rate by project" rows={cache.byProject} />
         {compaction.trend.length ? (
-          <ScrollRegion label="Scrollable weekly compaction trend">
-            <table>
-              <caption>Weekly compaction trend (UTC weeks)</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Week of</th>
-                  <th scope="col">Compactions</th>
-                  <th scope="col">Turns</th>
-                  <th scope="col">Per 100 turns</th>
-                </tr>
-              </thead>
-              <tbody>
-                {compaction.trend.map((week) => (
-                  <tr key={week.week}>
-                    <th scope="row">{week.week}</th>
-                    <td>{count(week.events)}</td>
-                    <td>{count(week.turns)}</td>
-                    <td>
-                      {week.per100Turns === null ? "n/a" : week.per100Turns.toFixed(1)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollRegion>
+          <div className="compaction-trend">
+            <CompactionTrend trend={compaction.trend} />
+            <details>
+              <summary>Weekly compaction table</summary>
+              <ScrollRegion label="Scrollable weekly compaction trend">
+                <table>
+                  <caption>Weekly compaction trend (UTC weeks)</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Week of</th>
+                      <th scope="col">Compactions</th>
+                      <th scope="col">Turns</th>
+                      <th scope="col">Per 100 turns</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {compaction.trend.map((week) => (
+                      <tr key={week.week}>
+                        <th scope="row">{week.week}</th>
+                        <td>{count(week.events)}</td>
+                        <td>{count(week.turns)}</td>
+                        <td>
+                          {week.per100Turns === null
+                            ? "n/a"
+                            : week.per100Turns.toFixed(1)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollRegion>
+            </details>
+          </div>
         ) : null}
       </div>
     </div>

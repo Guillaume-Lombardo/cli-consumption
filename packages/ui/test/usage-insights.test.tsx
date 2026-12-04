@@ -149,19 +149,49 @@ describe("usage insights panel", () => {
           compaction: {
             ...unavailable.compaction,
             ...coverage(["claude"], []),
-            events: 2,
-            turns: 0,
-            trend: [{ week: "2026-08-03", events: 2, turns: 0, per100Turns: null }],
+            events: 5,
+            turns: 30,
+            trend: [
+              { week: "2026-08-03", events: 2, turns: 0, per100Turns: null },
+              { week: "2026-08-10", events: 1, turns: 10, per100Turns: 10 },
+              { week: "2026-08-17", events: 2, turns: 20, per100Turns: 10 },
+            ],
           },
         },
       }),
     );
+    const cache = screen.getByRole("table", { name: "Cache read rate by model" });
+    expect(cache).toHaveTextContent("gpt-590.0%9001,000");
+    // Short headers keep every column inside the panel; their titles say more.
     expect(
-      screen.getByRole("table", { name: "Cache read rate by model" }),
-    ).toHaveTextContent("gpt-590.0%9001,000");
-    const trend = screen.getByRole("table", {
-      name: "Weekly compaction trend (UTC weeks)",
-    });
-    expect(trend).toHaveTextContent("2026-08-0320n/a");
+      [...cache.querySelectorAll("thead th")].map((node) => [
+        node.textContent,
+        node.getAttribute("title"),
+      ]),
+    ).toEqual([
+      ["Label", null],
+      ["Hit rate", "Cache read rate: cache reads / input tokens"],
+      ["Reads", "Cache read tokens"],
+      ["Input", "Input tokens"],
+    ]);
+    // The weekly rate is a line with its value written at each point; a week
+    // without turns has no point and breaks the line.
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    expect(line).toHaveAccessibleName(
+      "Compactions per 100 turns by UTC week: week of 2026-08-03 n/a, week of 2026-08-10 10.0, week of 2026-08-17 10.0.",
+    );
+    expect(
+      [...line.querySelectorAll(".point-value")].map((node) => node.textContent),
+    ).toEqual(["n/a", "10.0", "10.0"]);
+    expect(line.querySelectorAll(".trend-dot")).toHaveLength(2);
+    expect(
+      [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
+    ).toEqual(["1.5,0 2.5,0"]);
+    // The counts stay available in a table under a disclosure.
+    const summary = screen.getByText("Weekly compaction table");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(
+      screen.getByRole("table", { name: "Weekly compaction trend (UTC weeks)" }),
+    ).toHaveTextContent("2026-08-0320n/a");
   });
 });

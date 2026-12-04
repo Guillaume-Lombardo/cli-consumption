@@ -19,20 +19,24 @@ import {
   formatConversationCost,
   formatDuration,
   formatPercent,
+  formatBounds,
   formatPeriod,
   formatTimestamp,
   plottedSpan,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
+  CompletionGauge,
   Bars,
   ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
   HeadlineMetrics,
   Metric,
+  PressureGauge,
   ScrollRegion,
   Section,
+  ThemeGlyph,
   tokenTrend,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
@@ -306,6 +310,7 @@ function Filters({
 }
 
 function MetricsView({
+  comparing = false,
   data,
   editing,
   layout,
@@ -315,6 +320,8 @@ function MetricsView({
   query,
   slice,
 }: {
+  /** The previous period is still being fetched for this selection. */
+  comparing?: boolean;
   data: DashboardDatasetResponse;
   editing: boolean;
   previous: { data: DashboardDatasetResponse; slice: DashboardSlice } | null;
@@ -354,10 +361,8 @@ function MetricsView({
   // The total covers the whole period; only the chart is bounded (52 UTC weeks),
   // so the plotted span is named on the chart, never on the total.
   const trendNote = plottedSpan(trend, scope.since);
-  const periodLabel =
-    bounds.since && bounds.until
-      ? formatPeriod(bounds.since, bounds.until)
-      : "All history";
+  // One bound alone is named as such; "All history" means no bound at all.
+  const periodLabel = formatBounds(bounds.since, bounds.until);
   const previousBounds = previous ? windowBounds(previous.data.window) : null;
   // The rule shared with the offline file: the previous period must hold
   // conversations. The collector's coverage is open, so no other bound applies.
@@ -425,6 +430,7 @@ function MetricsView({
         currency={currency}
         period={periodLabel}
         previous={previousValues}
+        reserveChanges={comparing}
         tokensHelp="Provider counters · not billing data"
         tokensPerTurnTitle="Median of additive token counters per closed turn"
         trend={trend}
@@ -519,20 +525,16 @@ function MetricsView({
     ),
     "turn-outcomes": (
       <Section title="Turn outcomes" note="technical status · not quality">
-        <Bars rows={outcomes} />
+        <CompletionGauge rows={outcomes} />
       </Section>
     ),
     "context-pressure": (
       <Section title="Context pressure" note="input / context window">
+        <PressureGauge
+          median={calculations.percentile(contextPressures, 0.5)}
+          p95={calculations.percentile(contextPressures, 0.95)}
+        />
         <div className="mini-grid">
-          <Metric
-            label="Median pressure"
-            value={formatPercent(calculations.percentile(contextPressures, 0.5))}
-          />
-          <Metric
-            label="Pressure p95"
-            value={formatPercent(calculations.percentile(contextPressures, 0.95))}
-          />
           <Metric label="Context samples" value={number(slice.contexts.length)} />
           <Metric label="Turn configurations" value={number(slice.settings.length)} />
         </div>
@@ -899,6 +901,9 @@ export function DashboardClient() {
   // selected query, so the figures, the explorer and the export never mix two.
   const [loaded, setLoaded] = useState<LoadedSelection | null>(null);
   const [previous, setPrevious] = useState<LoadedSelection | null>(null);
+  // The load whose comparison has answered, failed or been refused: until then a
+  // bounded period keeps room for its change lines.
+  const [compared, setCompared] = useState(0);
   const loadRequest = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
@@ -1151,7 +1156,10 @@ export function DashboardClient() {
             slice: selectRenderedSlice(previousPayload, model),
           });
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          if (!controller.signal.aborted) setCompared(request);
+        });
     };
     void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
       .then((payload) => {
@@ -1184,6 +1192,10 @@ export function DashboardClient() {
   const current = loaded?.query === query ? loaded : null;
   // A comparison answered for a failed attempt never pairs with a later retry.
   const comparison = current && previous?.request === current.request ? previous : null;
+  const comparing =
+    current !== null &&
+    previousWindow(current.query) !== null &&
+    compared !== current.request;
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));
@@ -1323,8 +1335,11 @@ export function DashboardClient() {
             type="button"
             onClick={toggleTheme}
           >
-            {theme === "light" ? "Dark" : "Light"}
-            <span className="wide-only"> theme</span>
+            <ThemeGlyph to={theme === "light" ? "dark" : "light"} />
+            <span className="theme-word">
+              {theme === "light" ? "Dark" : "Light"}
+              <span className="wide-only"> theme</span>
+            </span>
           </button>
           <button className="secondary" type="button" onClick={() => void signOut()}>
             Sign out
@@ -1536,6 +1551,7 @@ export function DashboardClient() {
                 "Widget removed from the draft.",
               )
             }
+            comparing={comparing}
             previous={comparison}
             query={current.query}
             slice={current.slice}

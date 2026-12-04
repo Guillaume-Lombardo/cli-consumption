@@ -9,6 +9,7 @@ import {
   COMPARISON_TITLE,
   comparableWindow,
   formatDay,
+  formatBounds,
   formatPeriod,
   formatTimestamp,
   isUnavailable,
@@ -134,6 +135,18 @@ describe("period and day labels", () => {
     expect(
       formatPeriod(new Date("2026-08-03T00:00:00Z"), new Date("2026-08-03T12:00:00Z")),
     ).toContain("3 Aug 2026");
+    // A single bound is named, never labelled as all history.
+    expect(formatBounds(new Date("2026-08-03T00:00:00Z"), null)).toBe(
+      "from 3 Aug 2026",
+    );
+    expect(formatBounds(null, new Date("2026-08-16T23:59:59.999Z"))).toBe(
+      "until 16 Aug 2026",
+    );
+    expect(formatBounds(null, null)).toBe("All history");
+    expect(formatBounds(new Date("invalid"), new Date("invalid"))).toBe("All history");
+    expect(
+      formatBounds(new Date("2026-08-03T00:00:00Z"), new Date("2026-08-23T12:00:00Z")),
+    ).toBe("3 Aug – 23 Aug 2026 · 21 d");
     expect(formatPeriod(null, new Date())).toBe("All history");
     expect(formatPeriod(new Date("invalid"), new Date())).toBe("All history");
     expect(formatDay("2026-08-08")).toBe("8 Aug");

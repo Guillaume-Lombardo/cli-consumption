@@ -107,7 +107,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a previous period that has conversations and, in a bounded offline export, lies
   inside the exported window; a cost change also needs both periods fully priced.
   Long periods are drawn per UTC week or month, and the token series shares the
-  headline trend's axis. Activity and Cohorts span the full width by default, and
+  headline trend's axis. Each chart takes the form that fits its data: the token
+  mix is a ring with its total at the centre, turn outcomes a completion gauge,
+  context pressure one 0–100% track with its median and p95, the overall token
+  series and the weekly compaction trend dotted lines with their values written,
+  and the activity calendar fills each level to its own height. A period with a
+  single bound reads "from 3 Aug 2026" or "until 16 Aug 2026" rather than "All
+  history". Activity and Cohorts span the full width by default, and
   narrow screens get conversation cards and sideways-scrolling tables. After a
   failed reload, the persistent dashboard no longer shows, explores or exports a
   selection that the filters no longer describe. `npm run check:contrast` measures

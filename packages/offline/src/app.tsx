@@ -205,16 +205,21 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const catalog = calculations.chartCatalog(slice, range);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
+  // A selection without a chosen end ("all", or a custom range without "To")
+  // runs to the export's end or to the latest data: it has no length to compare,
+  // as in the persistent dashboard, so no previous period is shown.
+  const openEnd = period === "all" || (period === "custom" && !custom.to);
+  const previousRange = openEnd ? null : range?.previous;
   // The previous period of equal length, under the rule shared with the persistent
   // dashboard: no conversation there, or a period outside the export window, means
   // no baseline, so no change is shown rather than "new".
-  const candidateSlice = range?.previous
+  const candidateSlice = previousRange
     ? calculations.selectSlice({
         ...filters,
-        range: { ...range.previous, previous: null },
+        range: { ...previousRange, previous: null },
       })
     : null;
-  const comparable = comparableWindow(range?.previous, {
+  const comparable = comparableWindow(previousRange, {
     conversations: candidateSlice?.conversations.length ?? 0,
     coverage,
   });
@@ -241,10 +246,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
     : 0;
   // The bounds that apply: a rolling period, a chosen date or the export window.
   // Without a chosen end, the end is the export's own, else none.
-  const bounds = selectionBounds(range, {
-    openEnd: period === "all" || (period === "custom" && !custom.to),
-    exportUntil: coverage.until,
-  });
+  const bounds = selectionBounds(range, { openEnd, exportUntil: coverage.until });
   const periodLabel = formatBounds(bounds.since, bounds.until);
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(

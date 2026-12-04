@@ -446,8 +446,13 @@ describe("persistent dashboard", () => {
     await waitFor(() =>
       expect(container.querySelectorAll(".metric-delta").length).toBeGreaterThan(0),
     );
+    // Each of the five figures now has its change, or the room for one it lacks.
     await waitFor(() =>
-      expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0),
+      expect(
+        container.querySelectorAll(
+          ".metric-hero > .metric-delta, .metric-key > .metric-delta, .metric-reserve",
+        ),
+      ).toHaveLength(5),
     );
     expect(container.querySelector(".period-reserve")).toBeNull();
     // The reserved line named the span the comparison now shows.

@@ -1627,15 +1627,14 @@ tbody th {
   white-space: nowrap;
 }
 
-/* Row labels can be long (a project or model name of any length). Beyond phone
-   width they wrap, so the measures beside them stay in view and no table outside
-   the explorer scrolls; phones keep one line and scroll sideways. */
-@media (min-width: 36rem) {
-  .table-scroll:not(.conversation-table) tbody tr > :first-child {
-    min-width: 8rem;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
+/* Row labels can be long (a project or model name of any length): they wrap
+   into the room the measures leave, so the measures stay in view. No table
+   outside the explorer scrolls on a desktop, and on a phone the pinned label
+   never covers the measures it labels. */
+.table-scroll:not(.conversation-table) tbody tr > :first-child {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .table-scroll:not(.conversation-table) tr > :not(:first-child),
@@ -2097,6 +2096,16 @@ footer p {
   .period-reserve {
     display: block;
     visibility: hidden;
+  }
+
+  /* A key figure's change takes two lines, the change then its period, so its
+     reserved room is two lines high too. */
+  .metric-key > .metric-delta span {
+    flex-basis: 100%;
+  }
+
+  .metric-key > .metric-reserve {
+    min-height: calc(2lh + 0.3rem);
   }
 
   .theme-word {

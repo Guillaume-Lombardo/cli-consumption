@@ -6,7 +6,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
-import { plottedWeeks, UsageInsightsPanel } from "../src/react";
+import { UsageInsightsPanel, weekLayout } from "../src/react";
 
 afterEach(cleanup);
 
@@ -200,22 +200,11 @@ describe("usage insights panel", () => {
       { week: "2026-08-03", events: 1, turns: 10, per100Turns: 10 },
       { week: "2026-08-17", events: 2, turns: 10, per100Turns: 20 },
     ];
-    expect(plottedWeeks(reported).map((week) => [week.week, week.per100Turns])).toEqual(
-      [
-        ["2026-08-03", 10],
-        ["2026-08-10", null],
-        ["2026-08-17", 20],
-      ],
-    );
-    // Unordered or non-weekly input is drawn as reported, never invented.
-    expect(plottedWeeks([...reported].reverse())).toHaveLength(2);
-    expect(
-      plottedWeeks([
-        { ...reported[0], week: "not-a-week" },
-        reported[1],
-      ] as typeof reported),
-    ).toHaveLength(2);
-    expect(plottedWeeks([])).toEqual([]);
+    expect(weekLayout(reported)).toEqual({
+      columns: ["2026-08-03", "2026-08-10", "2026-08-17"],
+      positions: [0, 2],
+      joined: true,
+    });
     render(
       createElement(UsageInsightsPanel, {
         insights: {
@@ -231,14 +220,17 @@ describe("usage insights panel", () => {
       }),
     );
     const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
-    expect(
-      [...line.querySelectorAll(".point-value")].map((node) => node.textContent),
-    ).toEqual(["10.0", "n/a", "20.0"]);
+    // Two points, at their real distance, with nothing written for the empty week.
+    const values = [...line.querySelectorAll<HTMLElement>(".point-value")];
+    expect(values.map((node) => node.textContent)).toEqual(["10.0", "20.0"]);
+    expect(values.map((node) => node.style.left)).toEqual([
+      `${100 / 6}%`,
+      `${500 / 6}%`,
+    ]);
     // No segment joins 3 Aug to 17 Aug across the empty week.
     expect(
       [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
     ).toEqual(["0.5,50", "2.5,0"]);
-    // The table lists the weeks the insights report.
     expect(
       screen
         .getByRole("table", { name: "Weekly compaction trend (UTC weeks)" })
@@ -246,9 +238,57 @@ describe("usage insights panel", () => {
     ).toHaveLength(2);
   });
 
-  it("writes only the highest and latest values over a long span", () => {
+  it("draws input that is not a weekly grid as reported and never joins it", () => {
+    const week = (date: string, value: number) => ({
+      week: date,
+      events: 1,
+      turns: 10,
+      per100Turns: value,
+    });
+    const odd = [
+      [week("2026-08-03", 10), week("not-a-week", 10), week("2026-08-17", 10)],
+      [week("2026-08-17", 10), week("2026-08-10", 10)],
+      [week("2026-08-03", 10), week("2026-08-05", 10)],
+      [week("2016-08-01", 10), week("2026-08-03", 10)],
+    ];
+    for (const trend of odd)
+      expect(weekLayout(trend)).toEqual({
+        columns: trend.map((item) => item.week),
+        positions: trend.map((_item, index) => index),
+        joined: false,
+      });
+    expect(weekLayout([week("2026-08-03", 10)])).toEqual({
+      columns: ["2026-08-03"],
+      positions: [0],
+      joined: true,
+    });
+    expect(weekLayout([]).columns).toEqual([]);
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 2,
+            turns: 20,
+            trend: odd[3] ?? [],
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    // Ten years apart: two points, no segment between them.
+    expect(line.querySelectorAll(".trend-dot")).toHaveLength(2);
+    expect(
+      [...line.querySelectorAll("polyline")].map((node) => node.getAttribute("points")),
+    ).toEqual(["0.5,0", "1.5,0"]);
+  });
+
+  it("writes only the highest and latest values once weeks lack room", () => {
     const reported = [
-      { week: "2026-01-05", events: 9, turns: 10, per100Turns: 90 },
+      { week: "2026-06-01", events: 9, turns: 10, per100Turns: 90 },
+      { week: "2026-06-08", events: 1, turns: 10, per100Turns: 10 },
       { week: "2026-08-17", events: 2, turns: 10, per100Turns: 20 },
     ];
     render(
@@ -258,18 +298,20 @@ describe("usage insights panel", () => {
           compaction: {
             ...unavailable.compaction,
             ...coverage(["claude"], []),
-            events: 11,
-            turns: 20,
+            events: 12,
+            turns: 30,
             trend: reported,
           },
         },
       }),
     );
     const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
-    const values = line.querySelectorAll(".point-value");
-    expect(values).toHaveLength(33);
+    expect(line.querySelectorAll(".point-value")).toHaveLength(3);
+    expect(line.querySelectorAll(".trend-dot")).toHaveLength(3);
     expect(
       [...line.querySelectorAll(".point-value b")].map((node) => node.textContent),
     ).toEqual(["90.0", "20.0"]);
+    // Every value stays in the accessible name and the table.
+    expect(line).toHaveAccessibleName(/week of 2026-06-08 10\.0/);
   });
 });

@@ -118,6 +118,32 @@ async function recordTables(page: Page, name: string) {
   );
 }
 
+/**
+ * Record the phone tables that scroll sideways while a row label takes more than
+ * half their visible width: the pinned label would then cover the measures.
+ */
+async function recordLabels(page: Page, name: string) {
+  const wide = await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        ".table-scroll:not(.conversation-table)",
+      ),
+    ]
+      .filter((region) => region.offsetParent !== null)
+      .filter((region) => region.scrollWidth > region.clientWidth + 1)
+      .filter((region) =>
+        [...region.querySelectorAll<HTMLElement>("tbody tr > :first-child")].some(
+          (cell) => cell.offsetWidth > region.clientWidth / 2,
+        ),
+      )
+      .map((region) => region.getAttribute("aria-label") ?? region.className),
+  );
+  appendFileSync(
+    resolve(output, "overflow.tsv"),
+    `${name}-labels\t${wide.length}\t${wide.join("; ") || "-"}\t${wide.length ? "COVERED" : "ok"}\n`,
+  );
+}
+
 async function capture(page: Page, name: string, device: Device) {
   await recordOverflow(page, name);
   if (device === "desktop") await recordTables(page, name);
@@ -260,25 +286,30 @@ test("single bound desktop", async ({ browser }) => {
   }
 });
 
-test("long labels desktop", async ({ browser }) => {
-  // A valid 120-character project name must not push the insight measures out of
-  // view: the cache tables wrap their labels instead of scrolling at 1440 px.
+test("long labels", async ({ browser }) => {
+  // A valid 120-character project name must not push the measures out of view:
+  // labels wrap, so no table scrolls at 1440 px and no pinned label covers a
+  // phone table.
   const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
   const name = `demo-api-${"long-synthetic-project-name-".repeat(5)}`.slice(0, 120);
   const path = resolve(output, "long-label-demo.html");
   writeFileSync(path, html.replaceAll('"project":"demo-api"', `"project":"${name}"`));
-  for (const theme of themes) {
-    const context = await open(browser, "desktop", theme);
-    const page = await context.newPage();
-    await page.goto(pathToFileURL(path).href);
-    await page.locator("[data-widget-type]").first().waitFor();
-    await settle(page);
-    await recordOverflow(page, `offline-desktop-${theme}-long`);
-    await recordTables(page, `offline-desktop-${theme}-long`);
-    await page.locator(".usage-insights").screenshot({
-      path: resolve(output, `offline-desktop-${theme}-long.png`),
-    });
-    await context.close();
+  for (const device of ["desktop", "mobile", "narrow"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(pathToFileURL(path).href);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      const shot = `offline-${device}-${theme}-long`;
+      await recordOverflow(page, shot);
+      if (device === "desktop") await recordTables(page, shot);
+      if (device !== "desktop") await recordLabels(page, shot);
+      await page.locator(".usage-insights").screenshot({
+        path: resolve(output, `${shot}.png`),
+      });
+      await context.close();
+    }
   }
 });
 

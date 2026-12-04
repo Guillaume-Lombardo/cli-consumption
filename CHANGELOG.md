@@ -113,7 +113,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   series and the weekly compaction trend dotted lines with their values written,
   and the activity calendar fills each level to its own height. A period with a
   single bound reads "from 3 Aug 2026" or "until 16 Aug 2026" rather than "All
-  history". Activity and Cohorts span the full width by default, and
+  history"; offline, an open end stops at the export's end and shows no comparison.
+  Long row labels wrap instead of widening tables. Activity and Cohorts span the full width by default, and
   narrow screens get conversation cards and sideways-scrolling tables. After a
   failed reload, the persistent dashboard no longer shows, explores or exports a
   selection that the filters no longer describe. `npm run check:contrast` measures

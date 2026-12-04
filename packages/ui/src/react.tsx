@@ -1040,7 +1040,8 @@ export function HeadlineMetrics({
   > | null;
   /**
    * The previous period of a comparison still on its way: its line and the
-   * change lines keep their room on phones, so nothing moves when it lands.
+   * change lines keep their room on phones, so nothing moves when it lands. A
+   * shown comparison keeps the change lines' room for figures without a change.
    */
   pendingComparison?: string | null;
   tokensHelp: string;
@@ -1052,7 +1053,9 @@ export function HeadlineMetrics({
   const change = (current: number | null, before: number | null | undefined) =>
     previous ? periodChange(current, before) : null;
   const deltaLabel = comparison?.label;
-  const reserveChanges = !comparison && Boolean(pendingComparison);
+  // On phones every key figure keeps a change line while a comparison is shown or
+  // on its way, so a figure without a computable change does not move the rest.
+  const reserveChanges = Boolean(comparison) || Boolean(pendingComparison);
   // Costs compare only when every call of both periods has a list price: two
   // partial sums cover different calls and their ratio would mislead.
   const costComparable =
@@ -1064,7 +1067,9 @@ export function HeadlineMetrics({
     <HeadlineBand
       comparison={comparison ? `compared with ${comparison.span}` : null}
       comparisonTitle={comparison?.title}
-      pendingComparison={reserveChanges ? `compared with ${pendingComparison}` : null}
+      pendingComparison={
+        !comparison && pendingComparison ? `compared with ${pendingComparison}` : null
+      }
       hero={
         <Metric
           delta={change(values.tokens, previous?.tokens)}
@@ -1705,72 +1710,101 @@ export function PressureGauge({
   );
 }
 
-/**
- * The weekly compaction rate as a line with a point per UTC week and its value
- * written above it; a week without turns has no rate and breaks the line. The
- * counts stay in a table under a disclosure.
- */
 type CompactionWeek = UsageInsights["compaction"]["trend"][number];
 
-/** Weekly values written beside their points up to this many plotted weeks. */
-const WEEK_LABEL_LIMIT = 16;
+/** Every weekly value is written up to this many axis weeks (36px each at 320px). */
+const WEEK_LABEL_LIMIT = 8;
+/** A longer span of weeks is not laid out on a weekly grid. */
+const WEEK_SPAN_LIMIT = 520;
+const WEEK_MS = 7 * 86_400_000;
 
-/**
- * The plotted weeks: the reported ones, plus every UTC week between them that has
- * no turn, as an unmeasured gap. Points then sit at their real distance and the
- * line never joins two weeks across an empty one.
- */
-export function plottedWeeks(trend: readonly CompactionWeek[]): CompactionWeek[] {
-  const WEEK_MS = 7 * 86_400_000;
-  const byWeek = new Map(trend.map((week) => [week.week, week]));
-  const first = Date.parse(`${trend[0]?.week}T00:00:00Z`);
-  const last = Date.parse(`${trend.at(-1)?.week}T00:00:00Z`);
-  // Weeks are Mondays in ascending order; anything else is drawn as reported.
-  if (
-    !Number.isFinite(first) ||
-    !Number.isFinite(last) ||
-    last < first ||
-    (last - first) % WEEK_MS !== 0 ||
-    (last - first) / WEEK_MS > 520
-  )
-    return [...trend];
-  const weeks: CompactionWeek[] = [];
-  for (let time = first; time <= last; time += WEEK_MS) {
-    const week = new Date(time).toISOString().slice(0, 10);
-    weeks.push(byWeek.get(week) ?? { week, events: 0, turns: 0, per100Turns: null });
-  }
-  return weeks.length >= trend.length ? weeks : [...trend];
+/** Where the reported weeks sit on the time axis. */
+export interface WeekLayout {
+  /** One axis column per UTC week from the first to the last reported week. */
+  columns: string[];
+  /** The column of each reported week, in order. */
+  positions: number[];
+  /**
+   * Whether two reported weeks one column apart may be joined. False when the
+   * weeks are not ascending Mondays-style dates one week apart: each is then
+   * drawn on its own column and never joined.
+   */
+  joined: boolean;
 }
 
-function CompactionTrend({
-  trend: reported,
-}: {
-  trend: UsageInsights["compaction"]["trend"];
-}) {
-  const trend = plottedWeeks(reported);
-  const count = trend.length;
+/**
+ * Lay the reported weeks out at their real distance: a week with no turn is not
+ * reported, so it becomes an empty column and the line never crosses it. Input
+ * that is not an ascending weekly grid is drawn as reported, without joins.
+ */
+export function weekLayout(trend: readonly CompactionWeek[]): WeekLayout {
+  const times = trend.map((week) => Date.parse(`${week.week}T00:00:00Z`));
+  const first = times[0] ?? Number.NaN;
+  const last = times.at(-1) ?? Number.NaN;
+  const gridded =
+    times.length > 0 &&
+    times.every(
+      (time, index) =>
+        Number.isFinite(time) &&
+        new Date(time).toISOString().slice(0, 10) === trend[index]?.week &&
+        (time - first) % WEEK_MS === 0 &&
+        (index === 0 || time > (times[index - 1] ?? time)),
+    ) &&
+    (last - first) / WEEK_MS <= WEEK_SPAN_LIMIT;
+  if (!gridded)
+    return {
+      columns: trend.map((week) => week.week),
+      positions: trend.map((_week, index) => index),
+      joined: false,
+    };
+  return {
+    columns: Array.from({ length: (last - first) / WEEK_MS + 1 }, (_column, index) =>
+      new Date(first + index * WEEK_MS).toISOString().slice(0, 10),
+    ),
+    positions: times.map((time) => (time - first) / WEEK_MS),
+    joined: true,
+  };
+}
+
+/**
+ * The weekly compaction rate as a line with a point per reported UTC week; a week
+ * without a rate, or with no turn at all, breaks the line. Values are written
+ * above their points while they have room; the table under a disclosure keeps
+ * every count.
+ */
+function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"] }) {
+  const { columns, positions, joined } = weekLayout(trend);
+  const count = Math.max(1, columns.length);
   const peak = Math.max(0, ...trend.map((week) => week.per100Turns ?? 0));
   const height = (value: number) => (peak > 0 ? value / peak : 0);
+  const column = (index: number) => positions[index] ?? index;
   const runs: string[] = [];
   let run: string[] = [];
   trend.forEach((week, index) => {
-    if (week.per100Turns === null) {
-      if (run.length) runs.push(run.join(" "));
+    const adjacent =
+      joined &&
+      index > 0 &&
+      (trend[index - 1]?.per100Turns ?? null) !== null &&
+      column(index) === column(index - 1) + 1;
+    if (!adjacent && run.length) {
+      runs.push(run.join(" "));
       run = [];
-      return;
     }
-    run.push(`${index + 0.5},${100 - 100 * height(week.per100Turns)}`);
+    if (week.per100Turns !== null)
+      run.push(`${column(index) + 0.5},${100 - 100 * height(week.per100Turns)}`);
   });
   if (run.length) runs.push(run.join(" "));
   const rate = (value: number | null) => (value === null ? "n/a" : value.toFixed(1));
-  // A long span writes the latest and the highest values; the table has them all.
+  // A long span writes the highest and the latest values; the table has them all.
   const peakIndex = trend.reduce(
     (best, week, index) =>
       (week.per100Turns ?? -1) > (trend[best]?.per100Turns ?? -1) ? index : best,
     0,
   );
   const written = (index: number) =>
-    count <= WEEK_LABEL_LIMIT || index === peakIndex || index === count - 1;
+    columns.length <= WEEK_LABEL_LIMIT ||
+    index === peakIndex ||
+    index === trend.length - 1;
   return (
     <figure className="point-trend">
       <figcaption>Weekly compaction trend · per 100 turns</figcaption>
@@ -1802,10 +1836,10 @@ function CompactionTrend({
             <span
               className="point-value"
               data-missing={week.per100Turns === null ? "true" : undefined}
-              key={week.week}
+              key={`${week.week}@${column(index)}`}
               style={{
                 bottom: `${100 * height(week.per100Turns ?? 0)}%`,
-                left: `${(100 * (index + 0.5)) / count}%`,
+                left: `${(100 * (column(index) + 0.5)) / count}%`,
               }}
               title={`Week of ${week.week}: ${week.events.toLocaleString("en")} compactions over ${week.turns.toLocaleString("en")} turns`}
             >
@@ -1815,7 +1849,7 @@ function CompactionTrend({
           ))}
         </span>
       </div>
-      <ColumnAxis labels={dayLabels(trend.map((week) => week.week))} />
+      <ColumnAxis labels={dayLabels(columns)} />
     </figure>
   );
 }

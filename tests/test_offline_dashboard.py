@@ -264,6 +264,9 @@ def test_generated_dashboard_opens_and_interacts_without_network(
         custom_to.fill("")
         custom_from.fill("2026-08-20")
         assert period_label.text_content() == "from 20 Aug 2026"
+        # Without an end the period has no length, so nothing is compared.
+        assert page.locator(".metric-delta").count() == 0
+        assert page.locator(".headline-period span[title]").count() == 0
         custom_from.fill("")
         assert period_label.text_content() == "All history"
 

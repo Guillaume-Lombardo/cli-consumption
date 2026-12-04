@@ -369,7 +369,7 @@ export interface UsageInsights {
     frequentSessions: number;
     trend: CompactionTrendWeek[];
   };
-  pressure: {
+  pressure: InsightCoverage & {
     sampledSessions: number;
     highPressureSessions: number;
     share: number | null;
@@ -384,7 +384,7 @@ export interface UsageInsights {
     failed: number;
     rate: number | null;
   };
-  toolRepeats: {
+  toolRepeats: InsightCoverage & {
     available: boolean;
     toolTurns: number | null;
     turnsWithRuns: number | null;

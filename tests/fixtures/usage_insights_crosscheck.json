@@ -833,15 +833,29 @@
         },
         "pressure": {
           "high_pressure_sessions": 1,
+          "providers": [
+            "codex"
+          ],
           "sampled_sessions": 2,
-          "share": 0.5
+          "share": 0.5,
+          "unavailable_providers": [
+            "claude",
+            "cursor"
+          ]
         },
         "tool_repeats": {
           "available": true,
+          "providers": [
+            "claude"
+          ],
           "runs": 2,
           "share": 0.5,
           "tool_turns": 2,
-          "turns_with_runs": 1
+          "turns_with_runs": 1,
+          "unavailable_providers": [
+            "codex",
+            "cursor"
+          ]
         },
         "work_items": {
           "failed": 1,
@@ -1526,15 +1540,27 @@
         },
         "pressure": {
           "high_pressure_sessions": 1,
+          "providers": [
+            "codex"
+          ],
           "sampled_sessions": 2,
-          "share": 0.5
+          "share": 0.5,
+          "unavailable_providers": [
+            "claude"
+          ]
         },
         "tool_repeats": {
           "available": true,
+          "providers": [
+            "claude"
+          ],
           "runs": 2,
           "share": 0.5,
           "tool_turns": 2,
-          "turns_with_runs": 1
+          "turns_with_runs": 1,
+          "unavailable_providers": [
+            "codex"
+          ]
         },
         "work_items": {
           "failed": 1,
@@ -2128,15 +2154,23 @@
         },
         "pressure": {
           "high_pressure_sessions": 0,
+          "providers": [],
           "sampled_sessions": 0,
-          "share": null
+          "share": null,
+          "unavailable_providers": [
+            "claude"
+          ]
         },
         "tool_repeats": {
           "available": true,
+          "providers": [
+            "claude"
+          ],
           "runs": 2,
           "share": 0.5,
           "tool_turns": 2,
-          "turns_with_runs": 1
+          "turns_with_runs": 1,
+          "unavailable_providers": []
         },
         "work_items": {
           "failed": 0,
@@ -2460,15 +2494,26 @@
         },
         "pressure": {
           "high_pressure_sessions": 1,
+          "providers": [
+            "codex"
+          ],
           "sampled_sessions": 1,
-          "share": 1.0
+          "share": 1.0,
+          "unavailable_providers": [
+            "claude"
+          ]
         },
         "tool_repeats": {
           "available": true,
+          "providers": [],
           "runs": 0,
           "share": null,
           "tool_turns": 0,
-          "turns_with_runs": 0
+          "turns_with_runs": 0,
+          "unavailable_providers": [
+            "claude",
+            "codex"
+          ]
         },
         "work_items": {
           "failed": 1,
@@ -3317,15 +3362,29 @@
         },
         "pressure": {
           "high_pressure_sessions": 1,
+          "providers": [
+            "codex"
+          ],
           "sampled_sessions": 2,
-          "share": 0.5
+          "share": 0.5,
+          "unavailable_providers": [
+            "claude",
+            "cursor"
+          ]
         },
         "tool_repeats": {
           "available": false,
+          "providers": [
+            "claude"
+          ],
           "runs": null,
           "share": null,
           "tool_turns": null,
-          "turns_with_runs": null
+          "turns_with_runs": null,
+          "unavailable_providers": [
+            "codex",
+            "cursor"
+          ]
         },
         "work_items": {
           "failed": 1,

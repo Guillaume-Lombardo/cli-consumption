@@ -34,7 +34,8 @@ from cli_consumption.pricing import (
     stored_call_tokens,
 )
 from cli_consumption.reporting import ExportWindow, ReportFilters, iter_report_rows
-from cli_consumption.usage_report import UsageQueryError
+from cli_consumption.timestamps import canonical_timestamp
+from cli_consumption.usage_report import UNTIMED_SEMANTICS, UsageQueryError
 
 INSIGHTS_SCHEMA = "cli-consumption/usage-insights"
 INSIGHTS_SCHEMA_VERSION = 1
@@ -137,6 +138,7 @@ def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
                 query.filters,
                 prices,
                 query.routing,
+                share_safe=query.share_safe,
                 model_labels=models if query.share_safe else None,
             )
         )
@@ -200,6 +202,14 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
             if item["status"] == "failed"
         },
         "delegation": {subagent["provider"] for subagent in dataset["subagents"]},
+        "pressure": {
+            provider(sample["conversationKey"]) for sample in dataset["contextSamples"]
+        },
+        "tool_runs": {
+            provider(tool["conversationKey"])
+            for tool in dataset["toolCalls"]
+            if tool["turnKey"] is not None
+        },
     }
     children = {
         subagent["childConversationKey"]
@@ -345,6 +355,7 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
             "trend": trend,
         },
         "pressure": {
+            **coverage(signals["pressure"]),
             "sampled_sessions": len(peaks),
             "high_pressure_sessions": high_sessions,
             "share": _share(high_sessions, len(peaks)),
@@ -361,7 +372,10 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
             "failed": failed,
             "rate": _share(failed, len(finished)),
         },
-        "tool_repeats": _tool_repeats(dataset, selected["toolCalls"]),
+        "tool_repeats": {
+            **coverage(signals["tool_runs"]),
+            **_tool_repeats(dataset, selected["toolCalls"]),
+        },
         "delegation": {
             **coverage(signals["delegation"]),
             "total_tokens": total_tokens,
@@ -381,10 +395,13 @@ def simulate_routing(
     prices: PriceTable,
     query: RoutingQuery,
     *,
+    share_safe: bool = False,
     model_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Reprice a share of one model's calls at another model's list prices.
 
+    Calls are selected like the report totals: with a window, a timed call needs a
+    timestamp inside it and, when it belongs to a turn, a turn started inside it.
     Only additive calls priced under both models enter the sums; every other call
     of the source model is counted as unpriced. Token counts are assumed unchanged,
     which a different model would not guarantee.
@@ -398,6 +415,37 @@ def simulate_routing(
             connection, "conversations", window, filters=filters
         )
     }
+    if share_safe:
+        # Share-safe selections run on UTC days, like the share-safe dashboard.
+        bounds = window.metadata(day_precision=True)
+        since, until = bounds["since"], bounds["until"]
+    else:
+        since = None if window.since is None else canonical_timestamp(window.since)
+        until = None if window.until is None else canonical_timestamp(window.until)
+    turn_starts = (
+        {
+            str(row["id"]): row["started_at"]
+            for row in iter_report_rows(connection, "turns", window, filters=filters)
+        }
+        if window.bounded
+        else {}
+    )
+
+    def inside(value: str | None) -> bool:
+        return (
+            value is not None
+            and (since is None or value >= since)
+            and (until is None or value < until)
+        )
+
+    def turn_selected(turn_id: Any) -> bool:
+        if turn_id is None:
+            return True
+        start = turn_starts.get(str(turn_id))
+        if since is None:
+            return start is None or until is None or start < until
+        return inside(start)
+
     calls = priced = 0
     current = simulated = Decimal(0)
     for row in iter_report_rows(
@@ -406,8 +454,14 @@ def simulate_routing(
         conversation = str(row["conversation_id"])
         if row["model"] != query.source_model or conversation not in providers:
             continue
-        calls += 1
         kind = semantics.get(providers[conversation], "unavailable")
+        if (
+            window.bounded
+            and kind not in UNTIMED_SEMANTICS
+            and not (inside(row["timestamp"]) and turn_selected(row["turn_id"]))
+        ):
+            continue
+        calls += 1
         cost = estimate_stored_call(prices, kind, row)
         alternative = (
             None
@@ -499,28 +553,31 @@ def _cache_rows(
     ordered = sorted(
         groups.items(), key=lambda item: (-item[1][0], _code_units(item[0]))
     )
-    if len(ordered) > MAX_INSIGHT_ROWS:
-        rest = ordered[MAX_INSIGHT_ROWS - 1 :]
-        ordered = [
-            *ordered[: MAX_INSIGHT_ROWS - 1],
-            (
-                remainder,
-                [
-                    sum(total for _, (total, _) in rest),
-                    sum(cached for _, (_, cached) in rest),
-                ],
-            ),
-        ]
-    return [
-        {
-            "label": name,
-            "kind": "remainder" if index >= MAX_INSIGHT_ROWS - 1 else "label",
-            "input_tokens": total,
-            "cache_read_tokens": cached,
-            "rate": _share(cached, total),
-        }
-        for index, (name, (total, cached)) in enumerate(ordered)
+    rows = [
+        _cache_row(name, "label", total, cached) for name, (total, cached) in ordered
     ]
+    if len(rows) <= MAX_INSIGHT_ROWS:
+        return rows
+    rest = ordered[MAX_INSIGHT_ROWS - 1 :]
+    return [
+        *rows[: MAX_INSIGHT_ROWS - 1],
+        _cache_row(
+            remainder,
+            "remainder",
+            sum(total for _, (total, _) in rest),
+            sum(cached for _, (_, cached) in rest),
+        ),
+    ]
+
+
+def _cache_row(label: str, kind: str, total: int, cached: int) -> dict[str, Any]:
+    return {
+        "label": label,
+        "kind": kind,
+        "input_tokens": total,
+        "cache_read_tokens": cached,
+        "rate": _share(cached, total),
+    }
 
 
 def _share(numerator: int, denominator: int) -> float | None:
@@ -734,7 +791,7 @@ def _all_range_slice(
 
 def render_insights(report: InsightsReport, *, width: int, color: bool = False) -> str:
     """Render the insights as plain text; ``n/a`` is never a zero value."""
-    from cli_consumption.terminal_report import safe_label
+    from cli_consumption.terminal_report import NOT_AVAILABLE, safe_label
 
     data = report.indicators
     lines: list[str] = []
@@ -746,6 +803,10 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
 
     def item(label: str, value: str) -> None:
         lines.append(f"  {label:<26} {value}")
+
+    def measured(section: dict[str, Any], label: str, value: str) -> None:
+        # Counts without any covered provider are unknown, not zero.
+        item(label, value if section["providers"] else NOT_AVAILABLE)
 
     def unavailable(section: dict[str, Any], signal: str) -> None:
         missing = section["unavailable_providers"]
@@ -772,12 +833,14 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
 
     cache = data["cache"]
     heading("Cache efficiency")
-    item(
+    measured(
+        cache,
         "Cache read rate",
         f"{_percent(cache['rate'])} ({_count(cache['cache_read_tokens'])} of "
         f"{_count(cache['input_tokens'])} input tokens)",
     )
-    item(
+    measured(
+        cache,
         "Low-cache sessions",
         f"{cache['low_cache_sessions']} of {cache['eligible_sessions']} sessions with "
         f">= {LOW_CACHE_MIN_INPUT_TOKENS:,} input tokens "
@@ -803,12 +866,14 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
     compaction = data["compaction"]
     pressure = data["pressure"]
     heading("Compactions and context pressure")
-    item(
+    measured(
+        compaction,
         "Compactions",
         f"{compaction['events']} "
         f"({_number(compaction['per_100_turns'])} per 100 turns)",
     )
-    item(
+    measured(
+        compaction,
         "Compacted sessions",
         f"{compaction['compacted_sessions']}, of which "
         f"{compaction['frequent_sessions']} with >= {FREQUENT_COMPACTIONS} compactions",
@@ -821,42 +886,49 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
                 f"{week['turns']:>6} turns  {_number(week['per_100_turns']):>7} / 100"
             )
     unavailable(compaction, "compaction events")
-    item(
+    measured(
+        pressure,
         "High context pressure",
         f"{pressure['high_pressure_sessions']} of {pressure['sampled_sessions']} "
         "sampled sessions reached >= 80% of the window "
         f"({_percent(pressure['share'])})",
     )
+    unavailable(pressure, "context samples")
 
     aborts = data["aborts"]
     work = data["work_items"]
     repeats = data["tool_repeats"]
     heading("Interruptions and failures (technical status, not task quality)")
-    item(
+    measured(
+        aborts,
         "Aborted turns",
         f"{aborts['aborted_turns']} of {aborts['closed_turns']} closed turns "
         f"({_percent(aborts['rate'])})",
     )
     unavailable(aborts, "aborted turns")
-    item(
+    measured(
+        work,
         "Failed work items",
         f"{work['failed']} of {work['finished']} finished items "
         f"({_percent(work['rate'])})",
     )
     unavailable(work, "failed work items")
     if repeats["available"]:
-        item(
+        measured(
+            repeats,
             "Repeated tool runs",
             f"{repeats['turns_with_runs']} of {repeats['tool_turns']} turns with tools "
             f"({_percent(repeats['share'])}); {repeats['runs']} runs of >= "
             f"{REPEATED_TOOL_RUN} identical consecutive tool calls",
         )
+        unavailable(repeats, "tool calls attached to turns")
     else:
         item("Repeated tool runs", "n/a in share-safe output (tool names are hidden)")
 
     delegation = data["delegation"]
     heading("Delegation")
-    item(
+    measured(
+        delegation,
         "Subagent token share",
         f"{_percent(delegation['share'])} ({_count(delegation['delegated_tokens'])} of "
         f"{_count(delegation['total_tokens'])} tokens, "

@@ -28,7 +28,9 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   ).toBeVisible();
   const insights = page.locator('[data-widget-type="usage-insights"]');
   await expect(insights.getByRole("heading", { name: "Usage insights" })).toBeVisible();
-  await expect(insights).toContainText("not a measure of quality or productivity");
+  await expect(insights).toContainText(
+    "not a measure of quality, productivity, or billing",
+  );
   const costMetric = page
     .locator('[data-widget-type="headline-metrics"] .metric-card')
     .filter({ hasText: "Est. cost" });

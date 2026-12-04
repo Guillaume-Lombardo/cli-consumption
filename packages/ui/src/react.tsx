@@ -683,7 +683,11 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
         />
         <Metric
           label="Low-cache sessions"
-          value={`${count(cache.lowCacheSessions)} of ${count(cache.eligibleSessions)}`}
+          value={
+            cache.providers.length
+              ? `${count(cache.lowCacheSessions)} of ${count(cache.eligibleSessions)}`
+              : "n/a"
+          }
           help={`Sessions with at least ${count(INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS)} input tokens and under ${lowCacheRate} cache reads.`}
         />
         <Metric
@@ -700,7 +704,11 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
         <Metric
           label="High context pressure"
           value={formatInsightRatio(pressure.share)}
-          help={`${count(pressure.highPressureSessions)} of ${count(pressure.sampledSessions)} sampled sessions reached 80% of the context window.`}
+          help={coverageHelp(
+            pressure,
+            "context samples",
+            `${count(pressure.highPressureSessions)} of ${count(pressure.sampledSessions)} sampled sessions reached 80% of the context window.`,
+          )}
         />
         <Metric
           label="Aborted turns"
@@ -725,7 +733,11 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
           value={formatInsightRatio(toolRepeats.share)}
           help={
             toolRepeats.available
-              ? `${count(toolRepeats.turnsWithRuns ?? 0)} of ${count(toolRepeats.toolTurns ?? 0)} turns with tools had ${INSIGHT_REPEATED_TOOL_RUN} or more identical consecutive tool calls.`
+              ? coverageHelp(
+                  toolRepeats,
+                  "tool calls attached to turns",
+                  `${count(toolRepeats.turnsWithRuns ?? 0)} of ${count(toolRepeats.toolTurns ?? 0)} turns with tools had ${INSIGHT_REPEATED_TOOL_RUN} or more identical consecutive tool calls.`,
+                )
               : "n/a in share-safe output: tool names are replaced by categories."
           }
         />

@@ -1074,6 +1074,14 @@ export function createDashboardCalculations(input: unknown) {
         .map((item) => providerOf(item.conversationKey)),
     ),
     delegation: new Set(data.subagents.map((subagent) => subagent.provider)),
+    pressure: new Set(
+      data.contextSamples.map((sample) => providerOf(sample.conversationKey)),
+    ),
+    toolRuns: new Set(
+      data.toolCalls
+        .filter((tool) => tool.turnKey !== null)
+        .map((tool) => providerOf(tool.conversationKey)),
+    ),
   };
   const childConversationKeys = new Set(
     data.subagents
@@ -1141,7 +1149,7 @@ export function createDashboardCalculations(input: unknown) {
   /**
    * Compute the usage insight indicators of one slice from content-free metadata.
    * Definitions are documented in docs/usage.md; values are correlations, not a
-   * measure of quality or productivity, and unavailable values are null.
+   * measure of quality, productivity, or billing, and unavailable values are null.
    */
   function usageInsights(slice: DashboardSlice): UsageInsights {
     const present = [
@@ -1235,6 +1243,7 @@ export function createDashboardCalculations(input: unknown) {
     const failed = finished.filter((item) => item.status === "failed").length;
 
     let toolRepeats: UsageInsights["toolRepeats"] = {
+      ...coverage(insightSignals.toolRuns),
       available: false,
       toolTurns: null,
       turnsWithRuns: null,
@@ -1267,6 +1276,7 @@ export function createDashboardCalculations(input: unknown) {
         if (turnRuns) turnsWithRuns += 1;
       }
       toolRepeats = {
+        ...coverage(insightSignals.toolRuns),
         available: true,
         toolTurns: byTurn.size,
         turnsWithRuns,
@@ -1317,6 +1327,7 @@ export function createDashboardCalculations(input: unknown) {
         trend,
       },
       pressure: {
+        ...coverage(insightSignals.pressure),
         sampledSessions: peaks.size,
         highPressureSessions,
         share: share(highPressureSessions, peaks.size),

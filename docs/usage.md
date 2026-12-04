@@ -563,7 +563,8 @@ TypeScript calculations against one fixture).
 
 The view accepts `--database`, `--since`, `--until`, `--timezone` (for plain dates),
 repeatable `--provider`, `--project`, and `--machine`, `--share-safe`, `--pricing`, and
-`--json`. `--by` and `--model` are refused with `unsupported_insights_options`. Records
+`--json`. `--by`, `--model`, and route options given without both `--route-from` and
+`--route-to` are refused with `unsupported_insights_options`. Records
 are selected like the dashboard's complete range: conversations that match the window
 and filters, then only their activity inside the window. Weeks are UTC ISO weeks
 starting on Monday.
@@ -574,7 +575,9 @@ work-item failures. A provider contributes to an indicator only when the selecte
 dataset contains at least one record of that indicator's signal for it; otherwise it
 is listed as unavailable (`unavailable_providers` in JSON, `n/a for …` in text and in
 the widget's help text) and its records are left out of the numerator and the
-denominator. A ratio with no denominator is `null` (`n/a`). Because coverage is
+denominator. A ratio with no denominator is `null` (`n/a`), and when no provider in
+the selection is covered, text and widget show the indicator's counts as `n/a` too
+(JSON keeps them, with an empty `providers` list). Because coverage is
 observed rather than declared, a provider that supports a signal but never produced it
 in the selection also shows as unavailable; this is the conservative choice.
 
@@ -597,7 +600,8 @@ between 0 and 1 rounded to six decimals (`per_100_turns` is per 100). Labels in
 `--route-from MODEL --route-to MODEL [--route-share PERCENT]` adds a routing what-if:
 the selected calls of the source model are repriced at the target model's public list
 prices, assuming unchanged token counts, and the difference is scaled by the share
-(1 to 100, default 100). Only additive calls priced under both models enter the sums;
+(1 to 100, default 100). Calls are selected like the report totals: with a window, a
+timed call needs a timestamp inside it and a turn, if any, started inside it. Only additive calls priced under both models enter the sums;
 the others are counted in `unpriced_calls` and left out, and the amounts are `null`
 when no call could be priced. It is an estimate under [ADR
 0008](decisions/0008-estimated-cost.md), not an invoice, a recommendation, or a

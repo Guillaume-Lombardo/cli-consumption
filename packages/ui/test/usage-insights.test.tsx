@@ -34,10 +34,16 @@ const unavailable: UsageInsights = {
     frequentSessions: 0,
     trend: [],
   },
-  pressure: { sampledSessions: 0, highPressureSessions: 0, share: null },
+  pressure: {
+    ...coverage([], ["cursor"]),
+    sampledSessions: 0,
+    highPressureSessions: 0,
+    share: null,
+  },
   aborts: { ...coverage([], ["cursor"]), closedTurns: 0, abortedTurns: 0, rate: null },
   workItems: { ...coverage([], ["cursor"]), finished: 0, failed: 0, rate: null },
   toolRepeats: {
+    ...coverage([], ["cursor"]),
     available: false,
     toolTurns: null,
     turnsWithRuns: null,
@@ -65,10 +71,18 @@ describe("usage insights panel", () => {
   it("labels the indicators and names providers without the signal", () => {
     render(createElement(UsageInsightsPanel, { insights: unavailable }));
     expect(screen.getByText(INSIGHTS_LABEL)).toBeInTheDocument();
-    expect(INSIGHTS_LABEL).toContain("not a measure of quality or productivity");
+    expect(INSIGHTS_LABEL).toContain(
+      "not a measure of quality, productivity, or billing",
+    );
     const cacheCard = screen.getByText("Cache read rate").closest("article");
     expect(cacheCard).toHaveTextContent("n/a");
     expect(cacheCard).toHaveTextContent("n/a for cursor: no cache reads recorded.");
+    expect(screen.getByText("Low-cache sessions").closest("article")).toHaveTextContent(
+      "n/a",
+    );
+    expect(
+      screen.getByText("High context pressure").closest("article"),
+    ).toHaveTextContent("n/a for cursor: no context samples recorded.");
     expect(screen.getByText("Repeated tool runs").closest("article")).toHaveTextContent(
       "n/a in share-safe output",
     );

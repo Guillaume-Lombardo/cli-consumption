@@ -95,7 +95,7 @@ export const WIDGET_CATALOG: Record<
   },
   "usage-insights": {
     description:
-      "Correlations from content-free metadata; not a measure of quality or productivity.",
+      "Correlations from content-free metadata; not a measure of quality, productivity, or billing.",
     metrics: "cache reads, compactions, pressure, aborts, failures, delegation",
     title: "Usage insights",
   },

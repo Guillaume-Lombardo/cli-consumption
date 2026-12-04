@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -24,14 +26,16 @@ from cli_consumption import cli
 from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
 from cli_consumption.insights_report import (
     INSIGHTS_NOTICE,
+    MAX_INSIGHT_ROWS,
     InsightsQuery,
     RoutingQuery,
+    _cache_rows,
     aggregate_insights,
     compute_insights,
     render_insights,
 )
 from cli_consumption.models import Snapshot
-from cli_consumption.reporting import ReportFilters
+from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import create_database_engine, ingest_snapshot
 from cli_consumption.usage_report import UsageQueryError
 
@@ -110,6 +114,8 @@ def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
     ]
 
     assert indicators["pressure"] == {
+        "providers": ["codex"],
+        "unavailable_providers": ["claude", "cursor"],
         "sampled_sessions": 2,
         "high_pressure_sessions": 1,
         "share": 0.5,
@@ -120,6 +126,8 @@ def test_indicators_match_the_documented_definitions(engine: Engine) -> None:
     work = indicators["work_items"]
     assert (work["failed"], work["finished"], work["providers"]) == (1, 3, ["codex"])
     assert indicators["tool_repeats"] == {
+        "providers": ["claude"],
+        "unavailable_providers": ["codex", "cursor"],
         "available": True,
         "tool_turns": 2,
         "turns_with_runs": 1,
@@ -177,6 +185,8 @@ def test_unavailable_signals_are_null_not_zero(tmp_path: Path) -> None:
     text = render_insights(report, width=80)
     assert "n/a for cursor: no cache reads recorded" in text
     assert "0.0%" not in text
+    for label in ("Low-cache sessions", "Compactions", "Compacted sessions"):
+        assert re.search(rf"^  {label} +n/a$", text, re.MULTILINE), label
 
 
 def test_empty_database_reports_every_indicator_as_unavailable(tmp_path: Path) -> None:
@@ -290,6 +300,49 @@ def test_routing_simulation_scales_and_reports_unpriced_calls(engine: Engine) ->
     assert unmeasured["simulated_cost"] is None
 
 
+def test_routing_reprices_only_calls_inside_the_window(engine: Engine) -> None:
+    def routed(since: str, until: str, *, share_safe: bool = False) -> int:
+        routing = aggregate_insights(
+            engine,
+            InsightsQuery(
+                window=ExportWindow(
+                    since=datetime.fromisoformat(since),
+                    until=datetime.fromisoformat(until),
+                ),
+                share_safe=share_safe,
+                routing=RoutingQuery("claude-sonnet-4-5", "claude-haiku-4-5"),
+            ),
+        ).routing
+        assert routing is not None
+        return routing["calls"]
+
+    # The parent conversation overlaps this window, but none of its calls do.
+    assert routed("2026-08-11T00:00:00+00:00", "2026-08-13T00:00:00+00:00") == 0
+    assert routed("2026-08-04T00:00:00+00:00", "2026-08-06T00:00:00+00:00") == 2
+    assert (
+        routed(
+            "2026-08-04T12:00:00+00:00", "2026-08-06T00:00:00+00:00", share_safe=True
+        )
+        == 2
+    )
+
+
+def test_cache_rows_mark_only_the_aggregate_as_remainder() -> None:
+    calls: list[dict[str, Any]] = [
+        {
+            "model": f"model-{index:02d}",
+            "input_tokens": 1_000 + index,
+            "cached_input_tokens": 1,
+        }
+        for index in range(MAX_INSIGHT_ROWS + 1)
+    ]
+    exact = _cache_rows(calls[:MAX_INSIGHT_ROWS], lambda call: call["model"], "Other")
+    assert [row["kind"] for row in exact] == ["label"] * MAX_INSIGHT_ROWS
+    bounded = _cache_rows(calls, lambda call: call["model"], "Other")
+    assert [row["kind"] for row in bounded][-2:] == ["label", "remainder"]
+    assert sum(row["input_tokens"] for row in bounded) == 11 * 1_000 + 55
+
+
 @pytest.mark.parametrize(
     ("source", "target", "share", "code"),
     [
@@ -338,6 +391,18 @@ def test_routing_query_rejects_invalid_input(
             ["--route-from", f"{CANARY}/../x y", "--route-to", "gpt-5"],
             "invalid_route_model",
         ),
+        (
+            [
+                "--route-from",
+                "gpt-5",
+                "--route-to",
+                "gpt-5-mini",
+                "--route-share",
+                CANARY,
+            ],
+            "invalid_route_share",
+        ),
+        (["--route-share", "50"], "unsupported_insights_options"),
         (["--provider", CANARY], "unknown_provider"),
         (["--since", CANARY], "invalid_window"),
     ],
@@ -406,7 +471,7 @@ def test_dashboard_html_carries_the_insights_widget_offline(
     generate_dashboard(engine, output)
     html = output.read_text(encoding="utf-8")
     assert '"type":"usage-insights"' in html
-    assert "not a measure of quality or productivity" in html
+    assert "not a measure of quality, productivity, or billing" in html
     assert "connect-src 'none'" in html
     for prohibited in ("https://", "<script src", "fetch(", "XMLHttpRequest"):
         assert prohibited not in html

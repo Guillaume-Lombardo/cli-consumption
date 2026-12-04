@@ -129,8 +129,10 @@ describe("usage insights", () => {
     // No provider records compactions, aborts, failures, or subagents.
     for (const section of [
       result.compaction,
+      result.pressure,
       result.aborts,
       result.workItems,
+      result.toolRepeats,
       result.delegation,
     ]) {
       expect(section.providers).toEqual([]);
@@ -155,6 +157,16 @@ describe("usage insights", () => {
     const input = rows.reduce((sum, row) => sum + row.inputTokens, 0);
     expect(input).toBe(result.cache.inputTokens);
     expect(rows[0]?.label).toBe("model-12");
+  });
+
+  it("marks only the aggregated row as a remainder", () => {
+    const conversations = [conversation(1, "codex")];
+    const exact = Array.from({ length: MAX_INSIGHT_ROWS }, (_, index) =>
+      call(1, `model-${String(index).padStart(2, "0")}`, 1_000 + index, 1),
+    );
+    const rows = insights(dataset({ conversations, modelCalls: exact })).cache.byModel;
+    expect(rows).toHaveLength(MAX_INSIGHT_ROWS);
+    expect(rows.every((row) => row.kind === "label")).toBe(true);
   });
 
   it("classifies low-cache sessions at the documented thresholds", () => {
@@ -222,6 +234,8 @@ describe("usage insights", () => {
       }),
     );
     expect(result.toolRepeats).toEqual({
+      providers: ["codex"],
+      unavailableProviders: [],
       available: true,
       toolTurns: 1,
       turnsWithRuns: 1,
@@ -233,6 +247,8 @@ describe("usage insights", () => {
   it("hides tool runs in share-safe datasets, where names are categories", () => {
     const result = insights(dataset({ meta: { shareSafe: true } }));
     expect(result.toolRepeats).toEqual({
+      providers: [],
+      unavailableProviders: [],
       available: false,
       toolTurns: null,
       turnsWithRuns: null,
@@ -284,6 +300,8 @@ describe("usage insights", () => {
       }),
     );
     expect(result.pressure).toEqual({
+      providers: ["codex"],
+      unavailableProviders: [],
       sampledSessions: 2,
       highPressureSessions: 1,
       share: 0.5,

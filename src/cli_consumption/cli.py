@@ -1389,12 +1389,12 @@ def report_command(
         ),
     ] = None,
     route_share: Annotated[
-        int,
+        str | None,
         typer.Option(
             "--route-share",
-            help="Insights only: percentage of --route-from calls to reprice.",
+            help="Insights only: percentage (1-100) of --route-from calls to reprice.",
         ),
-    ] = 100,
+    ] = None,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit the versioned JSON report.")
     ] = False,
@@ -1414,7 +1414,7 @@ def report_command(
             json_output=json_output,
         )
         return
-    if route_from is not None or route_to is not None or route_share != 100:
+    if route_from is not None or route_to is not None or route_share is not None:
         _abort_report("unsupported_route_options", json_output=json_output)
     if view is _ReportCommandView.BLOCKS:
         from cli_consumption.block_report import aggregate_blocks, render_blocks
@@ -1469,6 +1469,13 @@ def report_command(
     _emit_usage_report(report, json_output=json_output)
 
 
+def _route_share(value: str) -> int | None:
+    if not value.isascii() or not value.isdigit() or len(value) > 3:
+        return None
+    share = int(value)
+    return share if 1 <= share <= 100 else None
+
+
 def _report_insights(
     *,
     database: str,
@@ -1479,7 +1486,7 @@ def _report_insights(
     by: Breakdown | None,
     share_safe: bool,
     pricing: Path | None,
-    routing: tuple[str | None, str | None, int],
+    routing: tuple[str | None, str | None, str | None],
     json_output: bool,
 ) -> None:
     """Run ``report insights``; every failure maps to a fixed, non-echoing code."""
@@ -1497,9 +1504,16 @@ def _report_insights(
 
     provider, project, machine, model = filters
     route_from, route_to, route_share = routing
-    if by is not None or model or (route_from is None) != (route_to is None):
+    if (
+        by is not None
+        or model
+        or (route_from is None) != (route_to is None)
+        or (route_share is not None and route_from is None)
+    ):
         _abort_report("unsupported_insights_options", json_output=json_output)
-    if not 1 <= route_share <= 100:
+    # Parsed here rather than by Typer so a rejected value is never echoed.
+    share = 100 if route_share is None else _route_share(route_share)
+    if share is None:
         _abort_report("invalid_route_share", json_output=json_output)
     try:
         prices = load_pricing(pricing)
@@ -1518,9 +1532,7 @@ def _report_insights(
             routing=(
                 None
                 if route_from is None or route_to is None
-                else RoutingQuery(
-                    route_from, route_to, Decimal(route_share) / Decimal(100)
-                )
+                else RoutingQuery(route_from, route_to, Decimal(share) / Decimal(100))
             ),
         )
     except UsageQueryError as error:

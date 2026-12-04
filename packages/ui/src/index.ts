@@ -97,7 +97,7 @@ export function costHelp(summary: { unpricedCalls: number }): string {
 
 /** The label shown beside every usage insight (G1L-668). */
 export const INSIGHTS_LABEL =
-  "Correlations from content-free metadata · not a measure of quality or productivity";
+  "Correlations from content-free metadata · not a measure of quality, productivity, or billing";
 
 /** Format an insight fraction as a percentage; null is unavailable, never zero. */
 export function formatInsightRatio(value: number | null | undefined): string {

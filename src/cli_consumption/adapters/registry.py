@@ -488,14 +488,15 @@ ADAPTER_SPECS = (
         subagent_ownership="child",
         # 2: Kimi Code copy hashes include the mapped project (G1L-674).
         # 3: imported Kimi Code sessions keep their post-import activity (G1L-891).
-        normalization_version=3,
+        # 4: Kimi Code forks count only records after their last marker (G1L-900).
+        normalization_version=4,
         qualification=_qualification(
             "kimi",
             "Kimi Code 2.9.0 / Wire 1.5 and kimi-cli 1.52.0 / Wire v1",
             "session state JSON and wire event JSONL",
             "https://github.com/MoonshotAI/kimi-code/tree/914549ff404ade6c8ff5d55ad23c8d9c4fbf3e58",
-            "Legacy selected model unavailable; imported history and forks of "
-            "imported sessions excluded; hashed work directories are not reversed.",
+            "Legacy selected model unavailable; imported and forked history "
+            "excluded; hashed work directories are not reversed.",
         ),
     ),
     AdapterSpec(

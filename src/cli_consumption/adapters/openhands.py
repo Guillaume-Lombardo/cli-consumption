@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cli_consumption.adapters._copy_selection import CopySelector
+from cli_consumption.adapters._incremental import (
+    INCREMENTAL_CANDIDATES_PER_BATCH,
+    bounded_sorted_paths,
+    charge_candidates,
+    iter_source_batches,
+)
 from cli_consumption.adapters._shared import (
     ProviderFileTypeError,
     ProviderInputBudget,
@@ -33,6 +40,7 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters._shared import (
     mapping as _mapping,
 )
+from cli_consumption.adapters.base import CollectionBatch
 from cli_consumption.models import Snapshot, empty_tokens
 
 EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max"}
@@ -45,7 +53,6 @@ class _Conversation:
     root: dict[str, Any]
     events: list[dict[str, Any]]
     event_count: int
-    usage_count: int
     digest: str
 
 
@@ -63,40 +70,80 @@ class OpenHandsAdapter:
             )
         return conversations.iterdir()
 
+    def _directories(
+        self, home: Path, sort: Callable[[Iterable[Path]], list[Path]]
+    ) -> list[Path]:
+        return sort(self._conversation_paths(home))
+
     def collect(
         self,
         sources: list[tuple[str, Path]],
         project_mappings: list[tuple[str, str]] | None = None,
     ) -> Snapshot:
         budget = ProviderInputBudget()
-        selected: dict[str, _Conversation] = {}
-        duplicates = malformed = 0
-        for machine, home in sources:
-            for path in budget.sorted_paths(self._conversation_paths(home)):
-                if not path.is_dir():
-                    continue
-                candidate, invalid = _read_conversation(path, machine, budget)
-                malformed += invalid
-                if candidate is None:
-                    continue
-                previous = selected.get(candidate.external_id)
-                if previous is None:
-                    selected[candidate.external_id] = candidate
-                    continue
-                duplicates += 1
-                if _rank(candidate) > _rank(previous):
-                    selected[candidate.external_id] = candidate
-
-        snapshot = Snapshot(
-            provider=self.name,
-            duplicate_conversations=duplicates,
-            malformed_records=malformed,
+        return self._collect_candidates(
+            (
+                (machine, path)
+                for machine, home in sources
+                for path in self._directories(home, budget.sorted_paths)
+            ),
+            project_mappings or [],
+            budget,
         )
-        for conversation in sorted(
-            selected.values(), key=lambda value: value.external_id
-        ):
-            self._normalize(snapshot, conversation, project_mappings or [])
+
+    def collect_incrementally(
+        self,
+        sources: list[tuple[str, Path]],
+        project_mappings: list[tuple[str, str]] | None = None,
+    ) -> Iterator[CollectionBatch]:
+        """Yield bounded batches of whole conversation directories."""
+        mappings = project_mappings or []
+        return iter_source_batches(
+            self.name,
+            sources,
+            lambda home: self._directories(home, bounded_sorted_paths),
+            lambda candidates: self._collect_batch(candidates, mappings),
+            candidates_per_batch=INCREMENTAL_CANDIDATES_PER_BATCH,
+        )
+
+    def _collect_batch(
+        self, candidates: list[tuple[str, Path]], mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        budget = ProviderInputBudget()
+        return self._collect_candidates(
+            charge_candidates(candidates, budget), mappings, budget
+        )
+
+    def _collect_candidates(
+        self,
+        candidates: Iterable[tuple[str, Path]],
+        mappings: list[tuple[str, str]],
+        budget: ProviderInputBudget,
+    ) -> Snapshot:
+        selector = CopySelector()
+        malformed = 0
+        for machine, path in candidates:
+            if not path.is_dir():
+                continue
+            candidate, invalid = _read_conversation(path, machine, budget)
+            malformed += invalid
+            if candidate is None:
+                continue
+            selector.offer(
+                candidate.external_id,
+                candidate.event_count,
+                lambda candidate=candidate: self._fragment(candidate, mappings),
+            )
+        snapshot = Snapshot(provider=self.name, malformed_records=malformed)
+        selector.merge_into(snapshot)
         return snapshot
+
+    def _fragment(
+        self, candidate: _Conversation, mappings: list[tuple[str, str]]
+    ) -> Snapshot:
+        fragment = Snapshot(provider=self.name)
+        self._normalize(fragment, candidate, mappings)
+        return fragment
 
     def _normalize(
         self,
@@ -373,23 +420,9 @@ def _read_conversation(
             root=root,
             events=events,
             event_count=len(events),
-            usage_count=_usage_count(root),
             digest=digest.hexdigest(),
         ),
         malformed,
-    )
-
-
-def _rank(value: _Conversation) -> tuple[int, int, str]:
-    return value.event_count, value.usage_count, value.digest
-
-
-def _usage_count(root: dict[str, Any]) -> int:
-    return sum(
-        len(_list(_mapping(metrics).get("token_usages")))
-        for metrics in _mapping(
-            _mapping(root.get("stats")).get("usage_to_metrics")
-        ).values()
     )
 
 

@@ -640,7 +640,8 @@ def test_deduplicates_and_tolerates_malformed_or_partial_sessions(
     snapshot = MistralVibeAdapter().collect([("desktop", first), ("laptop", second)])
 
     assert snapshot.duplicate_conversations == 1
-    assert snapshot.malformed_records == 3
+    # Both copies count their malformed records, as they would in separate batches.
+    assert snapshot.malformed_records == 4
     assert snapshot.conversations[0]["source_machine"] == "laptop"
     assert snapshot.conversations[0]["model_calls"] == 4
     assert len(snapshot.model_calls) == 4

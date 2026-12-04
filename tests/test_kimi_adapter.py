@@ -236,7 +236,9 @@ def test_kimi_code_wire_1_2_coexists_with_wire_1_5_and_legacy(tmp_path: Path) ->
     _fixture(legacy)
 
     snapshot = KimiAdapter().collect([("desktop", modern), ("desktop", legacy)])
-    old, main, worker = snapshot.conversations
+    rows = {row["external_id"]: row for row in snapshot.conversations}
+    old = rows["kimi-1"]
+    main, worker = rows["code:kimi-1"], rows["code:kimi-1:agent:worker"]
     assert old["total_tokens"] == 19
     assert (main["source"], main["total_tokens"]) == ("wire-jsonl-1.5", 76)
     assert (worker["source"], worker["total_tokens"]) == ("wire-jsonl-1.2", 19)
@@ -386,8 +388,13 @@ def test_kimi_code_picks_the_more_complete_copy_and_ingests_it_idempotently(
     sources = [("a", tmp_path / "original"), ("b", tmp_path / "copy")]
     snapshot = KimiAdapter().collect(sources)
 
+    # Each conversation keeps its copy with the greatest storage rank: the identical
+    # main copy stays with the first machine, the worker exists only on the second.
     assert snapshot.duplicate_conversations == 1
-    assert {row["source_machine"] for row in snapshot.conversations} == {"b"}
+    assert {
+        row["external_id"]: row["source_machine"] for row in snapshot.conversations
+    } == {"code:kimi-1": "a", "code:kimi-1:agent:worker": "b"}
+    assert [edge["source_machine"] for edge in snapshot.subagents] == ["b"]
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
         first = ingest_snapshot(engine, snapshot)

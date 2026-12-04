@@ -1,26 +1,37 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from report_fixtures import CANARY, PATH_CANARY, _Builder, tokens
-from sqlalchemy import create_engine, event, func, select, text, update
+from sqlalchemy import create_engine, event, func, insert, select, text, update
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
 from typer.testing import CliRunner
 
-from cli_consumption import budget, reporting_api
+from cli_consumption import budget, reporting_api, statusline, statusline_quota
+from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.api import create_app
 from cli_consumption.cli import app
+from cli_consumption.exporting import export_csv
 from cli_consumption.schema import SchemaCompatibilityError, downgrade_database
-from cli_consumption.storage import ModelCall, create_database_engine, ingest_snapshot
+from cli_consumption.snapshot_extraction import extract_snapshots
+from cli_consumption.storage import (
+    ModelCall,
+    RateLimitSample,
+    StatuslineQuotaObservation,
+    create_database_engine,
+    ingest_snapshot,
+)
+from cli_consumption.timestamps import canonical_timestamp
 from cli_consumption.usage_report import UsageQueryError
 
 PROJECT = f"private\u00a0project {CANARY}"
@@ -30,6 +41,23 @@ BASE_RULE = {"period": "day", "metric": "tokens", "warning": 100, "limit": 150}
 BUDGET_URL = "/api/v1/reporting/budgets"
 READ_VALUE = f"read-{CANARY}"
 READ_HEADERS = {"Authorization": f"Bearer {READ_VALUE}"}
+MACHINE = f"machine-{CANARY}"
+CODEX_QUOTA = {
+    "provider": "codex",
+    "source_machine": MACHINE,
+    "window": "primary",
+    "window_minutes": 300,
+    "max_age_seconds": 600,
+    "warning": 75.125,
+    "limit": 90.375,
+}
+CLAUDE_QUOTA = {
+    "provider": "claude",
+    "window": "5h",
+    "max_age_seconds": 600,
+    "warning": 75.125,
+    "limit": 90.375,
+}
 
 
 def _config(path: Path, *rules: dict[str, Any], **options: Any) -> Path:
@@ -38,6 +66,53 @@ def _config(path: Path, *rules: dict[str, Any], **options: Any) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def _quota_config(
+    path: Path, *rules: dict[str, Any], calendar: tuple[dict[str, Any], ...] = ()
+) -> budget.BudgetConfig:
+    _config(path, *calendar, quota={"version": 1, "rules": list(rules)})
+    return budget.load_budgets(path, collector=True)
+
+
+def _quota_sample(
+    engine: Engine,
+    name: str,
+    *,
+    machine: str = MACHINE,
+    provider: str = "codex",
+    window: str = "primary",
+    minutes: int = 300,
+    observed: datetime = NOW,
+    reset: datetime = NOW + timedelta(hours=1),
+    percent: float = 75.125,
+) -> None:
+    build = _Builder()
+    conversation = build.conversation(
+        provider,
+        name,
+        project=PROJECT,
+        machine=machine,
+        models=[],
+        started_at=observed.isoformat(),
+        ended_at=observed.isoformat(),
+    )
+    snapshot = build.snapshot(provider)
+    snapshot.rate_limit_samples.append(
+        {
+            "conversation_id": conversation,
+            "sequence": 1,
+            "window": window,
+            "window_minutes": minutes,
+            "timestamp": canonical_timestamp(observed),
+            "resets_at": canonical_timestamp(reset),
+            "used_percent": percent,
+            "rate_limit_reached_type": None,
+            "spend_control_reached": None,
+        }
+    )
+    ingest_snapshot(engine, snapshot)
+    assert ingest_snapshot(engine, snapshot).written == 0
 
 
 def _seed(
@@ -111,7 +186,7 @@ def budget_engine(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[En
         admin.dispose()
 
 
-def _collector_status(engine: Engine, config: budget.BudgetConfig) -> str:
+def _collector_summary(engine: Engine, config: budget.BudgetConfig) -> dict[str, str]:
     with TestClient(
         create_app(engine, read_token=READ_VALUE, budgets=config)
     ) as client:
@@ -123,14 +198,327 @@ def _collector_status(engine: Engine, config: budget.BudgetConfig) -> str:
         "schema": "cli-consumption/budget-summary",
         "schema_version": 1,
         "calendar": result.json()["calendar"],
+        "quota": result.json()["quota"],
         "notice": (
             "Budgets describe recorded usage. Estimated USD uses public API "
             "list prices, "
             "including API-equivalent estimates for subscriptions. "
+            "Observed quota can include activity outside the collector. "
             "These figures cannot establish a bill, payment, balance or plan limit."
         ),
     }
-    return result.json()["calendar"]
+    return result.json()
+
+
+def _collector_status(engine: Engine, config: budget.BudgetConfig) -> str:
+    return _collector_summary(engine, config)["calendar"]
+
+
+def test_codex_quota_scope_thresholds_and_duplicates(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    path = tmp_path / "budgets.json"
+    config = _quota_config(path, CODEX_QUOTA)
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+    _quota_sample(budget_engine, "other-machine", machine="elsewhere", percent=100)
+    _quota_sample(budget_engine, "other-slot", window="secondary", percent=100)
+    _quota_sample(budget_engine, "other-provider", provider="claude", percent=100)
+    _quota_sample(
+        budget_engine, "older", observed=NOW - timedelta(seconds=601), percent=100
+    )
+    _quota_sample(
+        budget_engine, "future", observed=NOW + timedelta(seconds=1), percent=100
+    )
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+
+    at_freshness_boundary = NOW - timedelta(seconds=600)
+    for name in ("observation", "duplicate"):
+        _quota_sample(budget_engine, name, observed=at_freshness_boundary)
+    summary = _collector_summary(budget_engine, config)
+    assert (summary["calendar"], summary["quota"]) == ("disabled", "warning")
+
+    missing = {**CODEX_QUOTA, "source_machine": "missing"}
+    secondary = {**CODEX_QUOTA, "window": "secondary"}
+    assert (
+        _collector_summary(budget_engine, _quota_config(path, CODEX_QUOTA, missing))[
+            "quota"
+        ]
+        == "warning"
+    )
+    assert (
+        _collector_summary(
+            budget_engine, _quota_config(path, CODEX_QUOTA, missing, secondary)
+        )["quota"]
+        == "exceeded"
+    )
+
+    _quota_sample(budget_engine, "limit", percent=90.375)
+    assert _collector_summary(budget_engine, config)["quota"] == "exceeded"
+    _quota_sample(budget_engine, "conflict", percent=90.376)
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "newer",
+    [
+        "expired",
+        "duration",
+        "malformed",
+        "noncanonical",
+        "invalid-year",
+        "invalid-second",
+    ],
+)
+def test_visible_invalid_quota_supersedes_earlier_sample(
+    budget_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    newer: str,
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    if newer == "noncanonical":
+        monkeypatch.setattr(_FixedDateTime, "instant", NOW + timedelta(microseconds=1))
+    config = _quota_config(tmp_path / "budgets.json", CODEX_QUOTA)
+    _quota_sample(budget_engine, "prior", observed=NOW - timedelta(minutes=2))
+    assert _collector_summary(budget_engine, config)["quota"] == "warning"
+    latest = NOW if newer == "noncanonical" else NOW - timedelta(minutes=1)
+    _quota_sample(
+        budget_engine,
+        "latest",
+        observed=latest,
+        reset=NOW if newer == "expired" else NOW + timedelta(hours=1),
+        minutes=301 if newer == "duration" else 300,
+    )
+    corruptions = {
+        "noncanonical": {"timestamp": NOW.isoformat().replace("+00:00", "Z")},
+        "invalid-year": {"timestamp": "0000-03-29T09:59:00.000000+00:00"},
+        "invalid-second": {"timestamp": "2026-03-29T09:00:XX.000000+00:00"},
+        "malformed": {"resets_at": f"invalid-{CANARY}"},
+    }
+    if changes := corruptions.get(newer):
+        with budget_engine.begin() as writer:
+            writer.execute(
+                update(RateLimitSample)
+                .where(RateLimitSample.timestamp == canonical_timestamp(latest))
+                .values(**changes)
+            )
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+
+
+def test_codex_quota_selector_matches_stored_source_label(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    label = f"{MACHINE}\x7f"
+    _quota_sample(budget_engine, "alternate-label", machine=label)
+    config = _quota_config(
+        tmp_path / "budgets.json", {**CODEX_QUOTA, "source_machine": label}
+    )
+    assert _collector_summary(budget_engine, config)["quota"] == "warning"
+
+
+def test_quota_rules_share_one_read_per_stream(
+    budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    _quota_sample(budget_engine, "one-stream", observed=NOW - timedelta(seconds=1))
+    config = _quota_config(
+        tmp_path / "budgets.json",
+        {**CODEX_QUOTA, "window_minutes": 301},
+        {**CODEX_QUOTA, "warning": 80},
+        CODEX_QUOTA,
+    )
+    read = budget._latest_quota_observation
+    streams = []
+
+    def observe(*args: Any) -> Any:
+        streams.append(args[1].window)
+        return read(*args)
+
+    monkeypatch.setattr(budget, "_latest_quota_observation", observe)
+    assert _collector_summary(budget_engine, config)["quota"] == "warning"
+    assert streams == ["primary"]
+
+
+def test_quota_sample_rejected_by_adapter_leaves_prior_visible(
+    budget_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rollout_factory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    home = tmp_path / "codex"
+    path = rollout_factory(home)
+    with path.open("a", encoding="utf-8") as rollout:
+        for observed, percent in ((NOW - timedelta(minutes=1), 75.125), (NOW, CANARY)):
+            rollout.write(
+                json.dumps(
+                    {
+                        "timestamp": observed.isoformat(),
+                        "type": "event_msg",
+                        "payload": {
+                            "type": "token_count",
+                            "rate_limits": {
+                                "account": CANARY,
+                                "primary": {
+                                    "window_minutes": 300,
+                                    "used_percent": percent,
+                                    "resets_at": int(
+                                        (NOW + timedelta(hours=1)).timestamp()
+                                    ),
+                                },
+                            },
+                        },
+                    }
+                )
+                + "\n"
+            )
+    snapshot = CodexAdapter().collect([(MACHINE, home)])
+    assert len(snapshot.rate_limit_samples) == 1
+    observed = datetime.fromisoformat(snapshot.rate_limit_samples[0]["timestamp"])
+    assert observed == NOW - timedelta(minutes=1)
+    assert CANARY not in json.dumps(snapshot.rate_limit_samples)
+    ingest_snapshot(budget_engine, snapshot)
+    config = _quota_config(tmp_path / "budgets.json", CODEX_QUOTA)
+    assert _collector_summary(budget_engine, config)["quota"] == "warning"
+    assert CANARY not in caplog.text
+
+
+def test_claude_quota_requires_local_sqlite_recording_and_publication(
+    budget_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(budget, "datetime", _FixedDateTime)
+    config_path = tmp_path / "budgets.json"
+    week = {**CLAUDE_QUOTA, "window": "7d"}
+    config = _quota_config(config_path, CLAUDE_QUOTA, week)
+    _seed(budget_engine, [(NOW.isoformat(), MODEL, 150)], provider="claude")
+    assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+
+    reset = NOW + timedelta(hours=1)
+    if budget_engine.dialect.name == "postgresql":
+        # Even a manually seeded row in the PostgreSQL table cannot qualify.
+        with budget_engine.begin() as writer:
+            writer.execute(
+                insert(StatuslineQuotaObservation).values(
+                    minute=canonical_timestamp(NOW),
+                    window="5h",
+                    observed_at=canonical_timestamp(NOW),
+                    used_percent=100.0,
+                    resets_at=canonical_timestamp(reset),
+                )
+            )
+        assert _collector_summary(budget_engine, config)["quota"] == "unavailable"
+        return
+
+    database = tmp_path / "budgets.sqlite"
+    statusline_canary = f"statusline-only-{CANARY}"
+    monkeypatch.setattr(statusline_quota, "_WRITE_BUDGET_SECONDS", 1.0)
+    statusline_code = statusline.main(
+        ["--database", str(database), "--record-quotas", "--format", "quota"],
+        now=NOW,
+        stdin=io.BytesIO(
+            json.dumps(
+                {
+                    "session_id": statusline_canary,
+                    "rate_limits": {
+                        "five_hour": {
+                            "used_percentage": 60.25,
+                            "resets_at": int(reset.timestamp()),
+                        },
+                        "seven_day": {
+                            "used_percentage": 90.375,
+                            "resets_at": int(reset.timestamp()),
+                        },
+                        "spend_limit": {
+                            "used_percentage": 100.0,
+                            "resets_at": int(reset.timestamp()),
+                        },
+                    },
+                }
+            ).encode()
+        ),
+        stdout=io.StringIO(),
+        environ={},
+    )
+    assert statusline_code == 0
+    calendar = budget.load_budgets(_config(config_path, BASE_RULE))
+    assert _collector_summary(budget_engine, calendar)["quota"] == "disabled"
+    assert _collector_summary(budget_engine, config)["quota"] == "exceeded"
+    assert statusline_canary.encode() not in database.read_bytes()
+    assert (
+        _collector_summary(budget_engine, _quota_config(config_path, CLAUDE_QUOTA))[
+            "quota"
+        ]
+        == "ok"
+    )
+    higher_week = {**week, "warning": 95, "limit": 99}
+    assert (
+        _collector_summary(
+            budget_engine, _quota_config(config_path, CLAUDE_QUOTA, higher_week)
+        )["quota"]
+        == "ok"
+    )
+
+    # Transfer the actual recording database through the existing snapshot path.
+    imported = create_database_engine(tmp_path / "imported.sqlite")
+    try:
+        for snapshot in extract_snapshots(database):
+            assert not snapshot.rate_limit_samples
+            ingest_snapshot(imported, snapshot)
+        assert _collector_summary(imported, config)["quota"] == "unavailable"
+    finally:
+        imported.dispose()
+    assert CANARY not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source_machine": ""},
+        {"source_machine": f"{CANARY}\x00"},
+        {"source_machine": None},
+        {"window": "5h"},
+        {"window_minutes": True},
+        {"window_minutes": 527041},
+        {"max_age_seconds": 0},
+        {"max_age_seconds": 18001},
+        {"warning": True},
+        {"warning": float("nan")},
+        {"warning": "75"},
+        {"limit": 101},
+        {"project": CANARY},
+        {"provider": CANARY},
+    ],
+)
+def test_quota_config_is_strict_and_errors_are_fixed(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    with pytest.raises(UsageQueryError, match=r"^budget_file_invalid$"):
+        _quota_config(tmp_path / f"{CANARY}.json", {**CODEX_QUOTA, **change})
+
+
+@pytest.mark.parametrize(
+    "quota",
+    [
+        {"version": True, "rules": [CODEX_QUOTA]},
+        {"version": 2, "rules": [CODEX_QUOTA]},
+        {"version": 1, "rules": []},
+        {"version": 1, "rules": [CODEX_QUOTA] * 33},
+        {"version": 1, "rules": [{**CLAUDE_QUOTA, "window": "spend"}]},
+        {"version": 1, "rules": [{**CLAUDE_QUOTA, "source_machine": MACHINE}]},
+    ],
+)
+def test_quota_rule_family_requires_supported_version_and_scope(
+    tmp_path: Path, quota: dict[str, Any]
+) -> None:
+    path = _config(tmp_path / "budgets.json", BASE_RULE, quota=quota)
+    with pytest.raises(UsageQueryError, match=r"^budget_file_invalid$"):
+        budget.load_budgets(path, collector=True)
 
 
 @pytest.mark.parametrize(
@@ -507,7 +895,13 @@ def test_budget_file_errors_are_bounded_and_private(
 def test_serve_budget_file_is_explicit_and_loaded_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: bool
 ) -> None:
-    config = _config(tmp_path / "budgets.json", {**BASE_RULE, "project": PROJECT})
+    config = _config(
+        tmp_path / "budgets.json",
+        {**BASE_RULE, "project": PROJECT},
+        quota={"version": 1, "rules": [CODEX_QUOTA]},
+    )
+    with pytest.raises(UsageQueryError, match=r"^budget_file_invalid$"):
+        budget.load_budgets(config)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("BUDGET_TEST_READ", READ_VALUE)
     monkeypatch.setattr(budget, "datetime", _FixedDateTime)
@@ -521,6 +915,9 @@ def test_serve_budget_file_is_explicit_and_loaded_once(
             assert response.status_code == 200
             assert response.json()["calendar"] == (
                 "warning" if configured else "disabled"
+            )
+            assert response.json()["quota"] == (
+                "unavailable" if configured else "disabled"
             )
             assert CANARY not in response.text
 
@@ -559,7 +956,10 @@ def test_budget_summary_auth_and_omission(
 ) -> None:
     monkeypatch.setattr(budget, "datetime", _FixedDateTime)
     _seed(budget_engine, [(NOW.isoformat(), "gpt-5", 150)])
-    config = budget.load_budgets(_config(tmp_path / "budgets.json", BASE_RULE))
+    _quota_sample(budget_engine, "private-quota")
+    config = _quota_config(
+        tmp_path / "budgets.json", CODEX_QUOTA, calendar=(BASE_RULE,)
+    )
     tokens = {
         scope: f"{scope}-{CANARY}"
         for scope in ("ingest", "export", "metrics", "layout")
@@ -589,10 +989,20 @@ def test_budget_summary_auth_and_omission(
             assert response.json() == {"detail": code}
             assert response.headers["cache-control"] == "no-store"
 
-        assert (
-            client.get(BUDGET_URL, headers=READ_HEADERS).json()["calendar"]
-            == "exceeded"
+        response = client.get(BUDGET_URL, headers=READ_HEADERS)
+        assert (response.json()["calendar"], response.json()["quota"]) == (
+            "exceeded",
+            "warning",
         )
+        for private in (
+            CANARY,
+            MACHINE,
+            "75.125",
+            "90.375",
+            canonical_timestamp(NOW),
+            "primary",
+        ):
+            assert private not in response.text
         assert (
             client.get(
                 BUDGET_URL, params={"profile": "detailed"}, headers=export_headers
@@ -605,6 +1015,7 @@ def test_budget_summary_auth_and_omission(
             pytest.fail("unexpected budget evaluation")
 
         monkeypatch.setattr(budget, "_measure", unexpected)
+        monkeypatch.setattr(budget, "_latest_quota_observation", unexpected)
         omitted = client.get(
             BUDGET_URL, params={"profile": "share-safe"}, headers=READ_HEADERS
         )
@@ -645,8 +1056,15 @@ def test_budget_summary_auth_and_omission(
                 assert "cli-consumption/budget-summary" not in response.text
                 assert "Budgets describe recorded usage" not in response.text
                 assert '"calendar":' not in response.text
+                assert '"quota":' not in response.text
+                assert "75.125" not in response.text
             if profile == "share-safe":
                 assert CANARY not in dashboard.text + export.text
+    for path in export_csv(budget_engine, tmp_path / "csv"):
+        assert path.stem not in {"rate_limit_samples", "statusline_quota_observations"}
+        csv = path.read_text()
+        assert "used_percent" not in csv
+        assert "75.125" not in csv
     assert CANARY not in caplog.text
 
 
@@ -654,11 +1072,12 @@ def test_budget_summary_reads_one_snapshot(
     budget_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(budget_engine, [(NOW.isoformat(), MODEL, 100)])
+    _quota_sample(budget_engine, "before-update")
     if budget_engine.dialect.name == "sqlite":
         with budget_engine.connect() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
-    config = budget.load_budgets(
-        _config(tmp_path / "budgets.json", BASE_RULE, BASE_RULE)
+    config = _quota_config(
+        tmp_path / "budgets.json", CODEX_QUOTA, calendar=(BASE_RULE, BASE_RULE)
     )
     measure = budget._measure
     seen: list[Connection] = []
@@ -669,14 +1088,17 @@ def test_budget_summary_reads_one_snapshot(
         if len(seen) == 1:
             with budget_engine.begin() as writer:
                 writer.execute(update(ModelCall).values(total_tokens=150))
+                writer.execute(update(RateLimitSample).values(used_percent=100.0))
         return value
 
     monkeypatch.setattr(budget, "_measure", measure_during_write)
     monkeypatch.setattr(budget, "datetime", _FixedDateTime)
-    assert _collector_status(budget_engine, config) == "warning"
+    first = _collector_summary(budget_engine, config)
+    assert (first["calendar"], first["quota"]) == ("warning", "warning")
     assert len(seen) == 2
     assert seen[0] is seen[1]
-    assert _collector_status(budget_engine, config) == "exceeded"
+    next_summary = _collector_summary(budget_engine, config)
+    assert (next_summary["calendar"], next_summary["quota"]) == ("exceeded", "exceeded")
 
 
 def test_budget_summary_accepts_an_extra_database_index(
@@ -809,18 +1231,26 @@ def test_sqlite_budget_checks_deadline_before_next_batch(
         engine.dispose()
 
 
+@pytest.mark.parametrize("family", ["calendar", "quota"])
 def test_budget_summary_failure_is_fixed_and_private(
     budget_engine: Engine,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    family: str,
 ) -> None:
-    config = budget.load_budgets(_config(tmp_path / f"{CANARY}.json", BASE_RULE))
+    path = tmp_path / f"{CANARY}.json"
+    if family == "quota":
+        config = _quota_config(path, CODEX_QUOTA)
+        measure = "_latest_quota_observation"
+    else:
+        config = budget.load_budgets(_config(path, BASE_RULE))
+        measure = "_measure"
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError(CANARY)
 
-    monkeypatch.setattr(budget, "_measure", fail)
+    monkeypatch.setattr(budget, measure, fail)
     with TestClient(
         create_app(budget_engine, read_token=READ_VALUE, budgets=config)
     ) as client:

@@ -21,6 +21,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `serve --budgets-config` file. The collector reports one aggregate status
   for recorded tokens and estimated USD and omits it from share-safe reports
   and exports.
+- Publish an authenticated aggregate quota status for explicitly configured
+  Codex source windows and opted-in local Claude Code statusline windows.
 
 - Declare which usage insight signals each adapter can report. The dashboard and
   `report insights` can show zero measured events for a supported signal even

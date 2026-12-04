@@ -543,8 +543,9 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 
 Statusline quota observations are local only. They are explicitly excluded from
 snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
-schema is 7. Only the local `report blocks` view exposes these observations.
-It does not associate them with a conversation, machine, or account.
+schema is 7. The local `report blocks` view exposes these observations without
+associating them with a conversation, machine, or account. The separate collector
+budget endpoint can publish a derived status with explicit operator authorization.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`
 directory (`CLAUDE_CONFIG_DIR`, `~/.config/claude`, or `~/.claude`) at the depth Claude
@@ -554,7 +555,7 @@ keeps only token counters, the model name used for pricing, the timestamp, and t
 deduplication digest computed by the Claude adapter; content is parsed transiently
 and discarded. Errors never reach the output: an unreadable source becomes `n/a`.
 
-## Collector calendar budget status
+## Collector budget and quota status
 
 The collector loads budget rule metrics, periods, selectors and thresholds, and
 the evaluation timezone from an explicitly configured operator file at startup.
@@ -562,10 +563,19 @@ The evaluator uses existing call timestamps, normalized labels and counters, and
 replica ownership to measure recorded usage and estimated USD. Rules and results
 stay in memory. The collector adds no database or snapshot fields.
 
+An optional quota rule reads existing normalized slot, duration, percentage,
+observation and reset fields for one explicitly selected Codex source label, or
+the recorded percentage and times for one local Claude Code 5-hour or 7-day
+window. A Claude Code rule explicitly authorizes publishing a derived status
+from the same SQLite database as the opted-in statusline. Recording alone grants
+no publication permission. PostgreSQL and import-only databases provide no
+Claude Code quota measurement. Windows are evaluated independently.
+
 The dedicated endpoint requires a configured credential with database-wide
 `read` access even on localhost. A detailed response contains two fixed schema
-fields, a fixed usage notice, and one derived status for all published calendar
-rules. That status can disclose that usage crossed an operator-defined threshold.
+fields, a fixed usage notice, and one derived status per rule family.
+The statuses can disclose that usage crossed an operator-defined threshold.
+Quota percentages can reflect activity outside the collector's dataset.
 The response carries no labels, selectors, thresholds, observed values, rule
 identifiers or counts, timestamps, file paths or credentials.
 

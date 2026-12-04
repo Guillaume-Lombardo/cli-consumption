@@ -86,6 +86,7 @@ CACHE_HEADERS = {
 BUDGET_NOTICE = (
     "Budgets describe recorded usage. Estimated USD uses public API list prices, "
     "including API-equivalent estimates for subscriptions. "
+    "Observed quota can include activity outside the collector. "
     "These figures cannot establish a bill, payment, balance or plan limit."
 )
 
@@ -686,22 +687,24 @@ def install_reporting_routes(
         if params and params != [("profile", "detailed")]:
             raise ReportingError("invalid_reporting_request", 422)
 
-        calendar = "disabled"
+        calendar = quota = None
         if budgets is not None:
             # A read credential covers the whole collector database. Client
             # input never narrows the dataset that an operator rule evaluates.
             with runtime.report_slot():
-                state = collector_budget_status(
+                calendar, quota = collector_budget_status(
                     engine,
                     budgets,
                     timeout_seconds=REPORTING_TIMEOUT_SECONDS,
                 )
-            calendar = state.name.lower()
         return _bounded_json(
             {
                 "schema": "cli-consumption/budget-summary",
                 "schema_version": 1,
-                "calendar": calendar,
+                "calendar": calendar.name.lower()
+                if calendar is not None
+                else "disabled",
+                "quota": quota.name.lower() if quota is not None else "disabled",
                 "notice": BUDGET_NOTICE,
             }
         )

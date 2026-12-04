@@ -1131,17 +1131,17 @@ def test_unknown_or_other_scope_tokens_cannot_write_metrics(sqlite: Engine, capl
         ),
         (
             {"metrics_clients": {"laptop": "a" * 32, "ci": "a" * 32}},
-            "'ci' reuses another credential",
+            "a metrics client reuses another credential",
         ),
         (
             {"read_token": "a" * 32, "metrics_clients": {"laptop": "a" * 32}},
-            "'laptop' reuses another credential",
+            "a metrics client reuses another credential",
         ),
         (
             {"metrics_token": "a" * 32, "metrics_clients": {"laptop": "a" * 32}},
-            "'laptop' reuses another credential",
+            "a metrics client reuses another credential",
         ),
-        ({"metrics_clients": {"laptop": ""}}, "for metrics client 'laptop'"),
+        ({"metrics_clients": {"laptop": ""}}, "invalid API credential"),
         ({"metrics_clients": {"laptop": "with space"}}, "invalid API credential"),
         (
             {"metrics_clients": {f"c{index}": f"s{index:02}" for index in range(33)}},
@@ -1162,7 +1162,7 @@ def test_metrics_client_configuration_is_validated_without_secrets(
 
 
 def test_api_credential_shared_with_metrics_client_is_rejected(sqlite: Engine):
-    with pytest.raises(ValueError, match="'laptop' reuses another credential"):
+    with pytest.raises(ValueError, match="a metrics client reuses another credential"):
         create_app(
             sqlite,
             CLIENT_SECRETS["laptop"],
@@ -1254,8 +1254,25 @@ def test_named_metrics_client_requires_a_distinct_token(sqlite: Engine):
     # The collision is refused before any message quotes the label.
     for clients in ({label_shaped: ""}, {label_shaped: cast(Any, None)}):
         with pytest.raises(ValueError, match="invalid API credential") as raised:
-            create_app(sqlite, read_token=label_shaped, metrics_clients=clients)
+            create_app(
+                sqlite,
+                read_token=label_shaped,
+                metrics_token="z" * 32,
+                metrics_clients=clients,
+            )
         assert label_shaped not in str(raised.value)
+    # Neither a reserved label nor a malformed token quotes a configured value.
+    reserved = "default"
+    with pytest.raises(ValueError, match="reserved") as raised:
+        create_app(
+            sqlite,
+            read_token=reserved,
+            metrics_token="z" * 32,
+            metrics_clients={reserved: "y" * 32},
+        )
+    assert "'default'" not in str(raised.value)
+    with pytest.raises(ValueError, match="invalid API credential"):
+        create_app(sqlite, read_token=cast(Any, ["unhashable"]))
 
 
 @pytest.mark.anyio

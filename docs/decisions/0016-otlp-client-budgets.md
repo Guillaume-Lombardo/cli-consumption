@@ -25,9 +25,10 @@ revoke one exporter without rotating the token for all of them.
   `CLI_CONSUMPTION_METRICS_TOKEN`, so removing it cannot re-enable its token as
   `default`. At most 32 clients are accepted.
 - Configured tokens of every scope must be pairwise distinct. A shared token
-  would make scopes or budgets ambiguous, so startup fails and names only the
-  label. A label equal to a configured token is refused, because labels are
-  stored in SQL.
+  would make scopes or budgets ambiguous, so startup fails. A label equal to a
+  configured token is refused first, because labels are stored in SQL. The
+  application's configuration errors quote no label or token. The command line
+  quotes a label only after that check.
 - Authorization computes an HMAC-SHA-256 of the supplied token under a key
   generated at startup and compares it with the digest of every configured token
   using `hmac.compare_digest`, without an early exit. Fixed-length digests keep

@@ -2362,7 +2362,7 @@ def test_serve_single_metrics_token_is_unchanged(monkeypatch) -> None:
         (["laptop=EMPTY_METRICS"], "unset or empty"),
         (["laptop=LAPTOP_METRICS", "laptop=CI_METRICS"], "repeats"),
         (["laptop=LAPTOP_METRICS", "ci=LAPTOP_METRICS"], "repeats"),
-        (["laptop=LAPTOP_METRICS", "ci=SHARED_METRICS"], "reuses another"),
+        (["laptop=LAPTOP_METRICS", "ci=SHARED_METRICS"], "reuses"),
         (["default=LAPTOP_METRICS"], "reserved"),
         (["synthetic-canary-read=UNSET_METRICS"], "differ from tokens"),
         (["synthetic-canary-ci=LAPTOP_METRICS", "x=CI_METRICS"], "differ from tokens"),

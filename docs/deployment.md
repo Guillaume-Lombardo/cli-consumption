@@ -303,7 +303,8 @@ cli-consumption serve \
 The collector accepts up to 32 metrics clients. Every token must be distinct
 from every other configured token, of any scope, and from every label. Startup
 fails otherwise.
-Startup errors name the label only, never the token or its variable. The
+Startup errors never show a token or its variable. They name a label only
+after checking that it differs from every token. The
 collector compares a supplied token with every configured token in constant
 time.
 

@@ -472,8 +472,7 @@ def _metrics_clients(
     if metrics_token is not None:
         if DEFAULT_METRICS_CLIENT in clients:
             raise ValueError(
-                f"metrics client label {DEFAULT_METRICS_CLIENT!r} is reserved for "
-                "the single metrics token"
+                "invalid metrics client label: reserved for the single metrics token"
             )
         clients = {DEFAULT_METRICS_CLIENT: metrics_token, **clients}
     if len(clients) > MAX_METRICS_CLIENTS:
@@ -488,11 +487,20 @@ def _configured_credentials(
     layout_token: str | None,
     metrics_clients: Mapping[str, str],
 ) -> tuple[bytes, list[_Credential]]:
-    # Labels are stored in SQL and quoted in errors below. A label equal to a
-    # token would disclose it, so refuse that first with a generic error.
-    if not {api_token, read_token, export_token, layout_token}.union(
-        metrics_clients.values()
-    ).isdisjoint(metrics_clients):
+    # Labels are stored in SQL. A label equal to a token would store it.
+    # Configuration errors never quote a label or a token.
+    tokens = {
+        value
+        for value in (
+            api_token,
+            read_token,
+            export_token,
+            layout_token,
+            *metrics_clients.values(),
+        )
+        if isinstance(value, str)
+    }
+    if not tokens.isdisjoint(metrics_clients):
         raise ValueError("invalid API credential configuration")
     key = secrets.token_bytes(32)
     credentials: list[_Credential] = []
@@ -517,19 +525,12 @@ def _configured_credentials(
                 character.isspace() or ord(character) < 32 for character in credential
             )
         ):
-            raise ValueError(
-                "invalid API credential configuration"
-                + (f" for metrics client {client!r}" if client else "")
-            )
+            raise ValueError("invalid API credential configuration")
         if credential in configured_values:
             # A shared secret would make its scopes or budget ambiguous.
             raise ValueError(
                 "invalid API credential configuration"
-                + (
-                    f": metrics client {client!r} reuses another credential"
-                    if client
-                    else ""
-                )
+                + (": a metrics client reuses another credential" if client else "")
             )
         configured_values.add(credential)
         credentials.append(_Credential(_digest(key, credential), scopes, client))

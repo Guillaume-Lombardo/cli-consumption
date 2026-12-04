@@ -28,6 +28,7 @@ WRITE_WINDOW_SECONDS = 60
 MAX_NEW_INTERVALS_PER_WINDOW = 1024
 MAX_NEW_SERIES_PER_WINDOW = 128
 WRITE_BATCH_SIZE = 256
+DEFAULT_CLIENT = "default"
 
 
 class MetricWriteLimit(RuntimeError):
@@ -90,15 +91,21 @@ def retain_metrics(session: Session, cutoff_ns: int) -> None:
     )
 
 
-def store_points(engine: Engine, points: list[MetricPoint]) -> int:
-    """Return the number of rejected points. Retries are successful no-ops."""
+def store_points(
+    engine: Engine, points: list[MetricPoint], client: str = DEFAULT_CLIENT
+) -> int:
+    """Return the number of rejected points. Retries are successful no-ops.
+
+    ``client`` is the non-secret label of the authenticated metrics credential.
+    Each label has its own rolling write budget under the global storage caps.
+    """
     return sum(
-        _store_batch(engine, points[offset : offset + WRITE_BATCH_SIZE])
+        _store_batch(engine, points[offset : offset + WRITE_BATCH_SIZE], client)
         for offset in range(0, len(points), WRITE_BATCH_SIZE)
     )
 
 
-def _store_batch(engine: Engine, points: list[MetricPoint]) -> int:
+def _store_batch(engine: Engine, points: list[MetricPoint], client: str) -> int:
     rejected = 0
     limit = None
     with Session(engine) as session, session.begin():
@@ -119,7 +126,7 @@ def _store_batch(engine: Engine, points: list[MetricPoint]) -> int:
             select(
                 func.sum(MetricWriteBudget.intervals),
                 func.sum(MetricWriteBudget.series),
-            )
+            ).where(MetricWriteBudget.client == client)
         ).one()
         used_intervals, used_series = (int(value or 0) for value in subtotal)
         new_intervals = new_series = 0
@@ -213,11 +220,14 @@ def _store_batch(engine: Engine, points: list[MetricPoint]) -> int:
             )
             new_intervals += 1
         if new_intervals:
-            budget = session.get(MetricWriteBudget, second)
+            budget = session.get(MetricWriteBudget, (client, second))
             if budget is None:
                 session.add(
                     MetricWriteBudget(
-                        second=second, intervals=new_intervals, series=new_series
+                        client=client,
+                        second=second,
+                        intervals=new_intervals,
+                        series=new_series,
                     )
                 )
             else:

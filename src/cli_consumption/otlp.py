@@ -38,6 +38,7 @@ from cli_consumption.adapters.otlp import (
 )
 from cli_consumption.dashboard import _dashboard_snapshot
 from cli_consumption.otlp_storage import (
+    DEFAULT_CLIENT,
     MetricPoint,
     MetricWriteLimit,
     metric_summary,
@@ -362,7 +363,12 @@ def _decode(
 
 
 def _ingest(
-    engine: Engine, body: bytes, content_type: str, encoding: str, identity: Identity
+    engine: Engine,
+    body: bytes,
+    content_type: str,
+    encoding: str,
+    identity: Identity,
+    client: str = DEFAULT_CLIENT,
 ) -> int:
     if len(body) > MAX_BYTES:
         raise MetricLimit
@@ -377,7 +383,7 @@ def _ingest(
         if not decoder.eof or decoder.unused_data:
             raise InvalidMetrics
     points, rejected = _decode(body, content_type, identity)
-    return rejected + (store_points(engine, points) if points else 0)
+    return rejected + (store_points(engine, points, client) if points else 0)
 
 
 async def _read_body(request: Request) -> bytes:
@@ -423,8 +429,14 @@ def install_otlp_routes(
 ) -> None:
     slots = asyncio.Semaphore(MAX_CONCURRENT)
 
-    @app.post("/v1/metrics", dependencies=[Depends(require_scopes("metrics"))])
-    async def receive_metrics(request: Request) -> Response:
+    # A default-value dependency survives postponed annotation evaluation.
+    authorize_metrics = Depends(require_scopes("metrics"))
+
+    @app.post("/v1/metrics")
+    async def receive_metrics(
+        request: Request,
+        client: str | None = authorize_metrics,
+    ) -> Response:
         content_type = _content_type(request.headers)
         encoding = request.headers.get("content-encoding", "identity").lower()
         if content_type not in _CONTENT_TYPES or encoding not in {"gzip", "identity"}:
@@ -435,7 +447,13 @@ def install_otlp_routes(
             try:
                 body = await asyncio.wait_for(_read_body(request), BODY_TIMEOUT_SECONDS)
                 rejected = await run_in_threadpool(
-                    _ingest, engine, body, content_type, encoding, identity
+                    _ingest,
+                    engine,
+                    body,
+                    content_type,
+                    encoding,
+                    identity,
+                    client or DEFAULT_CLIENT,
                 )
             except TimeoutError:
                 raise HTTPException(408, "otlp_body_timeout") from None

@@ -38,10 +38,10 @@ extend the occupied window with updates to the same run. The collector has no
 authenticated client identity to resolve which observations belong to that
 client.
 
-The shared credential also shares the write budget. A holder can exhaust it for
-all clients. [G1L-910](https://linear.app/g1lom/issue/G1L-910/isoler-les-budgets-dingestion-otlp-par-jeton-metrics)
-tracks support for multiple `metrics` tokens and a separate budget per token,
-alongside the global storage caps.
+Since [ADR 0016](0016-otlp-client-budgets.md), each `metrics` token has its own
+write budget. A holder can no longer exhaust the write rate of other clients,
+but can still fill the shared storage caps. Series carry no client, so the
+first-writer rule above applies across all tokens.
 
 Token and cost ceilings keep aggregates within signed 64-bit arithmetic. With
 at most 1,000,000 intervals and the database ceiling of 10¹² per row, a sum over

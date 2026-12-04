@@ -2265,3 +2265,118 @@ def test_export_accepts_bounded_dates_and_rejects_naive_timestamps(
     )
     assert invalid.exit_code == 2
     assert "invalid export window" in normalized_cli_output(invalid.output)
+
+
+LEGACY_METRICS_VALUE = "legacy-value"
+
+
+def _capture_serve(monkeypatch, *, real_app: bool = False) -> dict[str, object]:
+    class FakeEngine:
+        def dispose(self) -> None: ...
+
+    observed: dict[str, object] = {}
+
+    def create(_engine, ingestion, **kwargs):
+        observed.update(ingestion=ingestion, **kwargs)
+        return "application"
+
+    monkeypatch.delenv("CLI_CONSUMPTION_METRICS_TOKEN", raising=False)
+    monkeypatch.delenv("CLI_CONSUMPTION_METRICS_CLIENTS", raising=False)
+    monkeypatch.setattr(cli_module, "_open_database", lambda _database: FakeEngine())
+    if not real_app:
+        monkeypatch.setattr("cli_consumption.api.create_app", create)
+    monkeypatch.setattr("uvicorn.run", lambda *_args, **_kwargs: None)
+    return observed
+
+
+def test_serve_passes_labelled_metrics_clients(monkeypatch) -> None:
+    observed = _capture_serve(monkeypatch)
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", LEGACY_METRICS_VALUE)
+    monkeypatch.setenv("LAPTOP_METRICS", "laptop-value")
+    monkeypatch.setenv("CI_METRICS", "ci-value")
+
+    result = runner.invoke(
+        app,
+        [
+            "serve",
+            "--metrics-client",
+            "laptop=LAPTOP_METRICS",
+            "--metrics-client",
+            "ci-runner=CI_METRICS",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert observed["metrics_token"] == LEGACY_METRICS_VALUE
+    assert observed["metrics_clients"] == {
+        "laptop": "laptop-value",
+        "ci-runner": "ci-value",
+    }
+
+
+def test_serve_reads_metrics_clients_from_environment(monkeypatch) -> None:
+    observed = _capture_serve(monkeypatch)
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", LEGACY_METRICS_VALUE)
+    monkeypatch.setenv(
+        "CLI_CONSUMPTION_METRICS_CLIENTS",
+        "laptop=CLI_CONSUMPTION_METRICS_TOKEN ci=CI_METRICS",
+    )
+    monkeypatch.setenv("CI_METRICS", "ci-value")
+
+    result = runner.invoke(app, ["serve"])
+
+    assert result.exit_code == 0, result.output
+    # A client that names the single-token variable replaces the default client.
+    assert observed["metrics_token"] is None
+    assert observed["metrics_clients"] == {
+        "laptop": LEGACY_METRICS_VALUE,
+        "ci": "ci-value",
+    }
+
+
+def test_serve_single_metrics_token_is_unchanged(monkeypatch) -> None:
+    observed = _capture_serve(monkeypatch)
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", LEGACY_METRICS_VALUE)
+
+    result = runner.invoke(app, ["serve"])
+
+    assert result.exit_code == 0, result.output
+    assert observed["metrics_token"] == LEGACY_METRICS_VALUE
+    assert observed["metrics_clients"] == {}
+
+
+@pytest.mark.parametrize(
+    "specs,expected",
+    [
+        (["laptop"], "LABEL=ENV_VAR"),
+        (["Laptop=LAPTOP_METRICS"], "LABEL=ENV_VAR"),
+        (["laptop=synthetic canary"], "LABEL=ENV_VAR"),
+        (["laptop=UNSET_METRICS"], "unset or empty"),
+        (["laptop=EMPTY_METRICS"], "unset or empty"),
+        (["laptop=LAPTOP_METRICS", "laptop=CI_METRICS"], "repeats"),
+        (["laptop=LAPTOP_METRICS", "ci=LAPTOP_METRICS"], "repeats"),
+        (["laptop=LAPTOP_METRICS", "ci=SHARED_METRICS"], "reuses another"),
+        (["default=LAPTOP_METRICS"], "reserved"),
+    ],
+)
+def test_serve_rejects_invalid_metrics_clients_without_secrets(
+    monkeypatch, specs: list[str], expected: str
+) -> None:
+    _capture_serve(monkeypatch, real_app=True)
+    monkeypatch.setenv("CLI_CONSUMPTION_METRICS_TOKEN", "synthetic-canary-legacy")
+    monkeypatch.setenv("LAPTOP_METRICS", "synthetic-canary-laptop")
+    monkeypatch.setenv("CI_METRICS", "synthetic-canary-ci")
+    monkeypatch.setenv("SHARED_METRICS", "synthetic-canary-laptop")
+    monkeypatch.setenv("EMPTY_METRICS", "")
+    monkeypatch.delenv("UNSET_METRICS", raising=False)
+    arguments = ["serve"]
+    for spec in specs:
+        arguments += ["--metrics-client", spec]
+
+    result = runner.invoke(app, arguments)
+
+    output = normalized_cli_output(result.output)
+    assert result.exit_code == 2
+    assert expected in output
+    assert "synthetic-canary" not in output
+    assert "synthetic canary" not in output

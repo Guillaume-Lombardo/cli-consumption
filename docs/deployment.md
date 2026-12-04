@@ -245,23 +245,13 @@ metadata and backups remain private even though prompts and responses are exclud
 Install `cli-consumption[otlp]` (combine with `postgres` for PostgreSQL).
 Supply separate `CLI_CONSUMPTION_METRICS_TOKEN` and
 `CLI_CONSUMPTION_READ_TOKEN` values via your deployment environment and run
-`cli-consumption serve`. The metrics token grants only
+`cli-consumption serve`. A metrics token grants only
 `POST /v1/metrics`. Publish it through your TLS ingress with the same body and
 log protections as the snapshot API. Keep authorization headers and request
 bodies out of proxy logs. The bound is 1 MiB both before and after gzip
 decompression, 2,048 points, 512 series per request and 32 attributes per
 attribute list. The database holds up to 50,000 series and 1,000,000 intervals.
-The metrics credential shares a persisted budget of 1,024 new intervals and
-128 new series per rolling minute. The collector writes at most 256 points per
-transaction. The rolling budget returns 429 with `otlp_write_rate_exceeded` and
-`Retry-After: 61`. The global storage caps return 503 with `otlp_storage_full`
-until retention or an operator frees capacity.
-An admitted prefix may already be committed. Retrying the same payload preserves
-deduplication and consumes budget only for new records.
-Schedule `retention --keep-days N --apply` before hitting the storage limits.
-Anyone holding the metrics token can exhaust the shared budget or storage and
-block OTLP ingestion for every client. If the token is compromised, rotate it
-and then [purge the affected period](#purge-an-affected-otlp-period).
+The collector writes at most 256 points per transaction.
 
 Every interval must start at or after the retention cutoff and within the
 previous 30 days. Delta intervals may span at most 24 hours. An exporter with
@@ -289,10 +279,64 @@ or batches exceeding limits get 413. A body that takes longer than ten seconds
 to arrive gets 408. Errors on the metrics route use the request's OTLP encoding.
 Logs and traces routes return 404.
 
+### Metrics clients and write budgets
+
+Each metrics token is a *client* with a short, non-secret label. The single
+`CLI_CONSUMPTION_METRICS_TOKEN` is the `default` client, so an existing
+deployment keeps working without configuration changes. Give each machine,
+team, or relay its own token with a repeatable `--metrics-client LABEL=ENV_VAR`
+option, or list the same pairs separated by spaces in
+`CLI_CONSUMPTION_METRICS_CLIENTS`. `ENV_VAR` names the environment variable
+that holds that client's token. The label is 1 to 32 lowercase letters,
+digits, `.`, `_`, or `-` and starts with a letter or digit. `default` is
+reserved for the single token. A client that names
+`CLI_CONSUMPTION_METRICS_TOKEN` itself replaces the `default` client.
+
+```bash
+export CLI_CONSUMPTION_METRICS_LAPTOP="$(openssl rand -base64 32)"
+export CLI_CONSUMPTION_METRICS_CI="$(openssl rand -base64 32)"
+cli-consumption serve \
+  --metrics-client laptop=CLI_CONSUMPTION_METRICS_LAPTOP \
+  --metrics-client ci-runner=CLI_CONSUMPTION_METRICS_CI
+```
+
+The collector accepts up to 32 metrics clients. Every token must be distinct
+from every other configured token, of any scope, and startup fails otherwise.
+Startup errors name the label only, never the token or its variable. The
+collector compares a supplied token with every configured token in constant
+time.
+
+Each client has its own persisted budget of 1,024 new intervals and 128 new
+series per rolling minute. A client that exhausts its budget receives 429
+with `otlp_write_rate_exceeded` and `Retry-After: 61`. Other clients are not
+affected. The global storage caps apply to all clients together and return
+503 with `otlp_storage_full`, without `Retry-After`, until retention or an
+operator frees capacity. The combined rate therefore grows with the number of
+clients, while total storage stays bounded.
+An admitted prefix may already be committed. Retrying the same payload preserves
+deduplication and consumes budget only for new records. Replaying an
+observation that another client already stored succeeds without a charge.
+Schedule `retention --keep-days N --apply` before hitting the storage limits.
+
+Series and intervals are not attributed to a client. Deduplication and the
+first-writer rule in [ADR 0015](decisions/0015-otlp-metrics.md) apply across
+all clients: a token holder can still fill global storage or occupy another
+client's exact series. See [ADR 0016](decisions/0016-otlp-client-budgets.md).
+
+To **rotate** a client token, add a new label with the new token, restart the
+collector, move the exporter to the new token, then remove the old label and
+restart again. To rotate the single token without interrupting exporters,
+first move it to a labelled client. To **revoke** a client, remove its `--metrics-client` entry
+(or unset `CLI_CONSUMPTION_METRICS_TOKEN` for `default`) and restart. The
+revoked token then receives 401, and its budget rows expire within a minute.
+Data cannot be purged per client because no client is recorded on series or
+intervals. If a token is compromised, revoke it and then
+[purge the affected period](#purge-an-affected-otlp-period).
+
 ### Purge an affected OTLP period
 
-Block metrics traffic at the ingress and rotate the metrics credential if
-compromised. Take a database backup. Choose the half-open period
+Block metrics traffic at the ingress and revoke or rotate the affected metrics
+client if compromised. Take a database backup. Choose the half-open period
 `[from_ns, until_ns)` in Unix nanoseconds. Bind both integers as SQL parameters
 using your database client. The statements below select intervals whose
 **end** falls in that period. A cumulative row represents its entire run

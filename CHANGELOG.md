@@ -15,6 +15,14 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   history counters. Identity storage defaults to off. The receiver limits new
   rows per rolling minute and rejects stale intervals.
 
+- Accept several OTLP metrics tokens, each with a non-secret label set by
+  `--metrics-client LABEL=ENV_VAR` or `CLI_CONSUMPTION_METRICS_CLIENTS`. Each
+  token has its own rolling write budget, so one client that reaches it gets 429
+  without blocking the others. The global storage caps still apply to all
+  clients. A token can be revoked by removing its label.
+  `CLI_CONSUMPTION_METRICS_TOKEN` keeps working as the `default` client. Database
+  revision `0016` adds the client label to the budget table.
+
 - Collect content-free git commit counters (commits, added and deleted lines, files
   changed) from repositories selected with `--git-repo` or `--git-activity` on
   `collect`, `snapshot create`, and `sync`, and correlate them with token usage and

@@ -382,13 +382,13 @@ async def test_export_envelope_rejects_unknown_widgets_without_reflection(
 def test_duplicate_credentials_are_rejected_generically(tmp_path: Path) -> None:
     engine = create_database_engine(tmp_path / "duplicate-credential.sqlite")
 
-    for credentials in (
-        {"api_token": READ_VALUE, "read_token": READ_VALUE},
-        {"read_token": READ_VALUE, "export_token": READ_VALUE},
-        {"api_token": READ_VALUE, "export_token": READ_VALUE},
+    for build in (
+        lambda: create_app(engine, READ_VALUE, read_token=READ_VALUE),
+        lambda: create_app(engine, read_token=READ_VALUE, export_token=READ_VALUE),
+        lambda: create_app(engine, READ_VALUE, export_token=READ_VALUE),
     ):
         with pytest.raises(ValueError, match="invalid API credential configuration"):
-            create_app(engine, **credentials)
+            build()
 
     engine.dispose()
 

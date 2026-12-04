@@ -715,7 +715,8 @@ uv run cli-consumption retention --keep-days 90 --database usage.sqlite
 uv run cli-consumption retention --keep-days 90 --database usage.sqlite --apply
 ```
 
-The dry run reports what would be removed. `--apply` deletes old normalized metadata,
+The dry run reports what would be removed, including git commit counters older than
+the cutoff. `--apply` deletes old normalized metadata,
 not provider sources or existing exports. Internal replay guards remain to prevent an
 older graph-only copy from recreating retained relationships.
 
@@ -745,6 +746,48 @@ tokens per minute (null at the start of the block). Observed rows also carry the
 observation timestamp, percentage, nullable limit reason and spend-control state, and
 nullable projected exhaustion time. Quota timing and machine labels are private
 operational metadata.
+
+## Correlate git activity with usage
+
+Collection can also read content-free commit counters from repositories you select.
+Each `--git-repo PATH` must be a work tree root owned by you. `--git-activity` also
+reads every `--project NAME=PREFIX` whose prefix is a work tree root:
+
+```bash
+uv run cli-consumption collect --provider codex --database usage.sqlite \
+  --git-repo ~/src/service --git-days 30
+uv run cli-consumption collect --provider all --database usage.sqlite \
+  --project service=$HOME/src/service --git-activity
+uv run cli-consumption report git --timezone Europe/Paris
+uv run cli-consumption report git --project service --since 2026-09-01 --json
+```
+
+The same options work with `snapshot create` and `sync`. A repository takes the label
+of the `--project` mapping that covers it, otherwise the last segment of its `origin`
+URL without `.git`, which is how Codex labels conversations in a git repository. A
+repository with neither is skipped. Commits come from local and remote-tracking
+branches, without merges, within `--git-days` (1 to 366, default 30). By default only
+commits whose author email matches the `user.email` of your global git configuration
+count (a repository's own `user.email` is ignored; use `includeIf` in the global
+configuration for per-directory emails); `--git-authors all` counts everyone. `--git-identity hmac` stores a keyed author pseudonym and needs
+`CLI_CONSUMPTION_IDENTITY_KEY` (at least 32 bytes); `--git-identity raw` stores the
+author email. Neither is needed for the report.
+
+A commit present in several clones or machines counts once. Collection output reports
+the number of repositories and commits, skip reasons such as
+`git_repository_untrusted`, `git_not_repository_root`, or `git_origin_unavailable`,
+and whether a bound (64 repositories, 10,000 commits per repository, 20,000 per run,
+60 seconds, or 64 MiB of git output) stopped the read early.
+
+`report git` prints commits, added and deleted lines, files changed, conversations,
+tokens, and the estimated cost per project and local day, then per project and in
+total, with tokens per commit, estimated cost per commit, and changed lines per
+conversation. Only projects with commits appear. These ratios are correlations by
+project label and day: they do not attribute commits to agents and are not a
+productivity measure. The view accepts `--since`, `--until`, `--timezone`, repeated
+`--project`, `--pricing`, and `--json` (schema `cli-consumption/git-activity-report`
+version 1). See the [privacy boundary](privacy.md#git-activity-counters) and
+[ADR 0014](decisions/0014-git-activity-counters.md).
 
 ## Claude Code status line
 
@@ -932,9 +975,10 @@ available, otherwise a generic `503`, within a two-second application deadline. 
 routes are intentionally unauthenticated for infrastructure probes and every response
 has a bounded `X-Request-ID`.
 
-Clients send strict snapshot schema version 6. Collectors accept versions 1 to 6 and
-a 32 MiB request-body limit. Version 6 carries optional rate limit samples and
-retains the `partial` flag used by batched `sync` and `snapshot create`. A client
+Clients send strict snapshot schema version 7. Collectors accept versions 1 to 7 and
+a 32 MiB request-body limit. Version 7 carries optional git commit counters in partial
+snapshots, version 6 optional rate limit samples, and both retain the `partial` flag
+used by batched `sync` and `snapshot create`. A client
 requires its schema in the collector's advertised range, so upgrade receivers first. The
 [architecture guide](architecture.md) specifies retries, replay receipts, database
 timeouts, readiness locking, and deployment order.

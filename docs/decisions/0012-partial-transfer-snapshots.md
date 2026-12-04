@@ -51,4 +51,6 @@ At this change, clients send schema 5 and refuse a collector that does not
 advertise it. Upgrade collectors before clients. A collector older than this
 version cannot receive any snapshot from a newer client, which prevents it from
 ingesting a partial batch as a complete one. [ADR 0013](0013-rate-limit-samples.md)
-extends the protocol while preserving these partial-batch rules.
+extends the protocol while preserving these partial-batch rules, and
+[ADR 0014](0014-git-activity-counters.md) carries git counters only in partial
+snapshots.

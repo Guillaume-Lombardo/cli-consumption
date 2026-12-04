@@ -50,6 +50,7 @@ _SNAPSHOT_COLLECTIONS = (
     "compaction_events",
     "rate_limit_samples",
     "subagents",
+    "git_commits",
 )
 
 

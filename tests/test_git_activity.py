@@ -511,6 +511,10 @@ def test_relative_path_entries_never_resolve_inside_the_repository(
     monkeypatch.chdir(repo)
     monkeypatch.setenv("PATH", f".{os.pathsep}bin{os.pathsep}{os.environ['PATH']}")
     assert "." not in git_activity._absolute_path().split(os.pathsep)
+    # With no absolute entry left, the current directory is never searched.
+    with monkeypatch.context() as local:
+        local.setenv("PATH", f".{os.pathsep}bin")
+        assert git_activity._find_git() is None
     result = _marker_absent_after(repo, marker)
     assert len(result.commits) == 3
 

@@ -654,6 +654,8 @@ def _find_git() -> str | None:
     """Return git from an absolute PATH entry; the current directory never counts."""
     name = "git.exe" if os.name == "nt" else "git"
     for entry in _absolute_path().split(os.pathsep):
+        if not os.path.isabs(entry):
+            continue  # an empty PATH splits into one relative entry
         candidate = os.path.join(entry, name)
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate

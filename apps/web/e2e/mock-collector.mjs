@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
+// `MOCK_COLLECTOR_DATASET=demo` serves the synthetic public demo (docs/demo) for
+// screenshots; the default single-conversation fixture backs the e2e assertions.
+const demoMode = process.env.MOCK_COLLECTOR_DATASET === "demo";
+const port = Number(process.env.MOCK_COLLECTOR_PORT ?? 4311);
+
 const layout = JSON.parse(
   readFileSync(
     new URL("../../../tests/fixtures/dashboard_layout_v1_custom.json", import.meta.url),
@@ -124,6 +129,86 @@ const dataset = {
   },
 };
 
+function demoDataset() {
+  const html = readFileSync(
+    new URL("../../../docs/demo/dashboard.html", import.meta.url),
+    "utf8",
+  );
+  const start = "globalThis.__CLI_CONSUMPTION_DATASET__=";
+  const end = ";globalThis.__CLI_CONSUMPTION_LAYOUT__=";
+  const from = html.indexOf(start);
+  const to = html.indexOf(end, from);
+  if (from < 0 || to < 0) throw new Error("demo_dataset_missing");
+  const embedded = JSON.parse(html.slice(from + start.length, to));
+  const labels = (values) => [...new Set(values.filter(Boolean))].sort();
+  return {
+    ...embedded,
+    window: embedded.meta.exportWindow ?? { since: null, until: null },
+    profile: embedded.meta.shareSafe ? "share-safe" : "detailed",
+    filters: {
+      providers: labels(embedded.conversations.map((item) => item.provider)),
+      machines: labels(embedded.conversations.map((item) => item.machine)),
+      projects: labels(embedded.conversations.map((item) => item.project)),
+      models: labels(embedded.conversations.flatMap((item) => item.models)),
+    },
+  };
+}
+
+const served = demoMode ? demoDataset() : dataset;
+
+/** The demo selection for one query: whole conversations started inside the window. */
+function demoSelection(query) {
+  const since = query?.window?.since ? Date.parse(query.window.since) : -Infinity;
+  const until = query?.window?.until ? Date.parse(query.window.until) : Infinity;
+  const wanted = (values, value) => !values?.length || values.includes(value);
+  const kept = new Set(
+    served.conversations
+      .filter((item) => {
+        const started = Date.parse(item.startedAt);
+        return (
+          started >= since &&
+          started < until &&
+          wanted(query?.filters?.providers, item.provider) &&
+          wanted(query?.filters?.machines, item.machine) &&
+          wanted(query?.filters?.projects, item.project) &&
+          (!query?.filters?.models?.length ||
+            item.models.some((model) => query.filters.models.includes(model)))
+        );
+      })
+      .map((item) => item.key),
+  );
+  const related = (rows) => rows.filter((row) => kept.has(row.conversationKey));
+  return {
+    ...served,
+    window: query?.window ?? served.window,
+    conversations: served.conversations.filter((item) => kept.has(item.key)),
+    turns: related(served.turns),
+    modelCalls: related(served.modelCalls),
+    toolCalls: related(served.toolCalls),
+    workItems: related(served.workItems),
+    contextSamples: related(served.contextSamples),
+    turnSettings: related(served.turnSettings),
+    compactions: related(served.compactions),
+  };
+}
+const conversationRef = (key) => key.toString(16).padStart(32, "a");
+
+function conversationRows(key) {
+  const related = (rows) =>
+    rows
+      .filter((row) => row.conversationKey === key)
+      .map((row) => ({ ...row, conversationKey: 0 }));
+  return {
+    turns: related(served.turns),
+    modelCalls: related(served.modelCalls),
+    toolCalls: related(served.toolCalls),
+    workItems: related(served.workItems),
+    contextSamples: related(served.contextSamples),
+    turnSettings: related(served.turnSettings),
+    compactions: related(served.compactions),
+  };
+}
+
 function send(response, status, payload, headers = {}) {
   const body = JSON.stringify(payload);
   response.writeHead(status, {
@@ -231,7 +316,34 @@ createServer((request, response) => {
       });
       response.end(html);
     } else if (request.url === "/api/v1/reporting/dashboard") {
-      send(response, 200, dataset);
+      send(response, 200, demoMode ? demoSelection(JSON.parse(body)) : served);
+    } else if (demoMode && request.url === "/api/v1/reporting/conversations") {
+      send(response, 200, {
+        contractVersion: 1,
+        items: [...served.conversations]
+          .sort((left, right) =>
+            String(right.startedAt).localeCompare(String(left.startedAt)),
+          )
+          .map(({ key, ...summary }) => ({
+            ...summary,
+            conversationRef: conversationRef(key),
+          })),
+        nextCursor: null,
+      });
+    } else if (demoMode && request.url === "/api/v1/reporting/conversation") {
+      const ref = JSON.parse(body).conversationRef;
+      const match = served.conversations.find(
+        (item) => conversationRef(item.key) === ref,
+      );
+      if (!match) {
+        send(response, 404, { detail: "reporting_not_found" });
+        return;
+      }
+      send(response, 200, {
+        contractVersion: 1,
+        conversation: { ...match, key: 0 },
+        ...conversationRows(match.key),
+      });
     } else if (request.url === "/api/v1/reporting/conversations") {
       const { key: _key, ...summary } = conversation;
       send(response, 200, {
@@ -263,4 +375,4 @@ createServer((request, response) => {
       send(response, 404, { detail: "reporting_not_found" });
     }
   });
-}).listen(4311, "127.0.0.1");
+}).listen(port, "127.0.0.1");

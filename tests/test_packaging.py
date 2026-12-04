@@ -46,7 +46,9 @@ def test_python_support_and_optional_dependencies_are_declared() -> None:
 
 def test_distribution_artifact_contract(tmp_path: Path) -> None:
     project_root = Path(__file__).parents[1]
-    font_license = project_root / "src" / "cli_consumption" / "INTER_FONT_LICENSE.txt"
+    font_license = (
+        project_root / "src" / "cli_consumption" / "MARTIAN_MONO_FONT_LICENSE.txt"
+    )
     distributions = tmp_path / "dist"
 
     _run_build("--sdist", "--out-dir", str(distributions), str(project_root))
@@ -67,7 +69,7 @@ def test_distribution_artifact_contract(tmp_path: Path) -> None:
             member.name for member in archive.getmembers() if member.isfile()
         }
         archived_font_license = archive.extractfile(
-            f"{distribution_root}/src/cli_consumption/INTER_FONT_LICENSE.txt"
+            f"{distribution_root}/src/cli_consumption/MARTIAN_MONO_FONT_LICENSE.txt"
         )
         assert archived_font_license is not None
         assert archived_font_license.read() == font_license.read_bytes()
@@ -92,7 +94,7 @@ def test_distribution_artifact_contract(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         wheel_files = set(archive.namelist())
         assert (
-            archive.read("cli_consumption/INTER_FONT_LICENSE.txt")
+            archive.read("cli_consumption/MARTIAN_MONO_FONT_LICENSE.txt")
             == font_license.read_bytes()
         )
 
@@ -117,13 +119,13 @@ def test_distribution_artifact_contract(tmp_path: Path) -> None:
                 "import cli_consumption, cli_consumption.migrations, "
                 "cli_consumption.snapshot_files; "
                 "from cli_consumption.dashboard import "
-                "_inter_font_license_notice, _react_dashboard_script, "
+                "_font_license_notice, _react_dashboard_script, "
                 "_react_dashboard_styles; "
                 "assert cli_consumption.__version__ != '0.0.0'; "
                 "assert 'offline_dashboard_root_missing' in _react_dashboard_script(); "
                 "assert '.dashboard-shell' in _react_dashboard_styles(); "
                 "assert 'SIL OPEN FONT LICENSE Version 1.1' in "
-                "_inter_font_license_notice(); "
+                "_font_license_notice(); "
                 "from cli_consumption.pricing import bundled_pricing; "
                 "assert bundled_pricing().models"
             ),

@@ -108,11 +108,11 @@ def _react_dashboard_styles() -> str:
 
 
 @cache
-def _inter_font_license_notice() -> str:
-    """Load and HTML-escape the bundled Inter OFL notice without network URLs."""
+def _font_license_notice() -> str:
+    """Load and HTML-escape the bundled Martian Mono OFL notice without network URLs."""
     license_text = (
         files("cli_consumption")
-        .joinpath("INTER_FONT_LICENSE.txt")
+        .joinpath("MARTIAN_MONO_FONT_LICENSE.txt")
         .read_text(encoding="utf-8")
     )
     return escape(
@@ -898,7 +898,7 @@ def _react_document_parts() -> tuple[str, str]:
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>CLI Consumption</title>
-  <script id="inter-font-license" type="text/plain">{_inter_font_license_notice()}</script>
+  <script id="font-license" type="text/plain">{_font_license_notice()}</script>
   <style>{_react_dashboard_styles()}</style>
 </head>
 <body>

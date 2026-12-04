@@ -1,0 +1,152 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { type Browser, type Page, test } from "@playwright/test";
+
+/**
+ * Reproducible design-review captures of both dashboard variants, rendered from the
+ * synthetic public demo only (docs/demo). Run with `npm run screenshots`; images land
+ * in SCREENSHOT_DIR (default `.agent-tmp/screens/latest`).
+ */
+const root = resolve(import.meta.dirname, "../../..");
+const output = resolve(root, process.env.SCREENSHOT_DIR ?? ".agent-tmp/screens/latest");
+const demo = pathToFileURL(resolve(root, "docs/demo/dashboard.html")).href;
+const password = "screenshot dashboard password";
+
+const devices = {
+  desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  mobile: {
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  },
+} as const;
+type Device = keyof typeof devices;
+type Theme = "light" | "dark";
+const themes: Theme[] = ["light", "dark"];
+
+async function open(browser: Browser, device: Device, theme: Theme) {
+  const context = await browser.newContext({
+    ...devices[device],
+    colorScheme: theme,
+    reducedMotion: "reduce",
+  });
+  // The demo spans August 2026; pin the browser clock so "latest 30 days" and its
+  // previous period land on the synthetic data instead of the real date.
+  await context.clock.setFixedTime(new Date("2026-08-24T12:00:00Z"));
+  await context.addInitScript((value) => {
+    window.localStorage.setItem("cli-consumption-theme", value);
+  }, theme);
+  return context;
+}
+
+async function settle(page: Page) {
+  await page.waitForLoadState("load");
+  // The persistent dashboard keeps background requests open, so wait for its
+  // explicit loading states rather than network idleness.
+  await page
+    .locator('[aria-busy="true"], .callout[role="status"]:has-text("Loading")')
+    .first()
+    .waitFor({ state: "detached", timeout: 15_000 })
+    .catch(() => undefined);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(400);
+}
+
+async function capture(page: Page, name: string) {
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: resolve(output, `${name}-fold.png`) });
+  await page.screenshot({ fullPage: true, path: resolve(output, `${name}-full.png`) });
+}
+
+async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Dashboard password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/dashboard/);
+  await page.locator("[data-widget-type]").first().waitFor();
+  await settle(page);
+}
+
+test.beforeAll(() => mkdirSync(output, { recursive: true }));
+
+for (const device of Object.keys(devices) as Device[]) {
+  for (const theme of themes) {
+    test(`offline ${device} ${theme}`, async ({ browser }) => {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(demo);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      await capture(page, `offline-${device}-${theme}`);
+      await context.close();
+    });
+
+    test(`persistent ${device} ${theme}`, async ({ browser }) => {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto("/login");
+      await settle(page);
+      await page.screenshot({ path: resolve(output, `login-${device}-${theme}.png`) });
+      await signIn(page);
+      await capture(page, `persistent-${device}-${theme}`);
+      await context.close();
+    });
+  }
+}
+
+test("period comparison desktop", async ({ browser }) => {
+  for (const theme of themes) {
+    const context = await open(browser, "desktop", theme);
+    const page = await context.newPage();
+    // Offline: 13–23 Aug (inclusive) against the 11 days before.
+    await page.goto(demo);
+    await page.locator("[data-widget-type]").first().waitFor();
+    await page.locator("#period").selectOption("custom");
+    const dates = page.locator("#customDates");
+    await dates.getByLabel("From").fill("2026-08-13");
+    await dates.getByLabel("To").fill("2026-08-23");
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `offline-desktop-${theme}-period.png`),
+    });
+    // Persistent: a bounded custom window, so the collector also serves the prior one.
+    await signIn(page);
+    await page.goto("/dashboard?range=custom&from=2026-08-13&to=2026-08-24");
+    await page.locator("[data-widget-type]").first().waitFor();
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `persistent-desktop-${theme}-period.png`),
+    });
+    await context.close();
+  }
+});
+
+test("persistent states desktop", async ({ browser }) => {
+  for (const theme of themes) {
+    const context = await open(browser, "desktop", theme);
+    const page = await context.newPage();
+    await signIn(page);
+    await page.getByRole("button", { name: "Edit dashboard" }).click();
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `persistent-desktop-${theme}-edit.png`),
+    });
+    await page.goto("/dashboard?range=30");
+    await page.locator("[data-widget-type]").first().waitFor();
+    await settle(page);
+    const inspect = page
+      .locator(".conversation-card button:visible, .conversation-table button:visible")
+      .first();
+    await inspect.click();
+    const detail = page.getByRole("region", { name: "Conversation detail" });
+    await detail.waitFor();
+    await detail.scrollIntoViewIfNeeded();
+    await settle(page);
+    await page.screenshot({
+      path: resolve(output, `persistent-desktop-${theme}-detail.png`),
+    });
+    await context.close();
+  }
+});

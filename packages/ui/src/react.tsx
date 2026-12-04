@@ -21,10 +21,17 @@ import {
 } from "react";
 import {
   COST_ESTIMATE_LABEL,
+  costHelp,
   formatCost,
   formatCostSummary,
+  formatDay,
+  formatDuration,
   formatInsightRatio,
+  formatPercent,
   INSIGHTS_LABEL,
+  isUnavailable,
+  type PeriodChange,
+  periodChange,
 } from "./index";
 
 const ACTIVITY_LABELS: Record<ActivityMetric, string> = {
@@ -95,7 +102,14 @@ export function ActivityCatalog({
     effectiveBreakdown === "overall"
       ? [{ id: "overall", label: "Overall", kind: "overall" }]
       : (catalog.tokenSeries[0]?.[`${effectiveBreakdown}s`] ?? []);
-  const seriesPeak = Math.max(...catalog.tokenSeries.map((row) => row.total), 1);
+  // Days before the first token call carry no information in the drawn series
+  // (the table below keeps every day), so the bars start at the first measurement.
+  const firstSeriesDay = catalog.tokenSeries.findIndex((row) => row.total > 0);
+  const seriesPoints =
+    firstSeriesDay > 0
+      ? catalog.tokenSeries.slice(firstSeriesDay)
+      : catalog.tokenSeries;
+  const seriesPeak = Math.max(...seriesPoints.map((row) => row.total), 1);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const delta =
       event.key === "ArrowRight"
@@ -280,7 +294,7 @@ export function ActivityCatalog({
             role="img"
             aria-label={`Daily provider-reported tokens, ${effectiveBreakdown}`}
           >
-            {catalog.tokenSeries.map((point) => {
+            {seriesPoints.map((point) => {
               const source =
                 effectiveBreakdown === "provider" ? point.providers : point.models;
               const groups = breakdownBuckets.map(
@@ -313,6 +327,12 @@ export function ActivityCatalog({
               );
             })}
           </div>
+          {seriesPoints.length ? (
+            <div className="trend-axis" aria-hidden="true">
+              <span>{formatDay(seriesPoints[0].date)}</span>
+              <span>{formatDay(seriesPoints[seriesPoints.length - 1].date)}</span>
+            </div>
+          ) : null}
           <div className="activity-legend">
             {breakdownBuckets.map((bucket, index) => (
               <span key={bucket.id}>
@@ -362,29 +382,7 @@ export function ActivityCatalog({
           </details>
         </div>
       ) : null}
-      <div
-        className="token-stack"
-        role="img"
-        aria-label="Provider-reported token composition"
-      >
-        {catalog.tokenComposition.map(([label, value], index) => (
-          <div
-            key={label}
-            className={`token-segment token-segment-${index}`}
-            style={{ flexGrow: value }}
-            title={`${label}: ${value.toLocaleString("en")}`}
-          >
-            <span>{value ? label : ""}</span>
-          </div>
-        ))}
-      </div>
-      <div className="activity-legend">
-        {catalog.tokenComposition.map(([label, value]) => (
-          <span key={label}>
-            <b>{label}</b> {value.toLocaleString("en")}
-          </span>
-        ))}
-      </div>
+      <TokenComposition rows={catalog.tokenComposition} />
       <div className="catalog-rankings">
         <div>
           <h3>Provider ranking</h3>
@@ -395,6 +393,63 @@ export function ActivityCatalog({
           <Bars rows={catalog.rankings.projects} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One whole split into its four mutually exclusive token counters: a tall segmented
+ * bar with the share printed where it fits, and a legend carrying every exact count.
+ */
+function TokenComposition({
+  rows,
+}: {
+  rows: ReadonlyArray<readonly [string, number]>;
+}) {
+  const sum = rows.reduce((total, [, value]) => total + Math.max(value, 0), 0);
+  const share = (value: number) => (sum > 0 ? (100 * value) / sum : 0);
+  const percent = (value: number) => {
+    const exact = share(value);
+    return exact > 0 && exact < 1 ? "<1%" : `${Math.round(exact)}%`;
+  };
+  return (
+    <div className="token-composition">
+      <h3>Token mix</h3>
+      {sum > 0 ? (
+        <div
+          className="token-stack"
+          role="img"
+          aria-label={`Provider-reported token composition: ${rows
+            .map(
+              ([label, value]) =>
+                `${label} ${value.toLocaleString("en")} (${percent(value)})`,
+            )
+            .join(", ")}`}
+        >
+          {rows.map(([label, value], index) =>
+            value > 0 ? (
+              <div
+                key={label}
+                className={`token-segment token-segment-${index}`}
+                style={{ flexGrow: value }}
+                title={`${label}: ${value.toLocaleString("en")} (${percent(value)})`}
+              >
+                {share(value) >= 12 ? <span>{percent(value)}</span> : null}
+              </div>
+            ) : null,
+          )}
+        </div>
+      ) : (
+        <p className="empty">No token counters in this selection.</p>
+      )}
+      <ul className="activity-legend token-legend">
+        {rows.map(([label, value], index) => (
+          <li key={label}>
+            <i className={`token-segment-${index}`} aria-hidden="true" />
+            {label} <b>{value.toLocaleString("en")}</b>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -547,22 +602,370 @@ export function CostBreakdown({
   );
 }
 
-/** Render one compact metric with an optional semantic caveat. */
+const DELTA_GLYPHS: Record<PeriodChange["direction"], string> = {
+  up: "▲",
+  down: "▼",
+  flat: "■",
+  new: "●",
+};
+
+/** A neutral period-over-period change: direction only, never good or bad. */
+export function Delta({ change, label }: { change: PeriodChange; label?: string }) {
+  return (
+    <small className="metric-delta" data-direction={change.direction}>
+      <b aria-hidden="true">{DELTA_GLYPHS[change.direction]}</b>
+      {change.text}
+      {label ? <span> {label}</span> : null}
+    </small>
+  );
+}
+
+/**
+ * Render one metric with an optional semantic caveat. `hero` is the single figure a
+ * view leads with, `key` a secondary headline, `readout` one line of a dense list.
+ */
 export function Metric({
+  delta,
+  deltaLabel,
   help,
   label,
   value,
+  variant,
 }: {
+  delta?: PeriodChange | null;
+  deltaLabel?: string;
   help?: string;
   label: string;
   value: string;
+  variant?: "hero" | "key" | "readout";
 }) {
   return (
-    <article className="metric-card card">
+    <article
+      className={`metric-card card${variant ? ` metric-${variant}` : ""}`}
+      data-unavailable={isUnavailable(value) ? "true" : undefined}
+    >
       <span>{label}</span>
       <strong>{value}</strong>
+      {delta ? <Delta change={delta} label={deltaLabel} /> : null}
       {help ? <p>{help}</p> : null}
     </article>
+  );
+}
+
+/**
+ * Lay out the headline band: the period, one hero figure beside its daily trend,
+ * a row of key figures, and a dense readout of secondary measurements.
+ */
+export function HeadlineBand({
+  comparison,
+  hero,
+  id,
+  keys,
+  period,
+  readouts,
+  trend,
+}: {
+  comparison?: string | null;
+  hero: ReactNode;
+  id?: string;
+  keys: ReactNode;
+  period: string;
+  readouts: ReactNode;
+  trend: ReactNode;
+}) {
+  return (
+    <section className="headline" id={id} aria-label="Headline metrics">
+      <p className="headline-period">
+        <b>{period}</b>
+        {comparison ? <span>{comparison}</span> : null}
+      </p>
+      <div className="headline-main">
+        {hero}
+        {trend}
+      </div>
+      <div className="headline-keys">{keys}</div>
+      <div className="headline-readouts">{readouts}</div>
+    </section>
+  );
+}
+
+const exactCount = (value: number | null | undefined) =>
+  value === null || value === undefined || !Number.isFinite(value)
+    ? "—"
+    : Intl.NumberFormat("en").format(Math.round(value));
+const compactCount = (value: number | null | undefined) =>
+  value === null || value === undefined || !Number.isFinite(value)
+    ? "—"
+    : Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(
+        value,
+      );
+
+/**
+ * The daily token trend of a chart catalog. Without a selected start the catalog
+ * spans 52 weeks, so leading days before the first measured token are dropped.
+ */
+export function tokenTrend(
+  catalog: DashboardChartCatalog,
+  trimLeadingZeros: boolean,
+): Array<{ date: string; value: number }> {
+  const points = catalog.tokenSeries.map((point) => ({
+    date: point.date,
+    value: point.total,
+  }));
+  if (!trimLeadingZeros) return points;
+  const first = points.findIndex((point) => point.value > 0);
+  return first < 0 ? [] : points.slice(first);
+}
+
+/** The headline measurements of one selection, already computed by analytics. */
+export interface HeadlineValues {
+  activeDays: number;
+  activeMs: number;
+  closedTurns: number;
+  conversations: number;
+  cost: { amount: number | null; partial: boolean; unpricedCalls: number };
+  dailyPeakTokens: number | null;
+  durationP50: number | null;
+  modelCalls: number;
+  pressureP95: number | null;
+  throughput: number;
+  tokens: number;
+  tokensPerTurn: number | null;
+  ttftP50: number | null;
+}
+
+/**
+ * The shared headline band: total tokens lead, beside their daily trend; cost,
+ * closed turns, active days and conversations follow with a neutral change against
+ * the previous period of equal length when the data covers it; eight secondary
+ * measurements close the band as a readout. Every value is computed upstream.
+ */
+export function HeadlineMetrics({
+  activeTimeLabel = "Active time",
+  comparison,
+  currency,
+  id,
+  period,
+  previous,
+  tokensHelp,
+  tokensPerTurnLabel = "Median tokens / turn",
+  trend,
+  values,
+}: {
+  activeTimeLabel?: string;
+  comparison: { label: string; span: string } | null;
+  currency: string | null | undefined;
+  id?: string;
+  period: string;
+  previous: Pick<
+    HeadlineValues,
+    "activeDays" | "closedTurns" | "conversations" | "cost" | "tokens"
+  > | null;
+  tokensHelp: string;
+  tokensPerTurnLabel?: string;
+  trend: ReadonlyArray<{ date: string; value: number }>;
+  values: HeadlineValues;
+}) {
+  const change = (current: number | null, before: number | null | undefined) =>
+    previous ? periodChange(current, before) : null;
+  const deltaLabel = comparison?.label;
+  return (
+    <HeadlineBand
+      comparison={comparison ? `compared with ${comparison.span}` : null}
+      hero={
+        <Metric
+          delta={change(values.tokens, previous?.tokens)}
+          deltaLabel={deltaLabel}
+          help={tokensHelp}
+          label="Total tokens"
+          value={exactCount(values.tokens)}
+          variant="hero"
+        />
+      }
+      id={id}
+      keys={
+        <>
+          <Metric
+            delta={
+              values.cost.amount === null
+                ? null
+                : change(values.cost.amount, previous?.cost.amount)
+            }
+            deltaLabel={deltaLabel}
+            help={costHelp(values.cost)}
+            label="Est. cost"
+            value={formatCostSummary(values.cost, currency)}
+            variant="key"
+          />
+          <Metric
+            delta={change(values.closedTurns, previous?.closedTurns)}
+            deltaLabel={deltaLabel}
+            label="Closed turns"
+            value={exactCount(values.closedTurns)}
+            variant="key"
+          />
+          <Metric
+            delta={change(values.activeDays, previous?.activeDays)}
+            deltaLabel={deltaLabel}
+            label="Active days"
+            value={exactCount(values.activeDays)}
+            variant="key"
+          />
+          <Metric
+            delta={change(values.conversations, previous?.conversations)}
+            deltaLabel={deltaLabel}
+            label="Conversations"
+            value={exactCount(values.conversations)}
+            variant="key"
+          />
+        </>
+      }
+      period={period}
+      readouts={
+        <>
+          <Metric
+            label={tokensPerTurnLabel}
+            value={compactCount(values.tokensPerTurn)}
+            variant="readout"
+          />
+          <Metric
+            label="Median TTFT"
+            value={formatDuration(values.ttftP50)}
+            variant="readout"
+          />
+          <Metric
+            label="Median duration"
+            value={formatDuration(values.durationP50)}
+            variant="readout"
+          />
+          <Metric
+            label={activeTimeLabel}
+            value={formatDuration(values.activeMs)}
+            variant="readout"
+          />
+          <Metric
+            label="Daily token peak"
+            value={compactCount(values.dailyPeakTokens)}
+            variant="readout"
+          />
+          <Metric
+            label="Turn rate"
+            value={`${values.throughput.toFixed(1)}/h`}
+            variant="readout"
+          />
+          <Metric
+            label="Context pressure p95"
+            value={formatPercent(values.pressureP95)}
+            variant="readout"
+          />
+          <Metric
+            label="Model calls"
+            value={exactCount(values.modelCalls)}
+            variant="readout"
+          />
+        </>
+      }
+      trend={
+        <TrendColumns
+          emptyText="No timestamped token calls in this selection; totals only."
+          format={compactCount}
+          label="Tokens per UTC day"
+          points={trend}
+        />
+      }
+    />
+  );
+}
+
+/**
+ * Daily columns for one measure, with the peak labelled, first and last day on the
+ * axis, an exact value per column on hover, and a table for assistive technology.
+ */
+export function TrendColumns({
+  emptyText,
+  format,
+  label,
+  points,
+}: {
+  emptyText: string;
+  format: (value: number) => string;
+  label: string;
+  points: ReadonlyArray<{ date: string; value: number }>;
+}) {
+  const peakIndex = points.reduce(
+    (best, point, index) => (point.value > (points[best]?.value ?? 0) ? index : best),
+    0,
+  );
+  const peak = points[peakIndex];
+  const first = points[0];
+  const last = points.at(-1);
+  if (!peak || !first || !last || peak.value <= 0) {
+    return (
+      <figure className="trend trend-empty">
+        <figcaption>{label}</figcaption>
+        <p className="empty">{emptyText}</p>
+      </figure>
+    );
+  }
+  const position = (peakIndex + 0.5) / points.length;
+  return (
+    <figure className="trend">
+      <figcaption>{label}</figcaption>
+      <div
+        className="trend-plot"
+        role="img"
+        aria-label={`${label}: ${points.length} days from ${first.date} to ${last.date}; peak ${format(peak.value)} on ${peak.date}.`}
+        style={{ "--trend-count": points.length } as CSSProperties}
+      >
+        {points.map((point, index) => (
+          <span
+            className="trend-col"
+            data-peak={index === peakIndex ? "true" : undefined}
+            data-zero={point.value <= 0 ? "true" : undefined}
+            key={point.date}
+            style={
+              point.value > 0
+                ? { height: `${(100 * point.value) / peak.value}%` }
+                : undefined
+            }
+            title={`${point.date}: ${point.value.toLocaleString("en")}`}
+          />
+        ))}
+        <span
+          aria-hidden="true"
+          className="trend-peak"
+          data-edge={position < 0.12 ? "start" : position > 0.88 ? "end" : undefined}
+          style={{ left: `${100 * position}%` }}
+        >
+          {format(peak.value)}
+          <small>{formatDay(peak.date)}</small>
+        </span>
+      </div>
+      <div className="trend-axis" aria-hidden="true">
+        <span>{formatDay(first.date)}</span>
+        <span>{formatDay(last.date)}</span>
+      </div>
+      {/* Tables ignore a clipped height, so the hidden table sits in a clipped box. */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">UTC date</th>
+              <th scope="col">Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {points.map((point) => (
+              <tr key={point.date}>
+                <th scope="row">{point.date}</th>
+                <td>{point.value.toLocaleString("en")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </figure>
   );
 }
 

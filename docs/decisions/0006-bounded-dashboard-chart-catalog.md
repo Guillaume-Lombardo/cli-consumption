@@ -36,7 +36,8 @@ so legitimate labels such as `Other` or `Overall` cannot collide with UI sentine
 No API or persistence field is added. Detailed operational labels and share-safe
 pseudonyms retain their existing privacy semantics. A daily series may be unavailable
 when a global total exists; the UI states this rather than displaying a false zero.
-Web and offline builds use the pinned Inter variable font; the offline stylesheet
+Web and offline builds use the pinned Martian Mono variable font (G1L-911, standard
+width and weight axes, four subsets); the offline stylesheet
 inlines its package-owned WOFF2 files and rejects unresolved asset URLs. The Python
 distribution retains the official OFL file, and each standalone HTML embeds its
 human-readable notice with network URL schemes neutralized.

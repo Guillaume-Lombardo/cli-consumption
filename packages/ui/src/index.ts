@@ -105,3 +105,94 @@ export function formatInsightRatio(value: number | null | undefined): string {
     ? COST_UNAVAILABLE
     : `${(100 * value).toFixed(1)}%`;
 }
+
+/** A period-over-period change, or null when no comparable previous value exists. */
+export interface PeriodChange {
+  direction: "up" | "down" | "flat" | "new";
+  text: string;
+}
+
+/**
+ * Describe a change against the previous period of equal length. Direction is
+ * shown neutrally: more usage is neither good nor bad. A missing previous value is
+ * unavailable (null), never a zero baseline.
+ */
+export function periodChange(
+  current: number | null | undefined,
+  previous: number | null | undefined,
+): PeriodChange | null {
+  if (
+    current === null ||
+    current === undefined ||
+    previous === null ||
+    previous === undefined ||
+    !Number.isFinite(current) ||
+    !Number.isFinite(previous) ||
+    previous < 0 ||
+    current < 0
+  )
+    return null;
+  if (previous === 0) {
+    return current === 0
+      ? { direction: "flat", text: "±0%" }
+      : { direction: "new", text: "new" };
+  }
+  const change = (100 * (current - previous)) / previous;
+  const magnitude = Math.abs(change);
+  const rounded =
+    magnitude < 10 ? magnitude.toFixed(1) : Math.round(magnitude).toString();
+  if (Number(rounded) === 0) return { direction: "flat", text: "±0%" };
+  return change > 0
+    ? { direction: "up", text: `+${rounded}%` }
+    : { direction: "down", text: `−${rounded}%` };
+}
+
+const DAY_MS = 86_400_000;
+
+function utcDay(value: Date): string {
+  return value.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+/** Format an inclusive UTC period such as "3 Aug – 23 Aug 2026 · 21 d". */
+export function formatPeriod(start: Date | null, end: Date | null): string {
+  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()))
+    return "All history";
+  const startDay = Date.UTC(
+    start.getUTCFullYear(),
+    start.getUTCMonth(),
+    start.getUTCDate(),
+  );
+  const endDay = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  const days = Math.max(1, Math.round((endDay - startDay) / DAY_MS) + 1);
+  const year = end.getUTCFullYear();
+  const startLabel =
+    start.getUTCFullYear() === year
+      ? utcDay(start)
+      : `${utcDay(start)} ${start.getUTCFullYear()}`;
+  return days === 1
+    ? `${utcDay(end)} ${year} · 1 d`
+    : `${startLabel} – ${utcDay(end)} ${year} · ${days} d`;
+}
+
+/** Format a short UTC day label ("8 Aug") for chart axes. */
+export function formatDay(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) ? date : utcDay(parsed);
+}
+
+/** A conversation start as "2026-08-06 09:00 UTC"; unparsable input is shown as is. */
+export function formatTimestamp(value: string | null | undefined): string {
+  if (!value) return "Unknown";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return `${parsed.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/** True for the placeholders that mean "no measurement" rather than a value. */
+export function isUnavailable(value: string): boolean {
+  return value === "—" || value === COST_UNAVAILABLE;
+}

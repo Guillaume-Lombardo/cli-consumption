@@ -12,17 +12,20 @@ import {
   costBasis,
   costHelp,
   formatConversationCost,
-  formatCostSummary,
   formatDuration,
   formatPercent,
+  formatPeriod,
+  formatTimestamp,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
   Bars,
   CostBreakdown,
   DashboardLayoutGrid,
+  HeadlineMetrics,
   Metric,
   Section,
+  tokenTrend,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import { type ReactNode, useMemo, useState } from "react";
@@ -176,6 +179,36 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const catalog = calculations.chartCatalog(slice, range);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
+  // The previous period of equal length, when the embedded data covers it.
+  const previousSlice = range?.previous
+    ? calculations.selectSlice({
+        ...filters,
+        range: { ...range.previous, previous: null },
+      })
+    : null;
+  const previousMetrics = previousSlice ? calculations.metrics(previousSlice) : null;
+  const trend = tokenTrend(catalog, !range?.start);
+  const periodDays = range?.start
+    ? Math.round(
+        (Date.UTC(
+          range.end.getUTCFullYear(),
+          range.end.getUTCMonth(),
+          range.end.getUTCDate(),
+        ) -
+          Date.UTC(
+            range.start.getUTCFullYear(),
+            range.start.getUTCMonth(),
+            range.start.getUTCDate(),
+          )) /
+          86_400_000,
+      ) + 1
+    : 0;
+  const firstTrendDay = trend[0]?.date;
+  const periodLabel = range?.start
+    ? formatPeriod(range.start, range.end)
+    : firstTrendDay && range
+      ? `All history · ${formatPeriod(new Date(`${firstTrendDay}T00:00:00Z`), range.end)}`
+      : "All history";
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,
@@ -213,41 +246,51 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
 
   const widgetContent: Record<DashboardWidgetType, ReactNode> = {
     "headline-metrics": (
-      <section className="metric-grid" id="cards" aria-label="Headline metrics">
-        <Metric
-          label="Closed turns"
-          value={number(metrics.completed + metrics.aborted)}
-        />
-        <Metric label="Active days" value={number(metrics.activeDays)} />
-        <Metric label="Conversations" value={number(slice.conversations.length)} />
-        <Metric
-          label="Total tokens"
-          value={number(metrics.tokens)}
-          help="Local provider counters; not billing data."
-        />
-        <Metric label="Median tokens / turn" value={short(metrics.tokensPerTurn)} />
-        <Metric label="Median TTFT" value={formatDuration(metrics.ttftP50)} />
-        <Metric label="Median duration" value={formatDuration(metrics.durationP50)} />
-        <Metric
-          label={data.meta.shareSafe ? "Summed turn time" : "Active time"}
-          value={formatDuration(metrics.activeMs)}
-        />
-        <Metric label="Daily token peak" value={short(catalog.dailyPeakTokens)} />
-        <Metric label="Turn rate" value={`${metrics.throughput.toFixed(1)}/h`} />
-        <Metric
-          label="Context pressure p95"
-          value={formatPercent(metrics.pressureP95)}
-        />
-        <Metric label="Model calls" value={number(slice.calls.length)} />
-        <Metric
-          label="Est. cost"
-          value={formatCostSummary(cost, currency)}
-          help={costHelp(cost)}
-        />
-      </section>
+      <HeadlineMetrics
+        activeTimeLabel={data.meta.shareSafe ? "Summed turn time" : "Active time"}
+        comparison={
+          range?.previous
+            ? {
+                label: `vs prior ${periodDays} d`,
+                span: formatPeriod(range.previous.start, range.previous.end),
+              }
+            : null
+        }
+        currency={currency}
+        id="cards"
+        period={periodLabel}
+        previous={
+          previousSlice && previousMetrics
+            ? {
+                activeDays: previousMetrics.activeDays,
+                closedTurns: previousMetrics.completed + previousMetrics.aborted,
+                conversations: previousSlice.conversations.length,
+                cost: calculations.costSummary(previousSlice.calls),
+                tokens: previousMetrics.tokens,
+              }
+            : null
+        }
+        tokensHelp="Local provider counters · not billing data"
+        trend={trend}
+        values={{
+          activeDays: metrics.activeDays,
+          activeMs: metrics.activeMs,
+          closedTurns: metrics.completed + metrics.aborted,
+          conversations: slice.conversations.length,
+          cost,
+          dailyPeakTokens: catalog.dailyPeakTokens,
+          durationP50: metrics.durationP50,
+          modelCalls: slice.calls.length,
+          pressureP95: metrics.pressureP95,
+          throughput: metrics.throughput,
+          tokens: metrics.tokens,
+          tokensPerTurn: metrics.tokensPerTurn,
+          ttftP50: metrics.ttftP50,
+        }}
+      />
     ),
     activity: (
-      <Section title="Activity" note="52 UTC weeks · missing days are not zero">
+      <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
         <ActivityCatalog catalog={catalog} currency={currency} />
         <CostBreakdown
           currency={currency}
@@ -257,12 +300,12 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     tools: (
-      <Section title="Tools" note="names only">
+      <Section title="Tools" note="calls · names only">
         <Bars rows={catalog.rankings.tools} />
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens · estimated cost">
+      <Section title="Models" note="tokens · est. cost">
         <Bars rows={catalog.rankings.models} value={short} />
         <CostBreakdown
           currency={currency}
@@ -282,7 +325,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "workflow-complexity": (
-      <Section title="Workflow complexity" note="content-free metadata">
+      <Section title="Workflow complexity">
         <div className="mini-grid">
           <Metric
             label="Turns using tools"
@@ -313,7 +356,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "turn-outcomes": (
-      <Section title="Turn outcomes" note="technical status, not task quality">
+      <Section title="Turn outcomes" note="technical status · not quality">
         <Bars rows={outcomes} />
       </Section>
     ),
@@ -334,13 +377,13 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "technical-work-items": (
-      <Section title="Technical work items" note="content-free intervals">
+      <Section title="Technical work items" note="time by kind">
         <Bars rows={work} value={formatDuration} />
       </Section>
     ),
     cohorts: <Cohorts calculations={calculations} slice={slice} />,
     "data-quality": (
-      <Section title="Data quality" note="coverage and ingestion health">
+      <Section title="Data quality" note="coverage · ingestion">
         <div className="mini-grid">
           <Metric label="Duration coverage" value={formatPercent(durationCoverage)} />
           <Metric label="Malformed records" value={number(malformed)} />
@@ -358,12 +401,12 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "usage-insights": (
-      <Section title="Usage insights" note="estimates from content-free metadata">
+      <Section title="Usage insights">
         <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
     "conversation-explorer": (
-      <Section title="Conversation explorer" note="complete related rows">
+      <Section title="Conversation explorer">
         <span className="muted" id="conversationCount">
           {slice.conversations.length} conversations
         </span>
@@ -390,7 +433,15 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             <tbody>
               {slice.conversations.map((conversation) => (
                 <tr key={conversation.key}>
-                  <td>{conversation.startedAt ?? "Unknown"}</td>
+                  <td>
+                    {conversation.startedAt ? (
+                      <time dateTime={conversation.startedAt}>
+                        {formatTimestamp(conversation.startedAt)}
+                      </time>
+                    ) : (
+                      "Unknown"
+                    )}
+                  </td>
                   <td>{conversation.provider}</td>
                   <td>{conversation.machine}</td>
                   <td>{conversation.project}</td>
@@ -442,14 +493,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         <div className="hero-intro">
           <h1>CLI Consumption</h1>
           <div className="hero-copy">
-            <p className="eyebrow">Portable local-first report</p>
-            <p>
-              Activity, responsiveness, token composition, and workflows — never
-              prompts, responses, or tool arguments.
+            <p className="eyebrow">
+              Offline snapshot · metadata only, no prompts or responses
             </p>
             {data.meta.shareSafe ? (
-              <strong className="privacy-badge" id="privacyBadge">
-                Share-safe dashboard
+              <strong
+                className="privacy-badge"
+                id="privacyBadge"
+                title="Share-safe dashboard: pseudonymized labels, grouped tools, rounded timestamps"
+              >
+                Share-safe
               </strong>
             ) : null}
           </div>
@@ -521,22 +574,22 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         widgets={layout}
         renderWidget={(type) => widgetContent[type as DashboardWidgetType]}
       />
-      <details>
-        <summary>Metric definitions and privacy notes</summary>
-        <p>
-          Token events are local usage metadata, not billing data. Detailed reports
-          contain operational labels and timestamps. Share-safe reports pseudonymize
-          labels, group tools, and round timestamps.
-        </p>
-        <p id="costNotice">
-          {costBasis(data.meta.pricing)} Subscription usage is shown as its
-          API-equivalent value. Calls without a list price (unknown model, non-additive
-          token semantics, missing or unattributed tokens) show n/a and are never
-          counted as zero; a sum that leaves them out is marked partial.
-        </p>
-      </details>
       <footer>
-        Generated as one self-contained file. It performs no network request.
+        <details>
+          <summary>Definitions and privacy notes</summary>
+          <p>
+            Token events are local usage metadata, not billing data. Detailed reports
+            contain operational labels and timestamps. Share-safe reports pseudonymize
+            labels, group tools, and round timestamps.
+          </p>
+          <p id="costNotice">
+            {costBasis(data.meta.pricing)} Subscription usage is shown as its
+            API-equivalent value. Calls without a list price (unknown model,
+            non-additive token semantics, missing or unattributed tokens) show n/a and
+            are never counted as zero; a sum that leaves them out is marked partial.
+          </p>
+        </details>
+        <p>Self-contained file · no network requests.</p>
       </footer>
     </main>
   );

@@ -62,11 +62,15 @@ describe("activity catalog", () => {
       container.querySelector('.activity-cell[data-tooltip-row-edge="end"]'),
     ).toBeTruthy();
     expect(container.querySelectorAll('.activity-cell[tabindex="0"]')).toHaveLength(1);
+    // Leading days without tokens are dropped from the drawn series only; the
+    // series table keeps every day.
     const seriesDays = container.querySelectorAll<HTMLElement>(".token-series-day");
-    expect(seriesDays[0]).toHaveStyle({ height: "0%" });
-    expect(seriesDays[0]?.children).toHaveLength(0);
-    expect(seriesDays[1]).toHaveStyle({ height: "100%" });
-    expect(seriesDays[1]?.children.length).toBeGreaterThan(0);
+    expect(seriesDays).toHaveLength(1);
+    expect(seriesDays[0]).toHaveStyle({ height: "100%" });
+    expect(seriesDays[0]?.children.length).toBeGreaterThan(0);
+    expect(
+      container.querySelector(".token-series-panel .trend-axis"),
+    ).toHaveTextContent("26 Aug26 Aug");
     const focused = container.querySelector<HTMLButtonElement>(
       '.activity-cell[tabindex="0"]',
     );

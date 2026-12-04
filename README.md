@@ -227,6 +227,10 @@ npm run build:web
 npm run test:e2e
 ```
 
+`npm run screenshots` renders both dashboards from the synthetic demo in light and dark
+themes, at desktop and phone widths, into `.agent-tmp/screens/latest` (override with
+`SCREENSHOT_DIR`) for design review. It never reads a local database.
+
 Development uses short-lived branches and squash-merged pull requests into protected
 `main`. Read
 [CONTRIBUTING.md](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/CONTRIBUTING.md)

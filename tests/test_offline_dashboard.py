@@ -145,12 +145,12 @@ def test_generated_dashboard_opens_and_interacts_without_network(
     license_text = (
         Path(__file__)
         .parents[1]
-        .joinpath("src", "cli_consumption", "INTER_FONT_LICENSE.txt")
+        .joinpath("src", "cli_consumption", "MARTIAN_MONO_FONT_LICENSE.txt")
         .read_text(encoding="utf-8")
         .replace("https://", "")
         .replace("http://", "")
     )
-    assert '<script id="inter-font-license" type="text/plain">' in html
+    assert '<script id="font-license" type="text/plain">' in html
     assert "globalThis.__CLI_CONSUMPTION_THEME__=null" in html
     assert 'http-equiv="Content-Security-Policy"' in html
     assert "connect-src 'none'" in html
@@ -209,9 +209,9 @@ def test_generated_dashboard_opens_and_interacts_without_network(
         assert page.evaluate(
             """async () => {
                 await document.fonts.ready;
-                return document.fonts.check('16px "Inter Variable"') &&
+                return document.fonts.check('16px "Martian Mono Variable"') &&
                     getComputedStyle(document.body).fontFamily.startsWith(
-                        '"Inter Variable"'
+                        '"Martian Mono Variable"'
                     );
             }"""
         )

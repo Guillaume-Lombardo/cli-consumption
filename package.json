@@ -22,6 +22,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
+    "screenshots": "npm run build:web && playwright test -c apps/web/playwright.screenshots.config.ts",
     "smoke:esm": "node tools/smoke-esm.mjs",
     "test": "vitest run",
     "test:e2e": "npm run build:web && playwright test -c apps/web/playwright.config.ts",

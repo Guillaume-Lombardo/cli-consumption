@@ -89,6 +89,16 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Redesign both dashboards (persistent and offline) around one headline band: total
+  tokens for the selected period beside a daily trend with its peak labelled, then
+  estimated cost, closed turns, active days and conversations with a neutral change
+  against the previous period of equal length, then a dense readout of secondary
+  measurements. The period and its comparison window are always named. Sections are
+  numbered, panel notes are shortened, charts gain exact-value tables, and the light
+  and dark palettes are revalidated for contrast and colour-vision deficiency. The
+  bundled font is now Martian Mono (SIL OFL 1.1, four subsets), which roughly halves
+  the offline stylesheet; dashboards still make no network requests.
+
 - `report insights` computes its indicators with SQL aggregates on SQLite and
   PostgreSQL instead of loading the dashboard dataset, so a year of history no longer
   hits the 250,000-record or 128 MiB selected-value limit and needs no `--since`.

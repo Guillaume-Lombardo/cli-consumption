@@ -15,17 +15,20 @@ import {
   costBasis,
   costHelp,
   formatConversationCost,
-  formatCostSummary,
   formatDuration,
   formatPercent,
+  formatPeriod,
+  formatTimestamp,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
   Bars,
   CostBreakdown,
   DashboardLayoutGrid,
+  HeadlineMetrics,
   Metric,
   Section,
+  tokenTrend,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import {
@@ -138,6 +141,46 @@ function groupSum<T>(
   return [...grouped].sort((left, right) => right[1] - left[1]);
 }
 
+const DAY_MS = 86_400_000;
+
+/** The equally long window just before a bounded query window, or null. */
+function previousWindow(query: DashboardQueryV1): DashboardQueryV1 | null {
+  const since = query.window.since ? Date.parse(query.window.since) : Number.NaN;
+  const until = query.window.until ? Date.parse(query.window.until) : Number.NaN;
+  if (!Number.isFinite(since) || !Number.isFinite(until) || until <= since) return null;
+  return {
+    ...query,
+    window: {
+      since: new Date(since - (until - since)).toISOString(),
+      until: new Date(since).toISOString(),
+    },
+  };
+}
+
+/** Inclusive display bounds of an exclusive-end query window. */
+function windowBounds(window: DashboardQueryV1["window"]) {
+  const since = window.since ? new Date(window.since) : null;
+  const until = window.until ? new Date(Date.parse(window.until) - 1) : null;
+  return {
+    since: since && !Number.isNaN(since.getTime()) ? since : null,
+    until: until && !Number.isNaN(until.getTime()) ? until : null,
+  };
+}
+
+/** Select the rendered slice exactly as the dashboard does for its main dataset. */
+function selectRenderedSlice(data: DashboardDatasetResponse, model: string) {
+  const calculations = createDashboardCalculations(data);
+  // The collector selects whole conversations; the model filter also narrows
+  // their calls, as `report` does, so tokens and costs count only that model.
+  return calculations.selectSlice({
+    machine: "",
+    model,
+    project: "",
+    provider: "",
+    range: calculations.rangeFor("all"),
+  });
+}
+
 function Filters({
   custom,
   filters,
@@ -206,9 +249,7 @@ function Filters({
           </label>
         </div>
       ) : null}
-      <p className="filter-note">
-        Operational labels stay out of the URL and are sent only in POST bodies.
-      </p>
+      <p className="filter-note">Filters stay out of the URL.</p>
     </section>
   );
 }
@@ -219,11 +260,15 @@ function MetricsView({
   layout,
   onWidgetChange,
   onWidgetRemove,
+  previous,
   query,
+  renderedWindow,
   slice,
 }: {
   data: DashboardDatasetResponse;
   editing: boolean;
+  previous: { data: DashboardDatasetResponse; slice: DashboardSlice } | null;
+  renderedWindow: DashboardQueryV1["window"];
   layout: DashboardLayoutV1;
   onWidgetChange: (
     id: string,
@@ -245,6 +290,50 @@ function MetricsView({
   );
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
+  const bounds = windowBounds(renderedWindow);
+  // The catalog spans 52 weeks; the headline trend shows only the queried window.
+  const sinceDay = bounds.since?.toISOString().slice(0, 10);
+  const untilDay = bounds.until?.toISOString().slice(0, 10);
+  const trend = tokenTrend(catalog, !bounds.since).filter(
+    (point) =>
+      (!sinceDay || point.date >= sinceDay) && (!untilDay || point.date <= untilDay),
+  );
+  const firstTrendDay = trend[0]?.date;
+  const lastTrendDay = trend.at(-1)?.date;
+  const periodLabel =
+    bounds.since && bounds.until
+      ? formatPeriod(bounds.since, bounds.until)
+      : firstTrendDay && lastTrendDay
+        ? `All history · ${formatPeriod(
+            new Date(`${firstTrendDay}T00:00:00Z`),
+            bounds.until ?? new Date(`${lastTrendDay}T00:00:00Z`),
+          )}`
+        : "All history";
+  const previousValues = useMemo(() => {
+    if (!previous) return null;
+    const previousCalculations = createDashboardCalculations(previous.data);
+    const previousMetrics = previousCalculations.metrics({
+      ...previous.slice,
+      calls: previousCalculations.semanticTokenCalls(previous.slice),
+    });
+    return {
+      activeDays: previousMetrics.activeDays,
+      closedTurns: previousMetrics.completed + previousMetrics.aborted,
+      conversations: previous.slice.conversations.length,
+      cost: previousCalculations.costSummary(previous.slice.calls),
+      tokens: previousMetrics.tokens,
+    };
+  }, [previous]);
+  const previousBounds = previous ? windowBounds(previous.data.window) : null;
+  const comparison =
+    previousBounds?.since && previousBounds.until && bounds.since && bounds.until
+      ? {
+          label: `vs prior ${Math.round(
+            (bounds.until.getTime() + 1 - bounds.since.getTime()) / DAY_MS,
+          )} d`,
+          span: formatPeriod(previousBounds.since, previousBounds.until),
+        }
+      : null;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
   const workKinds = groupSum(
     slice.work,
@@ -271,41 +360,33 @@ function MetricsView({
 
   const widgets: Record<DashboardWidgetType, ReactNode> = {
     "headline-metrics": (
-      <section className="metric-grid" aria-label="Headline metrics">
-        <Metric
-          label="Closed turns"
-          value={number(metrics.completed + metrics.aborted)}
-        />
-        <Metric label="Active days" value={number(metrics.activeDays)} />
-        <Metric label="Conversations" value={number(slice.conversations.length)} />
-        <Metric
-          label="Total tokens"
-          value={number(metrics.tokens)}
-          help="Provider counters; not billing data."
-        />
-        <Metric
-          label="Median additive tokens / turn"
-          value={short(metrics.tokensPerTurn)}
-        />
-        <Metric label="Median TTFT" value={formatDuration(metrics.ttftP50)} />
-        <Metric label="Median duration" value={formatDuration(metrics.durationP50)} />
-        <Metric label="Active time" value={formatDuration(metrics.activeMs)} />
-        <Metric label="Daily token peak" value={short(catalog.dailyPeakTokens)} />
-        <Metric label="Turn rate" value={`${metrics.throughput.toFixed(1)}/h`} />
-        <Metric
-          label="Context pressure p95"
-          value={formatPercent(metrics.pressureP95)}
-        />
-        <Metric label="Model calls" value={number(slice.calls.length)} />
-        <Metric
-          label="Est. cost"
-          value={formatCostSummary(cost, currency)}
-          help={costHelp(cost)}
-        />
-      </section>
+      <HeadlineMetrics
+        comparison={comparison}
+        currency={currency}
+        period={periodLabel}
+        previous={previousValues}
+        tokensHelp="Provider counters · not billing data"
+        tokensPerTurnLabel="Median additive tokens / turn"
+        trend={trend}
+        values={{
+          activeDays: metrics.activeDays,
+          activeMs: metrics.activeMs,
+          closedTurns: metrics.completed + metrics.aborted,
+          conversations: slice.conversations.length,
+          cost,
+          dailyPeakTokens: catalog.dailyPeakTokens,
+          durationP50: metrics.durationP50,
+          modelCalls: slice.calls.length,
+          pressureP95: metrics.pressureP95,
+          throughput: metrics.throughput,
+          tokens: metrics.tokens,
+          tokensPerTurn: metrics.tokensPerTurn,
+          ttftP50: metrics.ttftP50,
+        }}
+      />
     ),
     activity: (
-      <Section title="Activity" note="52 UTC weeks · missing days are not zero">
+      <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
         <ActivityCatalog catalog={catalog} currency={currency} />
         <CostBreakdown
           currency={currency}
@@ -316,12 +397,12 @@ function MetricsView({
       </Section>
     ),
     tools: (
-      <Section title="Tools" note="names only">
+      <Section title="Tools" note="calls · names only">
         <Bars rows={catalog.rankings.tools} />
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens · estimated cost">
+      <Section title="Models" note="tokens · est. cost">
         <Bars rows={catalog.rankings.models} value={short} />
         <CostBreakdown
           currency={currency}
@@ -331,7 +412,7 @@ function MetricsView({
       </Section>
     ),
     "turn-performance": (
-      <Section title="Turn performance" note="p50 / p75 / p95">
+      <Section title="Turn performance" note="p50 / p95">
         <div className="mini-grid">
           <Metric label="Duration p50" value={formatDuration(metrics.durationP50)} />
           <Metric label="Duration p95" value={formatDuration(metrics.durationP95)} />
@@ -341,7 +422,7 @@ function MetricsView({
       </Section>
     ),
     "workflow-complexity": (
-      <Section title="Workflow complexity" note="content-free metadata">
+      <Section title="Workflow complexity">
         <div className="mini-grid">
           <Metric
             label="Turns using tools"
@@ -372,7 +453,7 @@ function MetricsView({
       </Section>
     ),
     "turn-outcomes": (
-      <Section title="Turn outcomes" note="technical status, not task quality">
+      <Section title="Turn outcomes" note="technical status · not quality">
         <Bars rows={outcomes} />
       </Section>
     ),
@@ -393,13 +474,13 @@ function MetricsView({
       </Section>
     ),
     "technical-work-items": (
-      <Section title="Technical work items" note="content-free intervals">
+      <Section title="Technical work items" note="time by kind">
         <Bars rows={workKinds} value={formatDuration} />
       </Section>
     ),
     cohorts: <Cohorts calculations={calculations} slice={slice} />,
     "data-quality": (
-      <Section title="Data quality" note="coverage and ingestion health">
+      <Section title="Data quality" note="coverage · ingestion">
         <div className="mini-grid">
           <Metric
             label="Turn duration coverage"
@@ -419,7 +500,7 @@ function MetricsView({
       </Section>
     ),
     "usage-insights": (
-      <Section title="Usage insights" note="estimates from content-free metadata">
+      <Section title="Usage insights">
         <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
@@ -576,7 +657,7 @@ function ConversationExplorer({
     <section className="panel explorer" aria-busy={pending}>
       <div className="panel-head">
         <h2>Conversation explorer</h2>
-        <span>bounded pages · opaque references</span>
+        <span>25 per page</span>
       </div>
       {error ? (
         <p className="callout error" role="alert">
@@ -612,9 +693,13 @@ function ConversationExplorer({
                 {page.items.map((conversation) => (
                   <tr key={conversation.conversationRef}>
                     <td>
-                      {conversation.startedAt
-                        ? new Date(conversation.startedAt).toLocaleString()
-                        : "Unknown"}
+                      {conversation.startedAt ? (
+                        <time dateTime={conversation.startedAt}>
+                          {formatTimestamp(conversation.startedAt)}
+                        </time>
+                      ) : (
+                        "Unknown"
+                      )}
                     </td>
                     <td>{conversation.provider}</td>
                     <td>{conversation.machine}</td>
@@ -743,6 +828,9 @@ export function DashboardClient() {
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [data, setData] = useState<DashboardDatasetResponse | null>(null);
+  const [previousData, setPreviousData] = useState<DashboardDatasetResponse | null>(
+    null,
+  );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -942,9 +1030,23 @@ export function DashboardClient() {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
-      .then((payload) => {
+    const prior = previousWindow(query);
+    // The equally long previous window only feeds the headline deltas: a failed
+    // or rejected comparison request hides the deltas instead of the dashboard.
+    const previousRequest = prior
+      ? postReporting<DashboardDatasetResponse>(
+          "dashboard",
+          prior,
+          controller.signal,
+        ).catch(() => null)
+      : Promise.resolve(null);
+    void Promise.all([
+      postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal),
+      previousRequest,
+    ])
+      .then(([payload, previousPayload]) => {
         setData(payload);
+        setPreviousData(previousPayload);
         setRenderedQuery(structuredClone(query));
       })
       .catch((caught) => {
@@ -961,19 +1063,24 @@ export function DashboardClient() {
     return () => controller.abort();
   }, [query]);
 
-  const slice = useMemo(() => {
-    if (!data) return null;
-    const calculations = createDashboardCalculations(data);
-    // The collector selects whole conversations; the model filter also narrows
-    // their calls, as `report` does, so tokens and costs count only that model.
-    return calculations.selectSlice({
-      machine: "",
-      model: renderedQuery?.filters.models[0] ?? "",
-      project: "",
-      provider: "",
-      range: calculations.rangeFor("all"),
-    });
-  }, [data, renderedQuery]);
+  const slice = useMemo(
+    () =>
+      data ? selectRenderedSlice(data, renderedQuery?.filters.models[0] ?? "") : null,
+    [data, renderedQuery],
+  );
+  const previous = useMemo(
+    () =>
+      previousData
+        ? {
+            data: previousData,
+            slice: selectRenderedSlice(
+              previousData,
+              renderedQuery?.filters.models[0] ?? "",
+            ),
+          }
+        : null,
+    [previousData, renderedQuery],
+  );
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));
@@ -1059,11 +1166,7 @@ export function DashboardClient() {
         <div className="hero-intro">
           <h1>CLI Consumption</h1>
           <div className="hero-copy">
-            <p className="eyebrow">Local-first AI CLI observability</p>
-            <p>
-              Activity, responsiveness, token composition, and workflows — never
-              prompts, responses, or tool arguments.
-            </p>
+            <p className="eyebrow">Local collector · metadata only</p>
           </div>
         </div>
         <div className="hero-actions">
@@ -1083,7 +1186,7 @@ export function DashboardClient() {
             </button>
           ) : null}
           <label className="inline-control">
-            <span>Offline profile</span>
+            <span>Profile</span>
             <select
               aria-label="Offline export profile"
               value={exportProfile}
@@ -1309,7 +1412,9 @@ export function DashboardClient() {
                 "Widget removed from the draft.",
               )
             }
+            previous={previous}
             query={query}
+            renderedWindow={renderedQuery?.window ?? data.window}
             slice={slice}
           />
         ) : (

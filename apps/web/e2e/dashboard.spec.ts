@@ -288,8 +288,8 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
     await page.evaluate(async () => {
       await document.fonts.ready;
       return (
-        document.fonts.check('16px "Inter Variable"') &&
-        getComputedStyle(document.body).fontFamily.startsWith('"Inter Variable"')
+        document.fonts.check('16px "Martian Mono Variable"') &&
+        getComputedStyle(document.body).fontFamily.startsWith('"Martian Mono Variable"')
       );
     }),
   ).toBe(true);

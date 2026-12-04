@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 const fontDirectory = new URL(
-  "../node_modules/@fontsource-variable/inter/files/",
+  "../node_modules/@fontsource-variable/martian-mono/files/",
   import.meta.url,
 );
 
@@ -30,7 +30,8 @@ export async function sanitizeOfflineStylesheet(source) {
       `url(data:font/woff2;base64,${encoded})`,
     );
   }
-  if (/url\((?!data:)/.test(stylesheet)) {
+  // Inline `data:` URLs only, quoted or not: anything else would be a request.
+  if (/url\(\s*(?!(["']?)data:)/i.test(stylesheet)) {
     throw new Error("offline_stylesheet_external_asset");
   }
   return stylesheet;

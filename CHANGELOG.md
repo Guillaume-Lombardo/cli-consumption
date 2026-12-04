@@ -8,6 +8,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Collect OpenHands Agent Canvas conversations from the local agent server
+  store (`~/.openhands/agent-canvas/conversations/` or `OH_CONVERSATIONS_PATH`).
+  Usage copied into a fork counts once in reports, even after the source is
+  deleted or collected in another batch. Fork usage without a per-call response
+  ID, and all usage in ACP forks, is excluded.
 - Publish an authenticated calendar budget status from an explicit
   `serve --budgets-config` file. The collector reports one aggregate status
   for recorded tokens and estimated USD and omits it from share-safe reports

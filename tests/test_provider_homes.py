@@ -77,6 +77,7 @@ OVERRIDES = [
     ("opencode", "XDG_DATA_HOME", "opencode", "opencode.db"),
     ("openhands", "OPENHANDS_CONVERSATIONS_DIR", "", "id/base_state.json"),
     ("openhands", "OPENHANDS_PERSISTENCE_DIR", "", "conversations/id/base_state.json"),
+    ("openhands", "OH_CONVERSATIONS_PATH", "", "id/base_state.json"),
     ("pi", "PI_CODING_AGENT_DIR", "", "sessions/--project--/session.jsonl"),
     ("pi", "PI_CODING_AGENT_SESSION_DIR", "", PI_SESSION),
     (
@@ -274,6 +275,8 @@ def test_override_selects_store_and_handles_empty_missing_and_symlink(
         default_marker = f"logs/session/{marker}"
     if variable == "OPENHANDS_CONVERSATIONS_DIR":
         default_marker = f"conversations/{marker}"
+    if variable == "OH_CONVERSATIONS_PATH":
+        default_home = ".openhands/agent-canvas/conversations"
     if variable == "PI_CODING_AGENT_SESSION_DIR":
         default_marker = f"sessions/--project--/{marker}"
     default = local_home / default_home

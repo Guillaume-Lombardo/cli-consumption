@@ -2367,6 +2367,8 @@ def serve(
             raise typer.BadParameter(
                 "budget_config_invalid", param_hint="--budgets-config"
             ) from None
+        if read_token is None and export_token is None:
+            typer.echo("Warning: budget_summary_requires_read_token", err=True)
     engine = _open_database(database)
     try:
         if metrics_enabled:

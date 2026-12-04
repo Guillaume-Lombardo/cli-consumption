@@ -128,6 +128,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Reuse authenticated collector budget and quota statuses for 30 seconds, bound
+  Codex quota history reads to the configured windows, and warn when the budget
+  endpoint has no read credential (G1L-921).
 - Dashboard exports handle replicated token totals above BIGINT on SQLite and
   PostgreSQL while preserving exact subtraction below the limit (G1L-912).
 - `report insights` names the selection limit it exceeds (250,000 records, an

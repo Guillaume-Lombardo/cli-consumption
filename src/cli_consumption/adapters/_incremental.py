@@ -6,6 +6,8 @@ or one session plus its subagent transcripts) and supplies a function that colle
 one batch of candidates with a fresh :class:`ProviderInputBudget`. Batches therefore
 reset only aggregate candidate, read, and normalized-record budgets; per-file,
 per-line, symlink, file-identity, and single-conversation limits stay unchanged.
+A group that exceeds a per-file size limit on its own is skipped and counted rather
+than failing the remaining groups.
 """
 
 from __future__ import annotations
@@ -20,11 +22,22 @@ from cli_consumption.models import Snapshot, SnapshotValidationError
 
 INCREMENTAL_CANDIDATES_PER_BATCH = 1_000
 MAX_INCREMENTAL_LISTING = 1_000_000
+MAX_INCREMENTAL_BATCHES = 10_000
 AGGREGATE_LIMIT_CODES = frozenset(
     {
         "provider_candidate_limit_exceeded",
         "provider_read_limit_exceeded",
         "provider_record_limit_exceeded",
+    }
+)
+
+# Limits that one oversized provider file triggers whatever the batch size. Batched
+# collection isolates the group containing that file and skips only that group.
+PER_FILE_LIMIT_CODES = frozenset(
+    {
+        "provider_decompression_ratio_exceeded",
+        "provider_file_too_large",
+        "provider_line_too_large",
     }
 )
 
@@ -38,6 +51,18 @@ def is_aggregate_limit(error: BaseException) -> bool:
     if isinstance(error, SnapshotValidationError):
         return error.code == "snapshot_too_large"
     return False
+
+
+def is_per_file_limit(error: BaseException) -> bool:
+    """Return whether one oversized provider file, not the batch, caused this error."""
+    return (
+        isinstance(error, ProviderDataLimitError) and str(error) in PER_FILE_LIMIT_CODES
+    )
+
+
+def is_batchable_limit(error: BaseException) -> bool:
+    """Return whether bounded batches can collect the rest of the store."""
+    return is_aggregate_limit(error) or is_per_file_limit(error)
 
 
 def bounded_sorted_paths(paths: Iterable[Path]) -> list[Path]:
@@ -65,11 +90,13 @@ def iter_collection_batches(
     *,
     candidates_per_batch: int,
 ) -> Iterator[CollectionBatch]:
-    """Pack ordered groups into bounded batches, splitting only on aggregate limits.
+    """Pack ordered groups into bounded batches, splitting only on batch limits.
 
     A group is never divided between batches. A batch that exceeds an aggregate
-    limit is split at a group boundary; a single group that still exceeds a limit
-    fails with the original error.
+    limit is split at a group boundary; a single group that still exceeds an
+    aggregate limit fails with the original error. A batch that hits a per-file
+    size limit is split until the offending group is isolated; that group alone is
+    skipped and reported through ``CollectionBatch.oversized_groups``.
     """
     pending: list[list[_Item]] = []
     size = 0
@@ -116,7 +143,12 @@ def _collect_split(
     try:
         snapshot = collect([item for group in groups for item in group])
     except (ProviderDataLimitError, SnapshotValidationError) as error:
-        if len(groups) == 1 or not is_aggregate_limit(error):
+        if len(groups) == 1 and is_per_file_limit(error):
+            # Nothing from the oversized group is retained; an empty batch keeps
+            # the provider and its skip counter visible to every consumer.
+            yield CollectionBatch(collect([]), frozenset(), oversized_groups=1)
+            return
+        if len(groups) == 1 or not is_batchable_limit(error):
             raise
     if snapshot is not None:
         yield CollectionBatch(snapshot, frozenset())

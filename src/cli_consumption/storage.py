@@ -452,6 +452,12 @@ def ingest_snapshot(
     """
     snapshot = validate_snapshot(snapshot)
     child_owned = _subagents_owned_by_child(snapshot.provider)
+    if snapshot.partial:
+        # A partial batch (ADR 0012) cannot prove whole-collection freshness, so it
+        # never replaces a scope-owned graph and cannot carry scope-owned edges.
+        if authoritative_subagent_scopes or (not child_owned and snapshot.subagents):
+            raise SnapshotValidationError()
+        authoritative_subagent_scopes = frozenset()
     if child_owned and authoritative_subagent_scopes:
         raise SnapshotValidationError()
     if authoritative_subagent_scopes is not None and any(

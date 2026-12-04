@@ -7,6 +7,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from collection_helpers import patch_collection
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
@@ -294,7 +295,7 @@ def test_cli_snapshot_preserves_bounded_collection_error_codes(
     def fail_collection(*_: object) -> list[Snapshot]:
         raise CollectionFailure("codex", code, "synthetic private canary")
 
-    monkeypatch.setattr("cli_consumption.cli._collect_snapshots", fail_collection)
+    patch_collection(monkeypatch, fail_collection)
     result = CliRunner().invoke(
         app,
         [

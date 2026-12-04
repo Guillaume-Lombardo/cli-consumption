@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -19,7 +20,7 @@ from pydantic import (
 
 from cli_consumption.timestamps import canonical_timestamp
 
-CURRENT_SNAPSHOT_SCHEMA = 4
+CURRENT_SNAPSHOT_SCHEMA = 5
 MIN_SUPPORTED_SNAPSHOT_SCHEMA = 1
 # Snapshot schema 2 adds this optional model-call counter; schema 1 must omit it.
 CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
@@ -27,6 +28,10 @@ CACHE_WRITE_1H_FIELD = "cache_write_1h_input_tokens"
 DEDUP_KEY_FIELD = "dedup_key"
 # Fields each snapshot schema introduced on model calls, by introducing version.
 _MODEL_CALL_FIELDS_BY_SCHEMA = {2: CACHE_WRITE_1H_FIELD, 3: DEDUP_KEY_FIELD}
+# Snapshot schema 4 adds the conversation normalization version.
+NORMALIZATION_VERSION_SCHEMA = 4
+# Snapshot schema 5 adds the top-level partial-batch marker (ADR 0012).
+PARTIAL_SNAPSHOT_SCHEMA = 5
 MAX_SNAPSHOT_RECORDS = 250_000
 MAX_SNAPSHOT_CONVERSATIONS = 10_000
 MAX_MODELS_PER_CONVERSATION = 256
@@ -269,7 +274,7 @@ class SubagentRecord(StrictRecord):
 
 class SnapshotPayload(StrictRecord):
     # An absent version is a legacy schema-1 payload.
-    schema_version: Literal[1, 2, 3, 4] = 1
+    schema_version: Literal[1, 2, 3, 4, 5] = 1
     provider: Normalized64
     conversations: Annotated[
         list[ConversationRecord], Field(max_length=MAX_SNAPSHOT_CONVERSATIONS)
@@ -284,6 +289,9 @@ class SnapshotPayload(StrictRecord):
     subagents: list[SubagentRecord] = Field(default_factory=list)
     malformed_records: NonNegativeInt = 0
     duplicate_conversations: NonNegativeInt = 0
+    # One bounded batch of a larger collection: it never replaces a scope-owned
+    # subagent graph (ADR 0012).
+    partial: StrictBool = False
 
     @field_validator(
         "conversations",
@@ -337,9 +345,14 @@ class SnapshotPayload(StrictRecord):
             }
             if any(newer & record.model_fields_set for record in self.model_calls):
                 raise ValueError("field requires a newer snapshot schema")
-            if any(
+            if self.schema_version < NORMALIZATION_VERSION_SCHEMA and any(
                 "normalization_version" in record.model_fields_set
                 for record in self.conversations
+            ):
+                raise ValueError("field requires a newer snapshot schema")
+            if (
+                self.schema_version < PARTIAL_SNAPSHOT_SCHEMA
+                and "partial" in self.model_fields_set
             ):
                 raise ValueError("field requires a newer snapshot schema")
             self.schema_version = CURRENT_SNAPSHOT_SCHEMA
@@ -372,6 +385,7 @@ class Snapshot:
     malformed_records: int = 0
     duplicate_conversations: int = 0
     schema_version: int = CURRENT_SNAPSHOT_SCHEMA
+    partial: bool = False
     # Internal candidate capacity; never part of the normalized snapshot payload.
     _record_limit: int | None = field(default=None, repr=False, kw_only=True)
 
@@ -385,7 +399,7 @@ class Snapshot:
             raise SnapshotValidationError("snapshot_too_large")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "provider": self.provider,
             **{
                 name: [deepcopy(record) for record in getattr(self, name)]
@@ -395,6 +409,10 @@ class Snapshot:
             "duplicate_conversations": self.duplicate_conversations,
             "schema_version": self.schema_version,
         }
+        # Complete snapshots keep their established payload shape.
+        if self.partial:
+            payload["partial"] = True
+        return payload
 
     def __deepcopy__(self, _memo: dict[int, object]) -> Snapshot:
         return Snapshot.from_dict(self.to_dict())

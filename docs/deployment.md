@@ -220,6 +220,16 @@ review release notes, build, stop or drain writers, and recreate the collector. 
 run mixed application versions through a migration. Roll back the image only when its
 schema is compatible; otherwise restore the pre-upgrade backup.
 
+Upgrade the collector before the clients that send it snapshots. Clients send snapshot
+schema 5, which adds the `partial` flag for batched `sync` transfers
+([ADR 0012](decisions/0012-partial-transfer-snapshots.md)); they refuse a collector
+that does not advertise schema 5, so an older collector fails cleanly instead of
+treating a batch as a complete snapshot. Batched `sync` keeps every request within
+the collector's advertised `max_request_bytes`; a reverse proxy in front of the
+collector must accept at least that body size (32 MiB by default). A batched transfer
+can send many requests in one run, so size rate limits for large first
+synchronizations.
+
 ## Operator responsibilities and limits
 
 The operator owns host patching, DNS, firewall and network policy, certificate alerts,

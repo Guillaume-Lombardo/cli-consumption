@@ -67,10 +67,12 @@ symlinks are refused. Add `--strict` to refuse ingestion when malformed records 
 skipped.
 
 When a provider store exceeds the aggregate candidate, provider-read, or
-normalized-record limit, `collect` switches that provider automatically to bounded,
-restart-safe batches written to the same database. Other providers in the same
-command keep their normal single snapshot. Forbid the switch to restore the
-all-or-nothing `provider_limit_exceeded` failure, or force batches from the start:
+normalized-record limit, or contains one file over a per-file size limit, `collect`
+switches that provider automatically to bounded, restart-safe batches written to the
+same database. `snapshot create` and `sync` apply the same automatic switch, described
+in the sections below. Other providers in the same command keep their normal single
+snapshot. Forbid the switch to restore the all-or-nothing `provider_limit_exceeded`
+failure, or force batches from the start:
 
 ```bash
 uv run cli-consumption collect --provider claude --no-incremental \
@@ -91,11 +93,21 @@ temporary staging directory before opening the destination database; any malform
 provider record leaves the database untouched. Staging is removed on success or
 failure.
 
-Batching resets only aggregate candidate, read, and normalized-record budgets. An
-individually oversized JSONL file or line, an unsafe symlink or file type, an
-oversized single conversation, or a Claude Code session whose transcripts across all
-sources and project directories, including its subagent transcripts, exceed one
-batch budget still fail with the generic `provider_limit_exceeded` code. A separate 10,000-batch command ceiling bounds total
+`--no-incremental` therefore fails with `provider_limit_exceeded` on a store that
+only batches can read, for example a large Codex history; this is deliberate, and the
+human message suggests omitting the option.
+
+Batching resets only aggregate candidate, read, and normalized-record budgets. Per-file
+limits never change: a JSONL file or line above its size limit, or a compressed
+rollout above its decompression bound, is never read. In batched mode the batch is
+split until the indivisible group holding that file is alone, and only that group is
+skipped and counted in the `oversized` counter. For Claude Code, the group is one
+session with its subagent transcripts; for other providers, one conversation file.
+`--strict` refuses such a skip with `provider_limit_exceeded` before any write. An
+unsafe symlink or file type, an oversized single conversation, or a Claude Code
+session whose transcripts across all sources and project directories, including its
+subagent transcripts, exceed one batch budget still fail with the generic
+`provider_limit_exceeded` code. A separate 10,000-batch command ceiling bounds total
 work, one directory listing is capped at 1,000,000 entries, and strict metadata
 staging is capped at 4 GiB.
 
@@ -108,7 +120,8 @@ requires whole-collection freshness.
 
 Batched JSON summaries contain `"incremental": true`, an `incremental_trigger` of
 `requested` (`--incremental`) or `automatic` (aggregate limit exceeded), and one entry
-per provider with a `batched` flag, the batch count, and aggregate counters. They omit
+per provider with a `batched` flag, the batch count, and aggregate counters,
+including `oversized` for skipped groups. They omit
 ingestion-run identifiers and paths, so identical inputs produce identical output.
 The adapter-level counter is called `batch_duplicates` because duplicate copies
 separated by a batch boundary are resolved deterministically by SQL replacement and
@@ -164,6 +177,33 @@ Protect snapshot files like detailed CSV or a normalized database, rotate signin
 keys according to local policy, and remove transferred copies according to the
 applicable retention policy. The application never prints or stores private-key
 contents.
+
+`snapshot create` follows the automatic mode of `collect` and accepts
+`--incremental` and `--no-incremental`. Batched providers are written as partial
+snapshots (see [central collector](#central-collector-and-synchronization)). When the
+signed-file bounds above cannot hold everything, the command writes numbered files
+`usage.snapshot.part-0001`, `usage.snapshot.part-0002`, and so on, each one signed and
+within every bound, instead of `usage.snapshot`. Each part also signs a random set
+identifier, its number, and whether it is the last part, so a set cannot be mixed
+with another run, truncated, or reordered. `--output` cannot itself be a part name.
+Each run first stages its files in a
+private directory beside the output, then replaces the previous single file or set of
+parts, so stale parts from an earlier, larger run never remain. The JSON result
+reports `files`, `snapshots` (the signed snapshots written, as ingestion counts them),
+`providers`, `malformed`, and `oversized`, with the same
+`incremental` fields as `collect`. `--strict` validates every batch before writing
+any file.
+
+`snapshot ingest --input` accepts the base name of a numbered set, which expands to
+its contiguous parts, and can be repeated. Every file, and every set's numbering and
+final part, is verified before the database is opened: a file at a part name must be
+the signed part of that number, one base name holds the parts of one set only, and
+one invalid, missing, foreign, or renamed file refuses the whole command. Parts may
+also be given one by one; they are ingested in the order given. Each file is then read again and ingested
+only if its bytes match the verified digest; a file replaced in between stops the
+command, and a rerun is safe. The JSON result lists only counters per snapshot.
+Partial snapshots are idempotent: ingesting the same parts again writes nothing and
+records no run, so their `run_id` is `null`.
 
 ## Explore and share reports
 
@@ -431,6 +471,21 @@ uv run cli-consumption sync --provider all --strict --json \
   --endpoint https://usage.example.test
 ```
 
+`sync` follows the automatic mode of `collect` and accepts `--incremental` and
+`--no-incremental`. A batched provider sends each batch as soon as it is collected,
+as one or more partial snapshots bounded by the `max_request_bytes` the collector
+advertises (32 MiB by default). A partial snapshot is ingested exactly like a batch of
+`collect`: it never replaces or deletes a Codex subagent graph already stored by the
+collector, which only a complete, non-batched snapshot refreshes. A single
+conversation larger than that bound cannot be split: that provider stops locally with
+`provider_limit_exceeded` before any request for it, and other providers continue. Each request is
+acknowledged before the next, so a rerun after any failure is safe and an unchanged
+rerun writes nothing. A remote failure stops only that provider's remaining batches.
+The JSON result adds `"incremental": true` and `incremental_trigger`; each batched
+provider reports `batches`, `requests`, `received`, `written`, `skipped`,
+`malformed`, `batch_duplicates`, and `oversized`. `--strict` validates every batch
+locally before the first request.
+
 Upload an existing normalized SQLite database without copying the database or its
 sidecars:
 
@@ -493,9 +548,10 @@ available, otherwise a generic `503`, within a two-second application deadline. 
 routes are intentionally unauthenticated for infrastructure probes and every response
 has a bounded `X-Request-ID`.
 
-Clients send strict snapshot schema version 4; collectors accept versions 1 to 4 and
-a 32 MiB request-body limit. A client refuses to upload to a collector that does not
-advertise schema 4, so upgrade the server before clients whenever supported snapshot
+Clients send strict snapshot schema version 5; collectors accept versions 1 to 5 and
+a 32 MiB request-body limit. Schema 5 adds the optional `partial` flag used by batched
+`sync` and `snapshot create`. A client refuses to upload to a collector that does not
+advertise schema 5, so upgrade the server before clients whenever supported snapshot
 schemas change. The
 [architecture guide](architecture.md) specifies retries, replay receipts, database
 timeouts, readiness locking, and deployment order.
@@ -522,10 +578,17 @@ before rerunning `sync` or `upload-db` with the updated client.
 uv run cli-consumption providers --json
 ```
 
-Results are deterministic and contain only provider names, support metadata, fixed warning codes, and
-compatibility states: `no-data`, `detected`, `compatible`, `degraded`, or
-`unsupported-schema`. They never expose paths, identifiers, record content, counts, or
-parser errors.
+Results are deterministic and contain only provider names, support metadata, fixed
+compatibility states, fixed `issues` labels, and fixed warning codes. The store is
+inspected the way `collect` reads it, including the automatic switch to bounded
+batches, so a store that is only too large for one snapshot is still `compatible`.
+The states are `no-data`, `detected`, `compatible`, `oversized` (collection works but
+skips at least one file over a per-file size limit), `degraded` (inspection failed,
+malformed records are skipped, or the only configured stores were unavailable), and
+`unsupported-schema`. `issues` lists `inspection-failed`, `malformed-records`, and
+`oversized-file` as applicable; a `degraded` store with an oversized file reports both
+issues. The JSON `schema_version` is 3. Results never expose paths, identifiers,
+record content, counts, or parser errors.
 
 `collect`, `snapshot create`, `snapshot ingest`, `sync`, `upload-db`, `export`,
 `retention`, `report`, and `quick` accept `--json`. Run

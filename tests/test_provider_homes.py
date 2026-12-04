@@ -22,6 +22,7 @@ from cli_consumption.adapters.registry import (
     diagnose_provider,
     resolve_adapter_spec,
 )
+from cli_consumption.models import Snapshot
 
 CANARY = "PRIVATE_PROVIDER_HOME_CANARY"
 PI_SESSION = "renamed.jsonl"
@@ -100,6 +101,16 @@ def _touch(root: Path, marker: str) -> None:
     path = root / marker
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
+
+
+def _collect_snapshots(
+    provider: str, sources: list[str] | None, projects: list[str] | None
+) -> list[Snapshot]:
+    """Collect every selected provider as one complete snapshot each."""
+    plans, _ = cli._plan_collection(provider, sources, projects, mode="never")
+    snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
+    assert len(snapshots) == len(plans)
+    return snapshots
 
 
 def test_override_matrix_covers_the_registry() -> None:
@@ -363,7 +374,7 @@ def test_cursor_pairs_metadata_and_transcripts_from_split_homes(
     _transcript(data)
     monkeypatch.setenv("CURSOR_CONFIG_DIR", str(config))
     monkeypatch.setenv("CURSOR_DATA_DIR", str(data))
-    (snapshot,) = cli._collect_snapshots("cursor", None, None)
+    (snapshot,) = _collect_snapshots("cursor", None, None)
     (conversation,) = snapshot.conversations
     assert conversation["id"] == f"cursor:{SESSION_ID}"
     assert conversation["iterations"] == 2
@@ -387,7 +398,7 @@ def test_claude_counts_an_xdg_directory_alias_once(
     spec = resolve_adapter_spec("claude")
     assert spec is not None
     assert detect_local_sources(spec).paths == (alias,)
-    (snapshot,) = cli._collect_snapshots("claude", None, None)
+    (snapshot,) = _collect_snapshots("claude", None, None)
     assert len(snapshot.conversations) == 1
     assert snapshot.duplicate_conversations == 0
 
@@ -433,7 +444,7 @@ def test_direct_session_stores_ignore_nested_legacy_layout(
     spec = resolve_adapter_spec(provider)
     assert spec is not None
     assert diagnose_provider(spec).status == "compatible"
-    (snapshot,) = cli._collect_snapshots(provider, None, None)
+    (snapshot,) = _collect_snapshots(provider, None, None)
     assert [row["id"] for row in snapshot.conversations] == [expected_id]
     assert CANARY not in json.dumps(snapshot.to_dict())
     database = local_home / "usage.sqlite"
@@ -453,9 +464,7 @@ def test_direct_session_stores_ignore_nested_legacy_layout(
         assert db.execute("SELECT id FROM conversations").fetchall() == [(expected_id,)]
 
     if nested_has_sessions:
-        (explicit,) = cli._collect_snapshots(
-            provider, [f"local-machine={source}"], None
-        )
+        (explicit,) = _collect_snapshots(provider, [f"local-machine={source}"], None)
         assert [row["id"] for row in explicit.conversations] == [
             f"{provider}:nested-id"
         ]

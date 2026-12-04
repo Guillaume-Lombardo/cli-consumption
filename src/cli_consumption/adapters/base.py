@@ -14,11 +14,14 @@ class CollectionBatch:
 
     ``authoritative_subagent_scopes`` overrides which provider/source-machine graphs
     the snapshot may replace. Child-owned relationships never replace a graph, so
-    their batches pass an empty set.
+    their batches pass an empty set. ``oversized_groups`` counts indivisible candidate
+    groups that batched collection skipped because one of their files exceeded a
+    per-file size limit; the snapshot then contains none of their records.
     """
 
     snapshot: Snapshot
     authoritative_subagent_scopes: frozenset[tuple[str, str]] | None = None
+    oversized_groups: int = 0
 
 
 class UnsupportedProviderFormat(ValueError):

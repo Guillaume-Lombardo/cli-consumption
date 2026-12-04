@@ -417,6 +417,7 @@ def test_quick_collects_detected_providers_then_reports_daily(
         "ingestions": [
             {
                 "batch_duplicates": 0,
+                "oversized": 0,
                 "batched": False,
                 "batches": 1,
                 "malformed": 0,
@@ -731,6 +732,7 @@ def test_quick_switches_to_bounded_batches_on_aggregate_overrun(
         "ingestions": [
             {
                 "batch_duplicates": 0,
+                "oversized": 0,
                 "batched": True,
                 "batches": 2,
                 "malformed": 0,
@@ -741,6 +743,7 @@ def test_quick_switches_to_bounded_batches_on_aggregate_overrun(
             },
             {
                 "batch_duplicates": 0,
+                "oversized": 0,
                 "batched": False,
                 "batches": 1,
                 "malformed": 0,

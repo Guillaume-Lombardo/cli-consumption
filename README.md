@@ -106,8 +106,10 @@ uv run cli-consumption collect --provider codex --database usage.sqlite
 
 When a Claude Code, Codex, Copilot, Amp, Continue, Gemini, Pi, or Qwen store exceeds aggregate
 collection limits, the command automatically writes bounded, restart-safe batches to
-the same database; individual file and line safety limits remain enforced. Pass
-`--no-incremental` to fail instead, or `--incremental` to force batches.
+the same database; `sync` and `snapshot create` batch the same way. Individual file
+and line safety limits remain enforced: in batches, only the conversation holding an
+oversized file is skipped and counted. Pass `--no-incremental` to fail instead, or
+`--incremental` to force batches.
 
 When collecting into a local SQLite file, unchanged eligible transcripts reuse
 normalized metadata from the file cache. Use `collect --full` to force parsing.

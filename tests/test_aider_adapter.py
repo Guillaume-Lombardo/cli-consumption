@@ -171,7 +171,7 @@ def test_privacy_canary_is_absent_from_surfaces(
 
     class CapabilitiesResponse(Response):
         def json(self) -> dict[str, int | str]:
-            return {"snapshot_schema_min": 1, "snapshot_schema_max": 4}
+            return {"snapshot_schema_min": 1, "snapshot_schema_max": 5}
 
     class Client:
         def __init__(self, **_kwargs: Any) -> None:
@@ -189,8 +189,8 @@ def test_privacy_canary_is_absent_from_surfaces(
 
     monkeypatch.setattr("cli_consumption.sync.httpx.Client", Client)
     send_snapshot(snapshot, "https://collector.test")
-    assert CANARY not in json.dumps(observed["json"])
-    assert USER_ID not in json.dumps(observed["json"])
+    assert CANARY not in observed["content"].decode()
+    assert USER_ID not in observed["content"].decode()
 
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:

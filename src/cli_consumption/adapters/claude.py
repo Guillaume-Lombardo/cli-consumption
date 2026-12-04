@@ -16,6 +16,7 @@ from cli_consumption.adapters._incremental import (
     MAX_INCREMENTAL_LISTING,
     bounded_sorted_paths,
     charge_candidates,
+    is_per_file_limit,
     iter_collection_batches,
 )
 from cli_consumption.adapters._shared import (
@@ -616,6 +617,12 @@ def _transcript_groups(
             except ProviderFileTypeError:
                 # The batch still processes this isolated candidate so a refusal is
                 # counted and the type is checked again at the actual read.
+                key, parent = None, None
+            except ProviderDataLimitError as error:
+                if not is_per_file_limit(error):
+                    raise
+                # Its batch hits the same per-file limit, isolates this candidate,
+                # and skips and counts it as oversized.
                 key, parent = None, None
             if key is not None and parent is not None:
                 roots[find(key)] = find(parent)

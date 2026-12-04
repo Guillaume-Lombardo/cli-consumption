@@ -13,6 +13,8 @@ import httpx
 from cli_consumption.models import CURRENT_SNAPSHOT_SCHEMA, Snapshot
 
 MAX_UPLOAD_ATTEMPTS = 3
+# Matches the collector's own request bound when it does not advertise one.
+DEFAULT_MAX_REQUEST_BYTES = 32 * 1024 * 1024
 RETRY_BACKOFF_SECONDS = (0.25, 0.5)
 RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
 
@@ -38,6 +40,7 @@ class SyncClient:
         self._sleep = sleep
         self._capabilities_checked = False
         self._supports_idempotency = False
+        self._max_request_bytes = DEFAULT_MAX_REQUEST_BYTES
 
     def __enter__(self) -> SyncClient:
         return self
@@ -48,6 +51,12 @@ class SyncClient:
     def close(self) -> None:
         if self._owns_client:
             self._client.close()
+
+    @property
+    def max_request_bytes(self) -> int:
+        """Return the negotiated upper bound for one snapshot request body."""
+        self._negotiate_capabilities()
+        return self._max_request_bytes
 
     def require_idempotent_uploads(self) -> None:
         """Fail before upload when replay receipts are unavailable."""
@@ -66,14 +75,20 @@ class SyncClient:
         idempotency_key = _canonical_idempotency_key(
             str(uuid.uuid4()) if idempotency_key is None else idempotency_key
         )
-        headers = {**self._headers, "Idempotency-Key": idempotency_key}
+        headers = {
+            **self._headers,
+            "Content-Type": "application/json",
+            "Idempotency-Key": idempotency_key,
+        }
+        # ``split_partial_snapshot`` bounds this exact normalized payload.
+        body = _encode(payload_to_send)
         attempts = MAX_UPLOAD_ATTEMPTS if self._supports_idempotency else 1
 
         for attempt in range(attempts):
             try:
                 response = self._client.post(
                     self._endpoint + "/api/v1/snapshots",
-                    json=payload_to_send,
+                    content=body,
                     headers=headers,
                 )
             except httpx.TransportError:
@@ -100,7 +115,9 @@ class SyncClient:
             self._capabilities_checked = True
             return
         response.raise_for_status()
-        self._supports_idempotency = _require_compatible_schema(response.json())
+        capabilities = response.json()
+        self._supports_idempotency = _require_compatible_schema(capabilities)
+        self._max_request_bytes = _advertised_request_bytes(capabilities)
         self._capabilities_checked = True
 
 
@@ -136,6 +153,24 @@ def send_snapshot(
         allow_insecure=allow_insecure,
     ) as client:
         return client.send_snapshot(snapshot)
+
+
+def request_size(payload: object) -> int:
+    """Return the size of ``payload`` encoded exactly as a request body."""
+    return len(_encode(payload))
+
+
+def _encode(payload: object) -> bytes:
+    return json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+
+
+def _advertised_request_bytes(payload: object) -> int:
+    value = payload.get("max_request_bytes") if isinstance(payload, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return DEFAULT_MAX_REQUEST_BYTES
 
 
 def _validated_response(payload: object) -> dict[str, int | str]:

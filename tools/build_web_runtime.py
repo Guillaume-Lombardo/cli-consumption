@@ -19,10 +19,10 @@ LICENSE_FALLBACKS = {
     "server-only": ROOT / "node_modules" / "react" / "LICENSE",
 }
 EXTRA_RUNTIME_LICENSES = {
-    "@fontsource-variable/inter": ROOT
+    "@fontsource-variable/martian-mono": ROOT
     / "node_modules"
     / "@fontsource-variable"
-    / "inter"
+    / "martian-mono"
     / "LICENSE"
 }
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)

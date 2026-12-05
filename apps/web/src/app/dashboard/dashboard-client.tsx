@@ -12,20 +12,35 @@ import {
   dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
 import {
+  COMPARISON_TITLE,
+  comparableWindow,
   costBasis,
   costHelp,
   formatConversationCost,
-  formatCostSummary,
   formatDuration,
   formatPercent,
+  formatBounds,
+  formatPeriod,
+  formatTimestamp,
+  plottedSpan,
+  formatTokenCount,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
+  CompletionGauge,
   Bars,
+  ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
+  HeadlineMetrics,
   Metric,
+  PressureGauge,
+  ScrollRegion,
   Section,
+  ThemeGlyph,
+  tokenTrend,
+  TokenCount,
+  tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
 import {
@@ -100,14 +115,6 @@ function messageFor(error: unknown): string {
   return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.reporting_unavailable;
 }
 
-function short(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  return Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
-}
-
 function number(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   return Intl.NumberFormat("en").format(value);
@@ -136,6 +143,93 @@ function groupSum<T>(
     grouped.set(key, (grouped.get(key) ?? 0) + value(row));
   }
   return [...grouped].sort((left, right) => right[1] - left[1]);
+}
+
+const DAY_MS = 86_400_000;
+const THEME_STORAGE_KEY = "cli-consumption-theme";
+
+type Theme = "dark" | "light";
+const LIGHT_SCHEME = "(prefers-color-scheme: light)";
+
+/** The explicitly stored theme choice, if any. */
+function storedTheme(): Theme | null {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light") return stored;
+  } catch {
+    // Unavailable storage falls back to the system preference.
+  }
+  return null;
+}
+
+/** The system preference right now. */
+function systemTheme(): Theme {
+  return window.matchMedia?.(LIGHT_SCHEME).matches ? "light" : "dark";
+}
+
+/** The equally long window just before a bounded query window, or null. */
+function previousWindow(query: DashboardQueryV1): DashboardQueryV1 | null {
+  const since = query.window.since ? Date.parse(query.window.since) : Number.NaN;
+  const until = query.window.until ? Date.parse(query.window.until) : Number.NaN;
+  if (!Number.isFinite(since) || !Number.isFinite(until) || until <= since) return null;
+  return {
+    ...query,
+    window: {
+      since: new Date(since - (until - since)).toISOString(),
+      until: new Date(since).toISOString(),
+    },
+  };
+}
+
+/** Inclusive display bounds of an exclusive-end query window. */
+function windowBounds(window: DashboardQueryV1["window"] | null | undefined) {
+  const since = window?.since ? new Date(window.since) : null;
+  const until = window?.until ? new Date(Date.parse(window.until) - 1) : null;
+  return {
+    since: since && !Number.isNaN(since.getTime()) ? since : null,
+    until: until && !Number.isNaN(until.getTime()) ? until : null,
+  };
+}
+
+/** Whether a response describes exactly the window that was requested. */
+function sameWindow(
+  answered: DashboardQueryV1["window"] | null | undefined,
+  requested: DashboardQueryV1["window"],
+) {
+  const instant = (value: string | null | undefined) =>
+    value ? Date.parse(value) : null;
+  if (!answered || typeof answered !== "object") return false;
+  const since = instant(answered.since);
+  const until = instant(answered.until);
+  return (
+    since === instant(requested.since) &&
+    until === instant(requested.until) &&
+    !Number.isNaN(since) &&
+    !Number.isNaN(until)
+  );
+}
+
+/** One loaded selection: the request and its validated response travel together. */
+interface LoadedSelection {
+  data: DashboardDatasetResponse;
+  query: DashboardQueryV1;
+  /** The load that produced it: a comparison only pairs with its own load. */
+  request: number;
+  slice: DashboardSlice;
+}
+
+/** Select the rendered slice exactly as the dashboard does for its main dataset. */
+function selectRenderedSlice(data: DashboardDatasetResponse, model: string) {
+  const calculations = createDashboardCalculations(data);
+  // The collector selects whole conversations; the model filter also narrows
+  // their calls, as `report` does, so tokens and costs count only that model.
+  return calculations.selectSlice({
+    machine: "",
+    model,
+    project: "",
+    provider: "",
+    range: calculations.rangeFor("all"),
+  });
 }
 
 function Filters({
@@ -206,24 +300,26 @@ function Filters({
           </label>
         </div>
       ) : null}
-      <p className="filter-note">
-        Operational labels stay out of the URL and are sent only in POST bodies.
-      </p>
     </section>
   );
 }
 
 function MetricsView({
+  comparing = false,
   data,
   editing,
   layout,
   onWidgetChange,
   onWidgetRemove,
+  previous,
   query,
   slice,
 }: {
+  /** The previous period is still being fetched for this selection. */
+  comparing?: boolean;
   data: DashboardDatasetResponse;
   editing: boolean;
+  previous: { data: DashboardDatasetResponse; slice: DashboardSlice } | null;
   layout: DashboardLayoutV1;
   onWidgetChange: (
     id: string,
@@ -239,12 +335,74 @@ function MetricsView({
   const closed = slice.turns.filter(
     (turn) => turn.status === "completed" || turn.status === "aborted",
   );
-  const catalog = useMemo(
-    () => calculations.chartCatalog(slice, calculations.rangeFor("all")),
-    [calculations, slice],
+  // The rendered selection: its request and response were loaded together.
+  const bounds = windowBounds(query.window);
+  // Charts observe the window the collector applied, so no day after its end is drawn.
+  const scope = useMemo(
+    () => windowBounds(data.window ?? query.window),
+    [data.window, query.window],
   );
+  const catalog = useMemo(() => {
+    const all = calculations.rangeFor("all");
+    const end = scope.until ?? all?.end;
+    return calculations.chartCatalog(
+      slice,
+      end ? { start: scope.since, end, previous: null } : all,
+    );
+  }, [scope, calculations, slice]);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
+  const trend = tokenTrend(catalog, !scope.since);
+  // The total covers the whole period; only the chart is bounded (52 UTC weeks),
+  // so the plotted span is named on the chart, never on the total.
+  const trendNote = plottedSpan(trend, scope.since);
+  // One bound alone is named as such; "All history" means no bound at all.
+  const periodLabel = formatBounds(bounds.since, bounds.until);
+  const previousBounds = previous ? windowBounds(previous.data.window) : null;
+  // The rule shared with the offline file: the previous period must hold
+  // conversations. The collector's coverage is open, so no other bound applies.
+  const previousPeriod =
+    previousBounds?.since && previousBounds.until
+      ? comparableWindow(
+          { end: previousBounds.until, start: previousBounds.since },
+          { conversations: previous?.slice.conversations.length ?? 0 },
+        )
+      : null;
+  const hasBaseline = previousPeriod !== null;
+  const previousValues = useMemo(() => {
+    if (!previous || !hasBaseline) return null;
+    const previousCalculations = createDashboardCalculations(previous.data);
+    const previousMetrics = previousCalculations.metrics({
+      ...previous.slice,
+      calls: previousCalculations.semanticTokenCalls(previous.slice),
+    });
+    return {
+      activeDays: previousMetrics.activeDays,
+      closedTurns: previousMetrics.completed + previousMetrics.aborted,
+      conversations: previous.slice.conversations.length,
+      cost: previousCalculations.costSummary(previous.slice.calls),
+      tokens: previousMetrics.tokens,
+    };
+  }, [previous, hasBaseline]);
+  const comparison =
+    previousValues && previousPeriod && bounds.since && bounds.until
+      ? {
+          label: `vs prior ${Math.round(
+            (bounds.until.getTime() + 1 - bounds.since.getTime()) / DAY_MS,
+          )} d`,
+          span: formatPeriod(previousPeriod.start, previousPeriod.end),
+          title: COMPARISON_TITLE,
+        }
+      : null;
+  // While the previous period loads, its span is already known from the query. The
+  // room stays for this selection when the comparison comes back empty or fails,
+  // so nothing below moves once it is settled.
+  const pendingWindow = comparing || comparison === null ? previousWindow(query) : null;
+  const pendingBounds = pendingWindow ? windowBounds(pendingWindow.window) : null;
+  const pendingComparison =
+    pendingBounds?.since && pendingBounds.until
+      ? formatPeriod(pendingBounds.since, pendingBounds.until)
+      : null;
   const outcomes = groupCount(slice.turns, (turn) => turn.status);
   const workKinds = groupSum(
     slice.work,
@@ -271,58 +429,60 @@ function MetricsView({
 
   const widgets: Record<DashboardWidgetType, ReactNode> = {
     "headline-metrics": (
-      <section className="metric-grid" aria-label="Headline metrics">
-        <Metric
-          label="Closed turns"
-          value={number(metrics.completed + metrics.aborted)}
-        />
-        <Metric label="Active days" value={number(metrics.activeDays)} />
-        <Metric label="Conversations" value={number(slice.conversations.length)} />
-        <Metric
-          label="Total tokens"
-          value={number(metrics.tokens)}
-          help="Provider counters; not billing data."
-        />
-        <Metric
-          label="Median additive tokens / turn"
-          value={short(metrics.tokensPerTurn)}
-        />
-        <Metric label="Median TTFT" value={formatDuration(metrics.ttftP50)} />
-        <Metric label="Median duration" value={formatDuration(metrics.durationP50)} />
-        <Metric label="Active time" value={formatDuration(metrics.activeMs)} />
-        <Metric label="Daily token peak" value={short(catalog.dailyPeakTokens)} />
-        <Metric label="Turn rate" value={`${metrics.throughput.toFixed(1)}/h`} />
-        <Metric
-          label="Context pressure p95"
-          value={formatPercent(metrics.pressureP95)}
-        />
-        <Metric label="Model calls" value={number(slice.calls.length)} />
-        <Metric
-          label="Est. cost"
-          value={formatCostSummary(cost, currency)}
-          help={costHelp(cost)}
-        />
-      </section>
+      <HeadlineMetrics
+        comparison={comparison}
+        currency={currency}
+        period={periodLabel}
+        previous={previousValues}
+        pendingComparison={pendingComparison}
+        tokensHelp="Provider counters · not billing data"
+        tokensPerTurnTitle="Median of additive token counters per closed turn"
+        trend={trend}
+        trendNote={trendNote}
+        values={{
+          activeDays: metrics.activeDays,
+          activeMs: metrics.activeMs,
+          closedTurns: metrics.completed + metrics.aborted,
+          conversations: slice.conversations.length,
+          cost,
+          dailyPeakTokens: catalog.dailyPeakTokens,
+          durationP50: metrics.durationP50,
+          modelCalls: slice.calls.length,
+          pressureP95: metrics.pressureP95,
+          throughput: metrics.throughput,
+          tokens: metrics.tokens,
+          tokensPerTurn: metrics.tokensPerTurn,
+          ttftP50: metrics.ttftP50,
+        }}
+      />
     ),
     activity: (
-      <Section title="Activity" note="52 UTC weeks · missing days are not zero">
-        <ActivityCatalog catalog={catalog} currency={currency} />
+      <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
+        <ActivityCatalog
+          catalog={catalog}
+          currency={currency}
+          trimLeadingDays={!scope.since}
+        />
         <CostBreakdown
+          basis={costBasis(data.meta.pricing)}
           currency={currency}
           dimensions={["provider", "project", "model"]}
           rowsFor={(dimension) => calculations.costBreakdown(slice, dimension)}
         />
-        <p className="filter-note">{costBasis(data.meta.pricing)}</p>
       </Section>
     ),
     tools: (
-      <Section title="Tools" note="names only">
+      <Section title="Tools" note="calls · names only">
         <Bars rows={catalog.rankings.tools} />
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens · estimated cost">
-        <Bars rows={catalog.rankings.models} value={short} />
+      <Section title="Models" note="tokens · est. cost">
+        <Bars
+          rows={catalog.rankings.models}
+          value={formatTokenCount}
+          exact={tokensExact}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["model"]}
@@ -331,7 +491,7 @@ function MetricsView({
       </Section>
     ),
     "turn-performance": (
-      <Section title="Turn performance" note="p50 / p75 / p95">
+      <Section title="Turn performance" note="p50 / p95">
         <div className="mini-grid">
           <Metric label="Duration p50" value={formatDuration(metrics.durationP50)} />
           <Metric label="Duration p95" value={formatDuration(metrics.durationP95)} />
@@ -341,7 +501,7 @@ function MetricsView({
       </Section>
     ),
     "workflow-complexity": (
-      <Section title="Workflow complexity" note="content-free metadata">
+      <Section title="Workflow complexity">
         <div className="mini-grid">
           <Metric
             label="Turns using tools"
@@ -372,34 +532,30 @@ function MetricsView({
       </Section>
     ),
     "turn-outcomes": (
-      <Section title="Turn outcomes" note="technical status, not task quality">
-        <Bars rows={outcomes} />
+      <Section title="Turn outcomes" note="technical status · not quality">
+        <CompletionGauge rows={outcomes} />
       </Section>
     ),
     "context-pressure": (
       <Section title="Context pressure" note="input / context window">
+        <PressureGauge
+          median={calculations.percentile(contextPressures, 0.5)}
+          p95={calculations.percentile(contextPressures, 0.95)}
+        />
         <div className="mini-grid">
-          <Metric
-            label="Median pressure"
-            value={formatPercent(calculations.percentile(contextPressures, 0.5))}
-          />
-          <Metric
-            label="Pressure p95"
-            value={formatPercent(calculations.percentile(contextPressures, 0.95))}
-          />
           <Metric label="Context samples" value={number(slice.contexts.length)} />
           <Metric label="Turn configurations" value={number(slice.settings.length)} />
         </div>
       </Section>
     ),
     "technical-work-items": (
-      <Section title="Technical work items" note="content-free intervals">
+      <Section title="Technical work items" note="time by kind">
         <Bars rows={workKinds} value={formatDuration} />
       </Section>
     ),
     cohorts: <Cohorts calculations={calculations} slice={slice} />,
     "data-quality": (
-      <Section title="Data quality" note="coverage and ingestion health">
+      <Section title="Data quality" note="coverage · ingestion">
         <div className="mini-grid">
           <Metric
             label="Turn duration coverage"
@@ -419,7 +575,7 @@ function MetricsView({
       </Section>
     ),
     "usage-insights": (
-      <Section title="Usage insights" note="estimates from content-free metadata">
+      <Section title="Usage insights">
         <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
@@ -467,12 +623,7 @@ function Cohorts({
         </select>
       </label>
       {rows.length ? (
-        <section
-          className="table-scroll"
-          aria-label="Scrollable cohort comparison"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion label="Scrollable cohort comparison">
           <table>
             <caption className="sr-only">Cohort metric comparison</caption>
             <thead>
@@ -490,13 +641,15 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{short(row.tokensP50)}</td>
+                  <td>
+                    <TokenCount value={row.tokensP50} />
+                  </td>
                   <td>{formatPercent(row.abortRate)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
       ) : (
         <p className="empty">No cohort has enough data for this selection.</p>
       )}
@@ -514,14 +667,24 @@ function ConversationExplorer({
   const [page, setPage] = useState<ConversationPage | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const detailRequest = useRef(0);
+  const pageRequest = useRef(0);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  // While a page loads, its rows are about to change: Inspect waits for them.
+  const [pageLoading, setPageLoading] = useState(false);
 
   const loadPage = useCallback(
     async (nextCursor: string | null) => {
+      const request = ++pageRequest.current;
       setPending(true);
+      setPageLoading(true);
       setError("");
+      // A new page drops the detail and any detail request still in flight.
+      detailRequest.current += 1;
       setDetail(null);
+      setSelected(null);
       try {
         const result = await postReporting<ConversationPage>("conversations", {
           cursor: nextCursor,
@@ -530,9 +693,11 @@ function ConversationExplorer({
           query,
           sort: "startedAt",
         });
+        if (request !== pageRequest.current) return;
         setPage(result);
         setCursor(nextCursor);
       } catch (caught) {
+        if (request !== pageRequest.current) return;
         if (caught instanceof Error && caught.message === "session_expired") {
           window.location.assign("/login?reason=session");
           return;
@@ -541,7 +706,10 @@ function ConversationExplorer({
         if (caught instanceof Error && caught.message === "pagination_expired")
           setCursor(null);
       } finally {
-        setPending(false);
+        if (request === pageRequest.current) {
+          setPending(false);
+          setPageLoading(false);
+        }
       }
     },
     [query],
@@ -552,23 +720,27 @@ function ConversationExplorer({
   }, [loadPage]);
 
   async function showDetail(conversation: ConversationSummary) {
+    const request = ++detailRequest.current;
     setPending(true);
     setError("");
     try {
-      setDetail(
-        await postReporting<ConversationDetail>("conversation", {
-          conversationRef: conversation.conversationRef,
-          query,
-        }),
-      );
+      const loaded = await postReporting<ConversationDetail>("conversation", {
+        conversationRef: conversation.conversationRef,
+        query,
+      });
+      // Only the latest click wins; the marked row and the detail change together.
+      if (request !== detailRequest.current) return;
+      setSelected(conversation.conversationRef);
+      setDetail(loaded);
     } catch (caught) {
+      if (request !== detailRequest.current) return;
       if (caught instanceof Error && caught.message === "session_expired") {
         window.location.assign("/login?reason=session");
         return;
       }
       setError(messageFor(caught));
     } finally {
-      setPending(false);
+      if (request === detailRequest.current) setPending(false);
     }
   }
 
@@ -576,7 +748,7 @@ function ConversationExplorer({
     <section className="panel explorer" aria-busy={pending}>
       <div className="panel-head">
         <h2>Conversation explorer</h2>
-        <span>bounded pages · opaque references</span>
+        <span>25 per page</span>
       </div>
       {error ? (
         <p className="callout error" role="alert">
@@ -585,11 +757,9 @@ function ConversationExplorer({
       ) : null}
       {page?.items.length ? (
         <>
-          <section
-            className="table-scroll conversation-table"
-            aria-label="Scrollable conversation page"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-            tabIndex={0}
+          <ScrollRegion
+            className="conversation-table"
+            label="Scrollable conversation page"
           >
             <table>
               <caption className="sr-only">Conversation page</caption>
@@ -600,9 +770,9 @@ function ConversationExplorer({
                   <th>Machine</th>
                   <th>Project</th>
                   <th>Models</th>
-                  <th>Turns</th>
-                  <th>Tokens</th>
-                  <th>Est. cost</th>
+                  <th className="num">Turns</th>
+                  <th className="num">Tokens</th>
+                  <th className="num">Est. cost</th>
                   <th>
                     <span className="sr-only">Action</span>
                   </th>
@@ -610,22 +780,28 @@ function ConversationExplorer({
               </thead>
               <tbody>
                 {page.items.map((conversation) => (
-                  <tr key={conversation.conversationRef}>
-                    <td>
-                      {conversation.startedAt
-                        ? new Date(conversation.startedAt).toLocaleString()
-                        : "Unknown"}
-                    </td>
+                  <tr
+                    aria-current={
+                      selected === conversation.conversationRef ? "true" : undefined
+                    }
+                    key={conversation.conversationRef}
+                  >
+                    <td>{started(conversation.startedAt)}</td>
                     <td>{conversation.provider}</td>
                     <td>{conversation.machine}</td>
                     <td>{conversation.project}</td>
                     <td>{conversation.models.join(", ") || "Unknown"}</td>
-                    <td>{number(conversation.turns)}</td>
-                    <td>{short(conversation.total_tokens)}</td>
-                    <td>{formatConversationCost(conversation, currency)}</td>
+                    <td className="num">{number(conversation.turns)}</td>
+                    <td className="num">
+                      <TokenCount value={conversation.total_tokens} />
+                    </td>
+                    <td className="num">
+                      {formatConversationCost(conversation, currency)}
+                    </td>
                     <td>
                       <button
                         className="secondary"
+                        disabled={pageLoading}
                         type="button"
                         onClick={() => void showDetail(conversation)}
                       >
@@ -636,41 +812,28 @@ function ConversationExplorer({
                 ))}
               </tbody>
             </table>
-          </section>
-          <div className="conversation-cards">
-            {page.items.map((conversation) => (
-              <article className="conversation-card" key={conversation.conversationRef}>
-                <div>
-                  <strong>{conversation.project}</strong>
-                  <span>
-                    {conversation.provider} · {conversation.machine}
-                  </span>
-                  <span>{conversation.models.join(", ") || "Unknown model"}</span>
-                </div>
-                <dl>
-                  <div>
-                    <dt>Turns</dt>
-                    <dd>{number(conversation.turns)}</dd>
-                  </div>
-                  <div>
-                    <dt>Tokens</dt>
-                    <dd>{short(conversation.total_tokens)}</dd>
-                  </div>
-                  <div>
-                    <dt>Est. cost</dt>
-                    <dd>{formatConversationCost(conversation, currency)}</dd>
-                  </div>
-                </dl>
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() => void showDetail(conversation)}
-                >
-                  Inspect
-                </button>
-              </article>
-            ))}
-          </div>
+          </ScrollRegion>
+          <ConversationCards
+            disabled={pageLoading}
+            items={page.items.map((conversation) => ({
+              cost: formatConversationCost(conversation, currency),
+              id: conversation.conversationRef,
+              machine: conversation.machine,
+              models: conversation.models.join(", ") || "Unknown model",
+              project: conversation.project,
+              provider: conversation.provider,
+              selected: selected === conversation.conversationRef,
+              started: started(conversation.startedAt),
+              tokens: conversation.total_tokens,
+              turns: number(conversation.turns),
+            }))}
+            onInspect={(id) => {
+              const conversation = page.items.find(
+                (item) => item.conversationRef === id,
+              );
+              if (conversation) void showDetail(conversation);
+            }}
+          />
         </>
       ) : pending ? (
         <p className="empty">Loading conversations…</p>
@@ -703,6 +866,10 @@ function ConversationExplorer({
   );
 }
 
+function started(value: string | null | undefined) {
+  return value ? <time dateTime={value}>{formatTimestamp(value)}</time> : "Unknown";
+}
+
 function ConversationDetailView({
   currency,
   detail,
@@ -725,7 +892,7 @@ function ConversationDetailView({
         <Metric label="Turns" value={number(detail.turns.length)} />
         <Metric label="Model calls" value={number(detail.modelCalls.length)} />
         <Metric label="Tool calls" value={number(detail.toolCalls.length)} />
-        <Metric label="Context p95" value={formatPercent(p95)} />
+        <Metric label="Context p95" value={p95 === null ? "n/a" : formatPercent(p95)} />
         <Metric
           label="Est. cost"
           value={formatConversationCost(detail.conversation, currency)}
@@ -742,10 +909,23 @@ export function DashboardClient() {
   const [range, setRange] = useState<RangeChoice>("30");
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [data, setData] = useState<DashboardDatasetResponse | null>(null);
+  // The last successful selection. It is shown only while it still answers the
+  // selected query, so the figures, the explorer and the export never mix two.
+  const [loaded, setLoaded] = useState<LoadedSelection | null>(null);
+  const [previous, setPrevious] = useState<LoadedSelection | null>(null);
+  // The load whose comparison has answered, failed or been refused: until then a
+  // bounded period keeps room for its change lines.
+  const [compared, setCompared] = useState(0);
+  const loadRequest = useRef(0);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  // Undefined until the stored choice is read on mount; null when there is none.
+  // Only an explicit choice sets data-theme; without one the stylesheet and this
+  // state follow the system preference as it changes.
+  const [themeChoice, setThemeChoice] = useState<Theme | null | undefined>(undefined);
+  const [systemScheme, setSystemScheme] = useState<Theme | null>(null);
+  const theme = themeChoice ?? systemScheme;
   const [exportProfile, setExportProfile] = useState<"detailed" | "share-safe">(
     "detailed",
   );
@@ -754,7 +934,6 @@ export function DashboardClient() {
   const [exportSnapshot, setExportSnapshot] = useState<DashboardExportRequestV1 | null>(
     null,
   );
-  const [renderedQuery, setRenderedQuery] = useState<DashboardQueryV1 | null>(null);
   const [layoutError, setLayoutError] = useState("");
   const [layoutLoading, setLayoutLoading] = useState(true);
   const [layoutNotice, setLayoutNotice] = useState("");
@@ -785,8 +964,12 @@ export function DashboardClient() {
     if (requested === "custom") {
       setCustom({ from: parameters.get("from") ?? "", to: parameters.get("to") ?? "" });
     }
-    const storedTheme = window.localStorage.getItem("cli-consumption-theme");
-    if (storedTheme === "light") setTheme("light");
+    setThemeChoice(storedTheme());
+    setSystemScheme(systemTheme());
+    const media = window.matchMedia?.(LIGHT_SCHEME);
+    const follow = () => setSystemScheme(systemTheme());
+    media?.addEventListener?.("change", follow);
+    return () => media?.removeEventListener?.("change", follow);
   }, []);
 
   useEffect(() => {
@@ -919,9 +1102,23 @@ export function DashboardClient() {
   }
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem("cli-consumption-theme", theme);
-  }, [theme]);
+    // Before the stored choice is read, keep what the root script applied before
+    // paint: clearing it here would flash the system theme.
+    if (themeChoice === undefined) return;
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
+    else delete document.documentElement.dataset.theme;
+  }, [themeChoice]);
+
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setThemeChoice(next);
+    try {
+      // Only an explicit choice is stored; otherwise the system preference applies.
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Storage can be unavailable (private mode); the choice lasts for this page.
+    }
+  }
 
   useEffect(() => {
     const parameters = new URLSearchParams();
@@ -939,13 +1136,54 @@ export function DashboardClient() {
   );
 
   useEffect(() => {
+    // A retry reruns the same query.
+    void attempt;
+    loadRequest.current += 1;
+    const request = loadRequest.current;
     const controller = new AbortController();
+    const model = query.filters.models[0] ?? "";
     setLoading(true);
     setError("");
+    const prior = previousWindow(query);
+    // The equally long previous window only feeds the headline deltas. It is
+    // requested once the current selection has loaded, on the same signal, so it
+    // never takes a collector reporting slot the selection needs; it is published
+    // only once its response is validated against the request that asked for it:
+    // a failed, mismatched or malformed comparison hides the deltas, never the
+    // dashboard.
+    const compare = () => {
+      if (!prior) return;
+      void postReporting<DashboardDatasetResponse>(
+        "dashboard",
+        prior,
+        controller.signal,
+      )
+        .then((previousPayload) => {
+          if (controller.signal.aborted) return;
+          if (!sameWindow(previousPayload?.window, prior.window)) return;
+          setPrevious({
+            data: previousPayload,
+            query,
+            request,
+            slice: selectRenderedSlice(previousPayload, model),
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!controller.signal.aborted) setCompared(request);
+        });
+    };
     void postReporting<DashboardDatasetResponse>("dashboard", query, controller.signal)
       .then((payload) => {
-        setData(payload);
-        setRenderedQuery(structuredClone(query));
+        // A response that resolved just before a new query must not replace it.
+        if (controller.signal.aborted) return;
+        setLoaded({
+          data: payload,
+          query,
+          request,
+          slice: selectRenderedSlice(payload, model),
+        });
+        compare();
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
@@ -959,21 +1197,17 @@ export function DashboardClient() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [query]);
+  }, [attempt, query]);
 
-  const slice = useMemo(() => {
-    if (!data) return null;
-    const calculations = createDashboardCalculations(data);
-    // The collector selects whole conversations; the model filter also narrows
-    // their calls, as `report` does, so tokens and costs count only that model.
-    return calculations.selectSlice({
-      machine: "",
-      model: renderedQuery?.filters.models[0] ?? "",
-      project: "",
-      provider: "",
-      range: calculations.rangeFor("all"),
-    });
-  }, [data, renderedQuery]);
+  // After a failure the last selection is not shown under filters it no longer
+  // matches: the error says so and offers a retry instead.
+  const current = loaded?.query === query ? loaded : null;
+  // A comparison answered for a failed attempt never pairs with a later retry.
+  const comparison = current && previous?.request === current.request ? previous : null;
+  const comparing =
+    current !== null &&
+    previousWindow(current.query) !== null &&
+    compared !== current.request;
 
   function setFilter(dimension: FilterDimension, value: string) {
     setFilters((current) => ({ ...current, [dimension]: value ? [value] : [] }));
@@ -993,12 +1227,12 @@ export function DashboardClient() {
   }
 
   function prepareOfflineExport() {
-    if (!renderedQuery || !layoutEtag || loading) return;
+    if (!current || !layoutEtag || loading) return;
     setExportError("");
     setExportSnapshot({
       layout: structuredClone(editingLayout ? layoutHistory.present : layoutBaseline),
-      query: { ...structuredClone(renderedQuery), profile: exportProfile },
-      theme,
+      query: { ...structuredClone(current.query), profile: exportProfile },
+      theme: theme ?? "dark",
       version: 1,
     });
   }
@@ -1059,31 +1293,27 @@ export function DashboardClient() {
         <div className="hero-intro">
           <h1>CLI Consumption</h1>
           <div className="hero-copy">
-            <p className="eyebrow">Local-first AI CLI observability</p>
-            <p>
-              Activity, responsiveness, token composition, and workflows — never
-              prompts, responses, or tool arguments.
-            </p>
+            <p className="eyebrow">Local collector · metadata only</p>
           </div>
         </div>
         <div className="hero-actions">
           {!editingLayout ? (
             <button
               aria-busy={layoutLoading}
+              aria-label="Edit dashboard"
               className="secondary"
               disabled={layoutLoading}
               type="button"
               onClick={() => {
                 dispatchLayout({ layout: layoutBaseline, type: "replace" });
                 setEditingLayout(true);
-                setLayoutNotice("Edit mode enabled.");
               }}
             >
-              Edit dashboard
+              Edit<span className="wide-only"> dashboard</span>
             </button>
           ) : null}
           <label className="inline-control">
-            <span>Offline profile</span>
+            <span>Profile</span>
             <select
               aria-label="Offline export profile"
               value={exportProfile}
@@ -1097,19 +1327,31 @@ export function DashboardClient() {
           </label>
           <button
             ref={exportButtonRef}
+            aria-label={exporting ? undefined : "Export offline"}
             className="secondary"
-            disabled={exporting || layoutLoading || loading || !layoutEtag}
+            disabled={exporting || layoutLoading || loading || !layoutEtag || !current}
             type="button"
             onClick={prepareOfflineExport}
           >
-            {exporting ? "Exporting…" : "Export offline"}
+            {exporting ? (
+              "Exporting…"
+            ) : (
+              <>
+                Export<span className="wide-only"> offline</span>
+              </>
+            )}
           </button>
           <button
+            aria-label={theme === "light" ? "Dark theme" : "Light theme"}
             className="secondary"
             type="button"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            onClick={toggleTheme}
           >
-            {theme === "dark" ? "Light theme" : "Dark theme"}
+            <ThemeGlyph to={theme === "light" ? "dark" : "light"} />
+            <span className="theme-word">
+              {theme === "light" ? "Dark" : "Light"}
+              <span className="wide-only"> theme</span>
+            </span>
           </button>
           <button className="secondary" type="button" onClick={() => void signOut()}>
             Sign out
@@ -1279,7 +1521,7 @@ export function DashboardClient() {
       <Filters
         custom={custom}
         filters={filters}
-        options={data?.filters ?? EMPTY_FILTERS}
+        options={loaded?.data.filters ?? EMPTY_FILTERS}
         range={range}
         setCustom={setCustom}
         setFilter={setFilter}
@@ -1287,19 +1529,31 @@ export function DashboardClient() {
       />
       {error ? (
         <section className="callout error" role="alert">
-          <strong>Reporting could not load.</strong>
+          <strong>Reporting could not load this selection.</strong>
           <span>{error}</span>
+          <span className="layout-conflict-actions">
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </span>
         </section>
       ) : null}
       {loading ? (
-        <p className="callout" role="status">
-          Loading the bounded selection…
-        </p>
+        <div className="dashboard-skeleton" role="status">
+          <span className="sr-only">Loading the bounded selection…</span>
+          <div aria-hidden="true" className="skeleton skeleton-band" />
+          <div aria-hidden="true" className="skeleton skeleton-panel" />
+          <div aria-hidden="true" className="skeleton skeleton-panel" />
+        </div>
       ) : null}
-      {!loading && data && slice ? (
-        slice.conversations.length ? (
+      {!loading && current ? (
+        current.slice.conversations.length ? (
           <MetricsView
-            data={data}
+            data={current.data}
             editing={editingLayout}
             layout={editingLayout ? layoutHistory.present : layoutBaseline}
             onWidgetChange={changeWidget}
@@ -1309,8 +1563,10 @@ export function DashboardClient() {
                 "Widget removed from the draft.",
               )
             }
-            query={query}
-            slice={slice}
+            comparing={comparing}
+            previous={comparison}
+            query={current.query}
+            slice={current.slice}
           />
         ) : (
           <section className="empty-state">

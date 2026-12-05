@@ -160,7 +160,7 @@ describe("DashboardLayout v1", () => {
       {
         ...activity,
         id: "activity-2",
-        position: { x: 6, y: 1 },
+        position: { x: 0, y: 2 },
       },
     ];
 
@@ -172,7 +172,7 @@ describe("DashboardLayout v1", () => {
     const retired = {
       config: {},
       id: "PRIVATE_RETIRED_CANARY",
-      position: { x: 6, y: 1 },
+      position: { x: 0, y: 2 },
       size: { height: 1, width: 6 },
       type: "retired-widget",
     };

@@ -228,6 +228,13 @@ npm run build:web
 npm run test:e2e
 ```
 
+`npm run screenshots` renders both dashboards from the synthetic demo in light and dark
+themes, at desktop and phone widths (390 and 320 px), into `.agent-tmp/screens/latest`
+(override with `SCREENSHOT_DIR`) for design review, and records any sideways page
+scroll in `overflow.tsv`. It never reads a local database. `npm run check:contrast`
+prints the WCAG contrast of every colour pair the dashboards paint, in both themes,
+and fails below 4.5:1 for text or 3:1 for control borders and data marks.
+
 Development uses short-lived branches and squash-merged pull requests into protected
 `main`. Read
 [CONTRIBUTING.md](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/CONTRIBUTING.md)

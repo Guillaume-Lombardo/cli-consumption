@@ -116,7 +116,7 @@ def test_widget_instance_identifiers_are_structural_and_bounded() -> None:
         {
             **activity,
             "id": "activity-2",
-            "position": {"x": 6, "y": 1},
+            "position": {"x": 0, "y": 2},
         },
     ]
 
@@ -246,7 +246,7 @@ def test_retired_widget_is_dropped_and_corruption_resets_to_default() -> None:
             {
                 "id": CANARY,
                 "type": "retired-widget",
-                "position": {"x": 6, "y": 1},
+                "position": {"x": 0, "y": 2},
                 "size": {"width": 6, "height": 1},
                 "config": {},
             },

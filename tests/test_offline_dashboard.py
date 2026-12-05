@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.dashboard_layouts import DashboardLayoutV1
 from cli_consumption.models import Snapshot, empty_tokens
+from cli_consumption.reporting import ExportWindow
 from cli_consumption.storage import (
     create_database_engine,
     ingest_snapshot,
@@ -145,12 +147,12 @@ def test_generated_dashboard_opens_and_interacts_without_network(
     license_text = (
         Path(__file__)
         .parents[1]
-        .joinpath("src", "cli_consumption", "INTER_FONT_LICENSE.txt")
+        .joinpath("src", "cli_consumption", "MARTIAN_MONO_FONT_LICENSE.txt")
         .read_text(encoding="utf-8")
         .replace("https://", "")
         .replace("http://", "")
     )
-    assert '<script id="inter-font-license" type="text/plain">' in html
+    assert '<script id="font-license" type="text/plain">' in html
     assert "globalThis.__CLI_CONSUMPTION_THEME__=null" in html
     assert 'http-equiv="Content-Security-Policy"' in html
     assert "connect-src 'none'" in html
@@ -209,9 +211,9 @@ def test_generated_dashboard_opens_and_interacts_without_network(
         assert page.evaluate(
             """async () => {
                 await document.fonts.ready;
-                return document.fonts.check('16px "Inter Variable"') &&
+                return document.fonts.check('16px "Martian Mono Variable"') &&
                     getComputedStyle(document.body).fontFamily.startsWith(
-                        '"Inter Variable"'
+                        '"Martian Mono Variable"'
                     );
             }"""
         )
@@ -254,6 +256,21 @@ def test_generated_dashboard_opens_and_interacts_without_network(
 
         page.locator("#period").select_option("custom")
         assert "visible" in (page.locator("#customDates").get_attribute("class") or "")
+        # One bound alone is named as such; "All history" means no bound at all.
+        period_label = page.locator(".headline-period b")
+        custom_from = page.locator("#customDates input[type=date]").nth(0)
+        custom_to = page.locator("#customDates input[type=date]").nth(1)
+        assert period_label.text_content() == "All history"
+        custom_to.fill("2026-08-20")
+        assert period_label.text_content() == "until 20 Aug 2026"
+        custom_to.fill("")
+        custom_from.fill("2026-08-20")
+        assert period_label.text_content() == "from 20 Aug 2026"
+        # Without an end the period has no length, so nothing is compared.
+        assert page.locator(".metric-delta").count() == 0
+        assert page.locator(".headline-period span[title]").count() == 0
+        custom_from.fill("")
+        assert period_label.text_content() == "All history"
 
         first_theme = page.locator("html").get_attribute("data-theme")
         page.locator("#themeToggle").click()
@@ -270,3 +287,117 @@ def test_generated_dashboard_opens_and_interacts_without_network(
     assert network_requests == []
     assert web_sockets == []
     assert browser_errors == []
+
+
+def test_offline_period_outside_the_export_names_the_dates_entered(
+    tmp_path: Path,
+) -> None:
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    ingest_snapshot(
+        engine,
+        Snapshot(
+            provider="gemini",
+            malformed_records=0,
+            conversations=[
+                {
+                    "id": "gemini:outside-conversation",
+                    "provider": "gemini",
+                    "external_id": "outside-conversation",
+                    "source_machine": "offline-machine",
+                    "project": "offline-project",
+                    "project_source": "none",
+                    "started_at": "2026-08-25T11:00:00Z",
+                    "ended_at": "2026-08-25T11:01:00Z",
+                    "duration_seconds": 60.0,
+                    "source": "synthetic",
+                    "models": [],
+                    "iterations": 0,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "compactions": 0,
+                    "event_count": 1,
+                    "content_hash": "2" * 64,
+                    **empty_tokens(),
+                },
+                {
+                    "id": "gemini:open-conversation",
+                    "provider": "gemini",
+                    "external_id": "open-conversation",
+                    "source_machine": "offline-machine",
+                    "project": "offline-project",
+                    "project_source": "none",
+                    "started_at": "2026-08-20T11:00:00Z",
+                    "ended_at": None,
+                    "duration_seconds": None,
+                    "source": "synthetic",
+                    "models": [],
+                    "iterations": 0,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "compactions": 0,
+                    "event_count": 1,
+                    "content_hash": "3" * 64,
+                    **empty_tokens(),
+                },
+            ],
+        ),
+    )
+    output = tmp_path / "bounded.html"
+    generate_dashboard(
+        engine,
+        output,
+        window=ExportWindow(
+            since=datetime(2026, 8, 1, tzinfo=UTC),
+            until=datetime(2026, 8, 31, tzinfo=UTC),
+        ),
+    )
+    engine.dispose()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(output.resolve().as_uri(), wait_until="load")
+        page.wait_for_function("document.querySelectorAll('#cards .card').length >= 8")
+        page.locator("#period").select_option("custom")
+        period_label = page.locator(".headline-period b")
+        custom_from = page.locator("#customDates input[type=date]").nth(0)
+        custom_to = page.locator("#customDates input[type=date]").nth(1)
+        export_span = "outside the export (1 Aug \u2013 30 Aug 2026)"
+        # After the export: the start entered is kept, never an invented last day.
+        custom_from.fill("2026-09-10")
+        assert period_label.text_content() == f"from 10 Sep 2026, {export_span}"
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        assert page.locator(".metric-delta").count() == 0
+        # Before the export: the end entered is kept, never a one-day period.
+        custom_from.fill("")
+        custom_to.fill("2026-07-10")
+        assert period_label.text_content() == f"until 10 Jul 2026, {export_span}"
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        # Both bounds outside the export keep both dates.
+        custom_from.fill("2026-07-01")
+        assert period_label.text_content() == f"1 Jul \u2013 10 Jul 2026, {export_span}"
+        # A start after the end is named, never shrunk to one of its days.
+        custom_from.fill("2026-08-24")
+        custom_to.fill("2026-08-20")
+        assert period_label.text_content() == (
+            "from 24 Aug 2026 to 20 Aug 2026: the start is after the end"
+        )
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        # A start inside the export after its latest activity is covered: it runs
+        # to the export's end without "outside", and keeps only the conversation
+        # still open there.
+        custom_to.fill("")
+        custom_from.fill("2026-08-28")
+        assert period_label.text_content() == "28 Aug \u2013 30 Aug 2026 · 3 d"
+        assert page.locator("#conversationCount").text_content() == "1 conversations"
+        custom_from.fill("2026-07-01")
+        custom_to.fill("2026-07-10")
+        # A period that overlaps the export is clipped to it as before.
+        custom_to.fill("2026-08-25")
+        assert period_label.text_content() == "1 Aug \u2013 25 Aug 2026 · 25 d"
+        assert page.locator("#conversationCount").text_content() == "2 conversations"
+        # A conversation still open is not selected by a period after the export.
+        custom_to.fill("")
+        custom_from.fill("2026-09-10")
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        browser.close()

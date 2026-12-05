@@ -160,9 +160,37 @@ describe("shared dashboard analytics", () => {
     expect(catalog.tokenComposition).toEqual([
       ["Input", 75],
       ["Cache", 25],
-      ["Output", 30],
+      ["Visible output", 30],
       ["Reasoning", 10],
     ]);
+  });
+
+  it("adds unattributed tokens to the token mix so it adds up to the headline total", () => {
+    const data = fixture();
+    const [modelCall] = data.modelCalls;
+    if (!modelCall) throw new Error("invalid_test_fixture");
+    modelCall.unattributed_tokens = 20;
+    modelCall.total_tokens = 160;
+    const calculations = createDashboardCalculations(data);
+    const range = calculations.rangeFor("all");
+    const slice = calculations.selectSlice({
+      provider: "",
+      machine: "",
+      project: "",
+      model: "",
+      range,
+    });
+    const composition = calculations.chartCatalog(slice, range).tokenComposition;
+    expect(composition).toEqual([
+      ["Input", 75],
+      ["Cache", 25],
+      ["Visible output", 30],
+      ["Reasoning", 10],
+      ["Unattributed", 20],
+    ]);
+    const sum = composition.reduce((total, [, value]) => total + value, 0);
+    expect(sum).toBe(calculations.metrics(slice).tokens);
+    expect(sum).toBe(160);
   });
 
   it("does not fabricate daily tokens from unattributable aggregate counters", () => {
@@ -359,6 +387,58 @@ describe("shared dashboard analytics", () => {
     expect(latest?.previous).toBeNull();
     expect(custom?.start?.toISOString()).toBe("2026-08-01T00:00:00.000Z");
     expect(custom?.end.toISOString()).toBe("2026-08-02T23:59:59.999Z");
+    expect(custom?.outside).toBeUndefined();
+
+    // A period wholly after or before the export selects nothing and is flagged,
+    // so it is never shown as a one-day period.
+    for (const chosen of [
+      { from: "2026-09-10", to: "" },
+      { from: "", to: "2026-07-10" },
+      { from: "2026-07-01", to: "2026-07-10" },
+    ]) {
+      const outside = calculations.rangeFor("custom", chosen);
+      expect(outside?.outside).toBe(true);
+      expect(outside?.previous).toBeNull();
+      const slice = calculations.selectSlice({
+        provider: "",
+        machine: "",
+        project: "",
+        model: "",
+        range: outside,
+      });
+      expect(slice.conversations).toHaveLength(0);
+      expect(calculations.metrics(slice).tokens).toBe(0);
+    }
+
+    // A conversation still open is not selected by a period after the export.
+    const open = fixture();
+    for (const conversation of open.conversations) conversation.endedAt = null;
+    const openCalculations = createDashboardCalculations(open);
+    const after = openCalculations.rangeFor("custom", { from: "2026-09-10", to: "" });
+    expect(
+      openCalculations.selectSlice({
+        provider: "",
+        machine: "",
+        project: "",
+        model: "",
+        range: after,
+      }).conversations,
+    ).toHaveLength(0);
+
+    // A start inside the export but after its latest activity is covered, not
+    // outside: it runs to the export's declared end and selects nothing.
+    const quiet = fixture();
+    quiet.meta.exportWindow = {
+      since: "2026-08-01T00:00:00Z",
+      until: "2026-08-06T00:00:00Z",
+    };
+    const covered = createDashboardCalculations(quiet).rangeFor("custom", {
+      from: "2026-08-04",
+      to: "",
+    });
+    expect(covered?.outside).toBeUndefined();
+    expect(covered?.start?.toISOString()).toBe("2026-08-04T00:00:00.000Z");
+    expect(covered?.end.toISOString()).toBe("2026-08-05T23:59:59.999Z");
 
     const empty = fixture();
     empty.conversations = [];

@@ -161,13 +161,23 @@ class DashboardLayoutState:
 
 
 _FULL_WIDTH_DEFAULTS = frozenset(
-    {"headline-metrics", "usage-insights", "conversation-explorer"}
+    {
+        "headline-metrics",
+        "activity",
+        "cohorts",
+        "usage-insights",
+        "conversation-explorer",
+    }
 )
 _DEFAULT_HEIGHTS = {"usage-insights": 2, "conversation-explorer": 2}
 
 
 def _default_widgets() -> list[dict[str, Any]]:
-    """Pair half-width widgets left to right; full-width widgets take a new row."""
+    """Pair half-width widgets left to right; full-width widgets take a new row.
+
+    A half-width widget left alone before a full-width row, or at the end, spans the
+    whole row instead of leaving an empty half.
+    """
     widgets: list[dict[str, Any]] = []
     row = 0
     left_taken = False
@@ -175,6 +185,7 @@ def _default_widgets() -> list[dict[str, Any]]:
         height = _DEFAULT_HEIGHTS.get(widget_type, 1)
         if widget_type in _FULL_WIDTH_DEFAULTS:
             if left_taken:
+                widgets[-1]["size"]["width"] = 12
                 row += 1
                 left_taken = False
             x, y, width = 0, row, 12
@@ -195,6 +206,8 @@ def _default_widgets() -> list[dict[str, Any]]:
                 "config": {},
             }
         )
+    if left_taken:
+        widgets[-1]["size"]["width"] = 12
     return widgets
 
 

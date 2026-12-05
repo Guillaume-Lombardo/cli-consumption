@@ -86,30 +86,39 @@ export function WidgetPalette({
 }) {
   return (
     <aside className="widget-palette" aria-label="Widget catalog">
-      <h2>Widget catalog</h2>
-      <p>Additions use the first free position in row-major grid order.</p>
-      <div className="widget-palette-list">
-        {(Object.keys(DASHBOARD_WIDGET_REGISTRY) as DashboardWidgetType[]).map(
-          (type) => {
-            const entry = WIDGET_CATALOG[type];
-            const limits = DASHBOARD_WIDGET_REGISTRY[type];
-            return (
-              <article className="widget-preview" key={type}>
-                <h3>{entry.title}</h3>
-                <p>{entry.description}</p>
-                <small>
-                  {entry.metrics} · {limits.minWidth}–{limits.maxWidth} columns ·{" "}
-                  {limits.minHeight}–{limits.maxHeight} rows
-                </small>
-                <button type="button" onClick={() => onAdd(type)}>
-                  Add {entry.title}
-                </button>
-              </article>
-            );
-          },
-        )}
-      </div>
-      <p>{layout.widgets.length} of 32 widget instances used.</p>
+      <details>
+        <summary>
+          <h2>Widget catalog</h2>
+          <span>{layout.widgets.length} of 32 widgets used</span>
+        </summary>
+        <p>Additions use the first free position in row-major grid order.</p>
+        <div className="widget-palette-list">
+          {(Object.keys(DASHBOARD_WIDGET_REGISTRY) as DashboardWidgetType[]).map(
+            (type) => {
+              const entry = WIDGET_CATALOG[type];
+              const limits = DASHBOARD_WIDGET_REGISTRY[type];
+              return (
+                <article
+                  className="widget-preview"
+                  key={type}
+                  title={`${entry.metrics} · ${limits.minWidth}–${limits.maxWidth} columns · ${limits.minHeight}–${limits.maxHeight} rows`}
+                >
+                  <h3>{entry.title}</h3>
+                  <p>{entry.description}</p>
+                  <button
+                    aria-label={`Add ${entry.title}`}
+                    className="secondary"
+                    type="button"
+                    onClick={() => onAdd(type)}
+                  >
+                    + Add
+                  </button>
+                </article>
+              );
+            },
+          )}
+        </div>
+      </details>
     </aside>
   );
 }
@@ -199,7 +208,7 @@ export function WidgetEditorControls({
     <fieldset className="widget-editor-controls">
       <legend className="sr-only">Edit {title}</legend>
       <button
-        className="widget-drag-handle"
+        className="secondary widget-drag-handle"
         aria-label={`Move or resize ${title}. Arrow keys move; Shift plus arrow keys resize.`}
         onKeyDown={keyboard}
         onPointerCancel={pointerCancel}
@@ -212,6 +221,7 @@ export function WidgetEditorControls({
       <div className="widget-nudge-controls">
         <button
           aria-label={`Move ${title} left`}
+          className="secondary"
           onClick={() => onChange(widget.id, { x: -1 })}
           type="button"
         >
@@ -219,6 +229,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Move ${title} up`}
+          className="secondary"
           onClick={() => onChange(widget.id, { y: -1 })}
           type="button"
         >
@@ -226,6 +237,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Move ${title} down`}
+          className="secondary"
           onClick={() => onChange(widget.id, { y: 1 })}
           type="button"
         >
@@ -233,6 +245,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Move ${title} right`}
+          className="secondary"
           onClick={() => onChange(widget.id, { x: 1 })}
           type="button"
         >
@@ -240,6 +253,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Narrow ${title}`}
+          className="secondary"
           onClick={() => onChange(widget.id, { width: -1 })}
           type="button"
         >
@@ -247,6 +261,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Widen ${title}`}
+          className="secondary"
           onClick={() => onChange(widget.id, { width: 1 })}
           type="button"
         >
@@ -254,6 +269,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Shorten ${title}`}
+          className="secondary"
           onClick={() => onChange(widget.id, { height: -1 })}
           type="button"
         >
@@ -261,6 +277,7 @@ export function WidgetEditorControls({
         </button>
         <button
           aria-label={`Make ${title} taller`}
+          className="secondary"
           onClick={() => onChange(widget.id, { height: 1 })}
           type="button"
         >
@@ -269,7 +286,7 @@ export function WidgetEditorControls({
       </div>
       <button
         aria-label={`Remove ${title}`}
-        className="widget-remove"
+        className="secondary widget-remove"
         onClick={() => onRemove(widget.id)}
         type="button"
       >

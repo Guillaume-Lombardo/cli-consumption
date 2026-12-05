@@ -1,0 +1,2395 @@
+/*
+ * Shared dashboard identity for the persistent (Next.js) and offline renderers.
+ * "Meter readout": one variable monospace family, warm black / ledger paper, a single
+ * sodium-amber signal, hairline rules instead of cards. Every text and control pair
+ * is measured by `npm run check:contrast` (tools/check-contrast.mjs) in both themes.
+ */
+:root {
+  color-scheme: dark;
+  --bg: #11110e;
+  --raised: #191915;
+  --sunken: #1f1e1a;
+  --ink: #efe9da;
+  --muted: #a49e8c;
+  --line: #2c2b25;
+  --rule: #4a473d;
+  --control-border: #77725f;
+  --accent: #ffb000;
+  --accent-ink: #ffb000;
+  --on-accent: #17120a;
+  --button-bg: var(--accent);
+  --danger: #ff8a7a;
+  --focus: #ffb000;
+  --zero: #3a382f;
+  --series-0: #cf8c00;
+  --series-1: #16a0a3;
+  --series-2: #8a8cf0;
+  --series-3: #e2648f;
+  --series-4: #6fa62a;
+  --series-5: #6f6a5e;
+  /* Token mix: amber and ink only (solid, solid, tint, outline). */
+  --mix-0: var(--accent);
+  --mix-1: var(--muted);
+  --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --mix-ring-2: var(--accent);
+  --mix-ring-3: var(--ink);
+  /* Unattributed tokens: a hatch in the label ink of either theme. */
+  --mix-4: var(--muted);
+  /* Calendar: every active day is darker than a zero day and carries an edge at
+     3:1 or more against the page and a zero day. */
+  --heat-0: var(--sunken);
+  --heat-1: color-mix(in srgb, var(--accent) 35%, var(--sunken));
+  --heat-2: color-mix(in srgb, var(--accent) 55%, var(--sunken));
+  --heat-3: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+  --heat-4: var(--accent);
+  --heat-edge: color-mix(in srgb, var(--accent) 70%, var(--sunken));
+  /* Legacy aliases kept for widgets styled before the shared theme. */
+  --background: var(--bg);
+  --border: var(--line);
+  --card: var(--raised);
+  --card-strong: var(--sunken);
+  --text: var(--ink);
+  --surface: var(--raised);
+  --font:
+    "Martian Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4efe4;
+  --raised: #fbf8f1;
+  --sunken: #ebe5d7;
+  --ink: #1a1813;
+  --muted: #5c574a;
+  --line: #d8d0bf;
+  --rule: #a79f8c;
+  --control-border: #857e6c;
+  --accent: #c27400;
+  --accent-ink: #8f5400;
+  --on-accent: #fffaf0;
+  --button-bg: var(--accent-ink);
+  --danger: #a3261d;
+  --focus: #8f5400;
+  --zero: #cfc7b4;
+  --series-0: #c27400;
+  --series-1: #008c82;
+  --series-2: #6a54d4;
+  --series-3: #c8467a;
+  --series-4: #5f8a1c;
+  --series-5: #8c8576;
+  --mix-0: var(--accent);
+  --mix-1: var(--ink);
+  --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --mix-ring-2: var(--accent-ink);
+  --mix-ring-3: var(--ink);
+  --heat-0: var(--sunken);
+  --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
+  --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+  --heat-3: var(--accent);
+  --heat-4: var(--accent-ink);
+  --heat-edge: var(--accent-ink);
+}
+
+/* Without a stored choice the system preference applies (the same tokens). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f4efe4;
+    --raised: #fbf8f1;
+    --sunken: #ebe5d7;
+    --ink: #1a1813;
+    --muted: #5c574a;
+    --line: #d8d0bf;
+    --rule: #a79f8c;
+    --control-border: #857e6c;
+    --accent: #c27400;
+    --accent-ink: #8f5400;
+    --on-accent: #fffaf0;
+    --button-bg: var(--accent-ink);
+    --danger: #a3261d;
+    --focus: #8f5400;
+    --zero: #cfc7b4;
+    --series-0: #c27400;
+    --series-1: #008c82;
+    --series-2: #6a54d4;
+    --series-3: #c8467a;
+    --series-4: #5f8a1c;
+    --series-5: #8c8576;
+    --mix-0: var(--accent);
+    --mix-1: var(--ink);
+    --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
+    --mix-ring-2: var(--accent-ink);
+    --mix-ring-3: var(--ink);
+    --heat-0: var(--sunken);
+    --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
+    --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+    --heat-3: var(--accent);
+    --heat-4: var(--accent-ink);
+    --heat-edge: var(--accent-ink);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  min-width: 320px;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 0.8125rem;
+  font-stretch: 87.5%;
+  line-height: 1.5;
+  margin: 0;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  font-stretch: inherit;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin-top: 0;
+}
+
+a {
+  color: var(--accent-ink);
+}
+
+::selection {
+  background: var(--button-bg);
+  color: var(--on-accent);
+}
+
+/* Controls: square, hairline, no shadow. */
+button {
+  background: var(--button-bg);
+  border: 1px solid var(--button-bg);
+  border-radius: 2px;
+  color: var(--on-accent);
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  min-height: 2.25rem;
+  padding: 0.45rem 0.8rem;
+}
+
+button.secondary {
+  background: transparent;
+  border-color: var(--control-border);
+  color: var(--ink);
+}
+
+button.secondary:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+input,
+select {
+  appearance: none;
+  background-color: var(--raised);
+  border: 1px solid var(--control-border);
+  border-radius: 2px;
+  color: var(--ink);
+  font-size: 0.75rem;
+  min-height: 2.25rem;
+  padding: 0.4rem 0.6rem;
+  width: 100%;
+}
+
+/* A solid chevron drawn as inline SVG: no gradient, no network (img-src data:). */
+select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%238c8677'/%3E%3C/svg%3E");
+  background-position: calc(100% - 0.65rem) 52%;
+  background-repeat: no-repeat;
+  background-size: 0.55rem 0.33rem;
+  padding-right: 1.6rem;
+}
+
+input:hover,
+select:hover {
+  border-color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+label {
+  color: var(--muted);
+  display: grid;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  gap: 0.3rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* Shell, nameplate and filters. */
+.dashboard-shell {
+  margin: 0 auto;
+  max-width: 96rem;
+  padding: 1.25rem clamp(1rem, 3vw, 3rem) 4rem;
+}
+
+.hero {
+  align-items: center;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  justify-content: space-between;
+  margin: 0 0 1rem;
+  padding: 0 0 0.85rem;
+}
+
+.hero-intro {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+}
+
+.hero h1 {
+  align-items: center;
+  display: flex;
+  font-size: 0.95rem;
+  font-stretch: 112.5%;
+  font-weight: 800;
+  gap: 0.6rem;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.hero h1::before {
+  background: var(--accent);
+  content: "";
+  display: inline-block;
+  height: 1.05em;
+  width: 0.6em;
+}
+
+.hero-copy {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+}
+
+.eyebrow {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+
+.privacy-badge {
+  border: 1px solid var(--accent-ink);
+  color: var(--accent-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 0.15rem 0.45rem;
+  text-transform: uppercase;
+}
+
+.hero-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}
+
+.filter-panel {
+  align-items: end;
+  border: 0;
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: minmax(9rem, 1.2fr) repeat(4, minmax(7.5rem, 1fr));
+  margin: 0 0 1.75rem;
+  padding: 0;
+}
+
+.custom-dates,
+.custom-range {
+  display: none;
+  gap: 0.6rem;
+  grid-template-columns: repeat(2, minmax(8rem, 13rem));
+}
+
+.custom-dates {
+  margin: -1rem 0 1.75rem;
+}
+
+/* A date field may shrink below its intrinsic width instead of widening the page. */
+.custom-dates > label,
+.custom-range > label,
+.custom-dates input,
+.custom-range input {
+  min-width: 0;
+}
+
+.custom-dates.visible,
+.custom-range {
+  display: grid;
+}
+
+.custom-range {
+  grid-column: 1 / -1;
+}
+
+.filter-note {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* Layout grid (shared by both renderers). */
+.dashboard-layout-grid {
+  counter-reset: widget;
+  display: grid;
+  gap: 2.75rem 3rem;
+  grid-auto-rows: minmax(3rem, auto);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+.dashboard-layout-widget {
+  grid-column: var(--layout-column) / span var(--layout-width);
+  grid-row: var(--layout-row) / span var(--layout-height);
+  min-width: 0;
+}
+
+/* Only widgets with a section head take a number, so the first one reads 01. */
+.dashboard-layout-widget:has(.panel-head) {
+  counter-increment: widget;
+}
+
+.dashboard-widget-content,
+.dashboard-widget-content > * {
+  height: 100%;
+  margin: 0;
+}
+
+/* Headline band: one hero figure, its trend, key figures, then a dense readout. */
+.headline {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.headline-period {
+  align-items: baseline;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.6875rem;
+  gap: 0.25rem 1rem;
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+
+.headline-period b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.period-length {
+  white-space: nowrap;
+}
+
+/* Room kept for a comparison line still on its way: the same text, unseen, so the
+   line wraps where the real one will and nothing below it moves on arrival. */
+.period-reserve {
+  visibility: hidden;
+}
+
+.headline-main {
+  align-items: stretch;
+  display: grid;
+  gap: 1.5rem 3rem;
+  grid-template-columns: minmax(16rem, 5fr) minmax(0, 8fr);
+}
+
+.headline-keys {
+  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.headline-readouts {
+  column-gap: 3rem;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.metric-card {
+  background: var(--bg);
+  border: 0;
+  border-radius: 0;
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0;
+}
+
+.metric-card > span {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.metric-card > strong {
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.metric-card > p {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.metric-card[data-unavailable] > strong {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.metric-hero {
+  align-content: end;
+  align-items: baseline;
+  column-gap: 0.85rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 0.35rem;
+}
+
+.metric-hero > span,
+.metric-hero > p {
+  grid-column: 1 / -1;
+}
+
+.metric-hero > span {
+  color: var(--ink);
+  font-size: 0.6875rem;
+}
+
+.metric-hero > strong {
+  font-size: clamp(2.75rem, 5.4vw, 4.75rem);
+  font-stretch: 75%;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 0.95;
+}
+
+.metric-key {
+  align-content: start;
+  border-left: 1px solid var(--line);
+  padding: 0.85rem 1rem 0.95rem;
+}
+
+.metric-key:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.metric-key > strong {
+  font-size: clamp(1.35rem, 2.2vw, 1.9rem);
+  font-stretch: 87.5%;
+}
+
+.metric-delta {
+  align-items: baseline;
+  color: var(--ink);
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  gap: 0.3rem;
+}
+
+.metric-delta b {
+  color: var(--ink);
+  font-size: 0.6875rem;
+}
+
+.metric-delta span {
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.metric-delta[data-direction="flat"] b {
+  color: var(--muted);
+}
+
+/* Room kept for a change still on its way; only phones stack it under the
+   figure, so only phones would see the page move when it lands. */
+.metric-reserve {
+  display: none;
+  font-size: 0.6875rem;
+  font-weight: 650;
+}
+
+.metric-hero > .metric-reserve {
+  font-size: 1.0625rem;
+  font-weight: 750;
+}
+
+/* The change sits beside the hero figure, bold enough to read at a glance. */
+.metric-hero > .metric-delta {
+  font-size: 1.0625rem;
+  font-weight: 750;
+}
+
+.metric-hero > .metric-delta b {
+  font-size: 0.875rem;
+}
+
+/* Readout rows: label, dotted leader, value. */
+.metric-readout,
+.mini-grid .metric-card {
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  padding: 0.45rem 0;
+}
+
+.metric-readout > span,
+.mini-grid .metric-card > span {
+  align-items: baseline;
+  display: flex;
+  flex: 1 1 0;
+  font-size: 0.6875rem;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.metric-readout > span::after,
+.mini-grid .metric-card > span::after {
+  border-bottom: 1px dotted var(--rule);
+  content: "";
+  flex: 1 1 1rem;
+  min-width: 1rem;
+}
+
+.metric-readout > strong,
+.mini-grid .metric-card > strong {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.metric-readout > p,
+.mini-grid .metric-card > p {
+  flex-basis: 100%;
+  margin-top: 0.2rem;
+}
+
+.mini-grid {
+  column-gap: 2rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Trend columns: a fine and a coarse rendering. The narrowest trend on the page
+   picks one for all of them (data-coarse, set by TrendColumns). */
+.trend {
+  display: grid;
+  margin: 0;
+  min-height: 10rem;
+  min-width: 0;
+}
+
+.trend-variant {
+  display: grid;
+  gap: 0.4rem;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+}
+
+.trend-variant[data-density="coarse"] {
+  display: none;
+}
+
+.trend[data-coarse]
+  .trend-variant[data-density="fine"]:has(~ .trend-variant[data-density="coarse"]) {
+  display: none;
+}
+
+.trend[data-coarse] .trend-variant[data-density="coarse"] {
+  display: grid;
+}
+
+.trend-caption {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.trend figcaption {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* One equal track per day, so the peak label sits over its own column. */
+.trend-plot {
+  align-items: end;
+  border-bottom: 1px solid var(--rule);
+  isolation: isolate;
+  column-gap: clamp(1px, calc(24px / var(--trend-count, 30)), 4px);
+  display: grid;
+  grid-template-columns: repeat(var(--trend-count, 30), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  height: 9.75rem;
+  padding-top: 2.25rem;
+  position: relative;
+}
+
+/* A dotted rule at the peak height gives the columns a reference. */
+.trend-plot::before {
+  border-top: 1px dotted var(--rule);
+  content: "";
+  inset: 2.25rem 0 auto;
+  position: absolute;
+  z-index: -1;
+}
+
+.trend-col {
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+  justify-self: center;
+  min-height: 0;
+  width: min(100%, 1.5rem);
+}
+
+.trend-col[data-zero] {
+  background: var(--zero);
+  height: 1px;
+}
+
+.trend-col[data-peak] {
+  background: var(--ink);
+}
+
+.trend-peak {
+  display: grid;
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.2;
+  position: absolute;
+  text-align: center;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.trend-peak small {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 400;
+}
+
+.trend-peak[data-edge="start"] {
+  text-align: left;
+  transform: translateX(-0.5rem);
+}
+
+.trend-peak[data-edge="end"] {
+  text-align: right;
+  transform: translateX(calc(-100% + 0.5rem));
+}
+
+.trend-axis {
+  color: var(--muted);
+  display: flex;
+  font-size: 0.6875rem;
+  justify-content: space-between;
+  min-height: 1.1em;
+  position: relative;
+  white-space: nowrap;
+}
+
+.trend-axis-middle {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+
+.trend-empty {
+  align-content: start;
+}
+
+/* Panels: numbered section heads on a hairline rule; no cards. */
+.panel {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0.7rem 0 0;
+}
+
+.panel-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.panel-head h2 {
+  align-items: baseline;
+  display: flex;
+  font-size: 0.75rem;
+  font-weight: 750;
+  gap: 0.6rem;
+  letter-spacing: 0.1em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.dashboard-layout-widget .panel-head h2::before {
+  color: var(--accent-ink);
+  content: counter(widget, decimal-leading-zero);
+  font-weight: 650;
+}
+
+.panel-head span,
+.panel-head > p {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  margin: 0;
+}
+
+.panel h3,
+.detail-card h3,
+.detail-card h4 {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  margin: 0 0 0.6rem;
+  text-transform: uppercase;
+}
+
+.inline-control {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.hero-actions .inline-control {
+  margin: 0;
+}
+
+.inline-control select {
+  max-width: 14rem;
+}
+
+/* Ranked bars: label, bar on its baseline, exact value at the tip. */
+.bars {
+  display: grid;
+  gap: 0.45rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.bar {
+  align-items: center;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(6rem, 1fr) minmax(5rem, 1.6fr) minmax(3.5rem, auto);
+}
+
+.bar > span {
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar b {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.track {
+  background: transparent;
+  border-left: 1px solid var(--rule);
+  height: 0.875rem;
+}
+
+.fill {
+  background: var(--accent);
+  border-radius: 0 2px 2px 0;
+  height: 100%;
+  min-width: 2px;
+}
+
+/* Activity catalog: calendar, then series; side by side when the panel is wide. */
+.chart-catalog {
+  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem 3rem;
+  min-width: 0;
+}
+
+.catalog-calendar,
+.catalog-series {
+  align-content: start;
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.catalog-calendar {
+  flex: 5 1 38rem;
+}
+
+.catalog-series {
+  flex: 4 1 30rem;
+}
+
+.activity-summary,
+.activity-legend {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.6875rem;
+  gap: 0.5rem 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.activity-summary > span {
+  white-space: nowrap;
+}
+
+.activity-summary b {
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.activity-summary label {
+  align-items: center;
+  display: flex;
+  gap: 0.45rem;
+}
+
+.activity-summary select {
+  width: auto;
+}
+
+.calendar-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  /* Room on the right for the last month label. */
+  padding: 2px 1.75rem 2px 2px;
+}
+
+.calendar-hint {
+  color: var(--muted);
+  display: none;
+  font-size: 0.6875rem;
+  margin: -0.75rem 0 0;
+}
+
+.calendar-scroll[data-overflow-start] + .calendar-hint {
+  display: block;
+}
+
+.calendar-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.calendar-body {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(570px, 1fr);
+}
+
+.activity-calendar {
+  border: 0;
+  display: grid;
+  gap: 3px;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(52, minmax(8px, 1fr));
+  grid-template-rows: repeat(7, 11px);
+  margin: 0;
+  min-width: 570px;
+  padding: 0;
+}
+
+.activity-axis {
+  color: var(--muted);
+  display: grid;
+  font-size: 0.6875rem;
+  grid-template-rows: repeat(7, 11px);
+  line-height: 11px;
+  min-width: 2.25rem;
+  row-gap: 3px;
+}
+
+.activity-months {
+  color: var(--muted);
+  column-gap: 3px;
+  display: grid;
+  font-size: 0.6875rem;
+  grid-template-columns: repeat(52, minmax(8px, 1fr));
+  margin-bottom: 0.25rem;
+  margin-left: 2.25rem;
+  min-width: 570px;
+}
+
+.activity-cell,
+.activity-legend i {
+  background: var(--sunken);
+  border: 0;
+  border-radius: 1px;
+  height: 11px;
+  min-height: 11px;
+  min-width: 8px;
+  padding: 0;
+  position: relative;
+}
+
+.activity-cell:hover {
+  outline: 1px solid var(--ink);
+}
+
+.activity-cell:hover::after,
+.activity-cell:focus-visible::after {
+  background: var(--ink);
+  color: var(--bg);
+  content: attr(data-tooltip);
+  font-size: 0.6875rem;
+  left: 50%;
+  padding: 0.3rem 0.45rem;
+  position: absolute;
+  top: 14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  z-index: 20;
+}
+
+.activity-cell[data-tooltip-edge="start"]::after {
+  left: 0;
+  transform: none;
+}
+
+.activity-cell[data-tooltip-edge="end"]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.activity-cell[data-tooltip-row-edge="end"]::after {
+  bottom: 14px;
+  top: auto;
+}
+
+.activity-cell[data-level="-1"],
+.activity-legend i[data-level="-1"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.activity-cell[data-level="0"],
+.activity-legend i[data-level="0"] {
+  background: var(--heat-0);
+}
+
+/* An active day of any level is outlined at 3:1 or more, so a low day never reads
+   as empty. Inside the outline the level fills the cell from the bottom (a
+   quarter, under half, two thirds, then the whole cell) in the ramp's tone. Adjacent tones stay under
+   3:1, so the level reads by the filled height; its value is in the label and
+   the table. */
+.activity-cell:is(
+  [data-level="1"],
+  [data-level="2"],
+  [data-level="3"],
+  [data-level="4"]
+),
+.activity-legend
+  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) {
+  background: var(--heat-0);
+  box-shadow: inset 0 0 0 1px var(--heat-edge);
+}
+
+.activity-cell:is(
+  [data-level="1"],
+  [data-level="2"],
+  [data-level="3"],
+  [data-level="4"]
+)::before,
+.activity-legend
+  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"])::before {
+  /* Inside the outline, which stays visible on every side. */
+  bottom: 1px;
+  content: "";
+  left: 1px;
+  position: absolute;
+  right: 1px;
+}
+
+.activity-cell[data-level="1"]::before,
+.activity-legend i[data-level="1"]::before {
+  background: var(--heat-1);
+  height: 25%;
+}
+
+.activity-cell[data-level="2"]::before,
+.activity-legend i[data-level="2"]::before {
+  background: var(--heat-2);
+  height: 45%;
+}
+
+.activity-cell[data-level="3"]::before,
+.activity-legend i[data-level="3"]::before {
+  background: var(--heat-3);
+  height: 65%;
+}
+
+.activity-cell[data-level="4"]::before,
+.activity-legend i[data-level="4"]::before {
+  /* The busiest level fills the whole cell, outline included (3:1 on the page). */
+  background: var(--heat-4);
+  border-radius: 1px;
+  bottom: 0;
+  height: 100%;
+  left: 0;
+  right: 0;
+}
+
+.activity-cell:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.activity-legend i {
+  display: inline-block;
+  width: 11px;
+}
+
+.token-series-panel {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.token-series-panel label {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.token-series-panel select {
+  width: auto;
+}
+
+.token-series-panel .activity-legend i,
+.activity-legend.token-legend i,
+.activity-legend.gauge-legend i {
+  border-radius: 1px;
+  display: inline-block;
+  height: 9px;
+  margin-right: 0.35rem;
+  min-height: 0;
+  min-width: 0;
+  width: 9px;
+}
+
+/* The token series reuses the trend plot: stacked parts, the same tracks, peak
+   and axis. A part without tokens is not drawn; a short column drops its
+   separators so every measured day keeps a visible column. */
+.trend[data-stack] {
+  min-height: 0;
+}
+
+.token-series-panel .trend-plot {
+  height: 8.5rem;
+}
+
+.trend-col[data-stack] {
+  background: transparent;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 1px;
+  overflow: hidden;
+}
+
+.trend-col[data-stack][data-compact] {
+  gap: 0;
+}
+
+.trend-col[data-stack][data-zero] {
+  background: var(--zero);
+}
+
+.trend-col[data-stack] > i {
+  display: block;
+  min-height: 0;
+}
+
+.series-color-0,
+.activity-legend .series-color-0 {
+  background: var(--series-0);
+}
+
+.series-color-1,
+.activity-legend .series-color-1 {
+  background: var(--series-1);
+}
+
+.series-color-2,
+.activity-legend .series-color-2 {
+  background: var(--series-2);
+}
+
+.series-color-3,
+.activity-legend .series-color-3 {
+  background: var(--series-3);
+}
+
+.series-color-4,
+.activity-legend .series-color-4 {
+  background: var(--series-4);
+}
+
+.series-color-5,
+.activity-legend .series-color-5 {
+  background: var(--series-5);
+}
+
+/* Token mix and turn outcome tones: solid amber, solid neutral, amber tint with
+   its ring, outline. Legends and gauge segments are boxes; ring sectors are SVG. */
+.token-legend .token-segment-0,
+.status-0,
+.gauge-legend .status-0 {
+  background: var(--mix-0);
+}
+
+.token-legend .token-segment-1,
+.status-1,
+.gauge-legend .status-1 {
+  background: var(--mix-1);
+}
+
+.token-legend .token-segment-2,
+.status-2,
+.gauge-legend .status-2 {
+  background: var(--mix-2);
+  box-shadow: inset 0 0 0 1px var(--mix-ring-2);
+}
+
+.token-legend .token-segment-3,
+.status-3,
+.gauge-legend .status-3 {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--mix-ring-3);
+}
+
+.mix-sector {
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.mix-sector.token-segment-0 {
+  fill: var(--mix-0);
+}
+
+.mix-sector.token-segment-1 {
+  fill: var(--mix-1);
+}
+
+.mix-sector.token-segment-2 {
+  fill: var(--mix-2);
+  stroke: var(--mix-ring-2);
+}
+
+.mix-sector.token-segment-3 {
+  fill: var(--bg);
+  stroke: var(--mix-ring-3);
+}
+
+/* Unattributed tokens: a neutral hatch with its own outline, in the ring and in
+   its legend swatch. */
+.mix-sector.token-segment-4 {
+  stroke: var(--mix-4);
+}
+
+.mix-hatch-ground {
+  fill: var(--bg);
+}
+
+.mix-hatch-line {
+  stroke: var(--mix-4);
+  stroke-width: 1.2;
+}
+
+.token-legend .token-segment-4 {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--mix-4);
+  overflow: hidden;
+}
+
+/* The legend's hatched swatch fills its box. */
+.token-segment-4 > svg {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.token-composition {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.token-composition h3 {
+  margin: 0;
+}
+
+/* One ring with the total at its centre, the legend beside it, or under it when
+   the column is narrow. */
+.token-mix {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.75rem;
+}
+
+.token-ring {
+  flex: 0 0 auto;
+  height: 8.5rem;
+  position: relative;
+  width: 8.5rem;
+}
+
+.token-ring svg {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.token-ring p {
+  display: grid;
+  inset: 0;
+  line-height: 1.15;
+  margin: 0;
+  place-content: center;
+  position: absolute;
+  text-align: center;
+}
+
+.token-ring b {
+  font-size: 1.125rem;
+  font-stretch: 87.5%;
+  font-weight: 700;
+}
+
+.token-ring span {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.token-mix .token-legend {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: 0.45rem;
+  /* Keep each count near its label on a wide panel. */
+  max-width: 24rem;
+}
+
+.token-legend li {
+  align-items: center;
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: 9px minmax(0, 1fr) auto 2.75rem;
+}
+
+.token-legend i {
+  margin: 0;
+}
+
+.token-legend b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: right;
+}
+
+.token-share {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Gauges: one track, its values written beside their marks. */
+.gauge {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.gauge-figure {
+  align-items: baseline;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  gap: 0.25rem 0.6rem;
+  margin: 0;
+}
+
+.gauge-figure b {
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-stretch: 87.5%;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Gauge marks are inline SVG (ADR 0006); their numbers stay HTML. Each segment's
+   box comes from CSS geometry: the 2px gaps leave the track first, the shares
+   split the rest, and an outlined tone's stroke stays inside its box. */
+.gauge-svg {
+  display: block;
+  width: 100%;
+}
+
+.gauge-track {
+  height: 0.875rem;
+}
+
+.gauge-svg .status-0 {
+  fill: var(--mix-0);
+}
+
+.gauge-svg .status-1 {
+  fill: var(--mix-1);
+}
+
+.gauge-svg .status-2 {
+  fill: var(--mix-2);
+  stroke: var(--mix-ring-2);
+  stroke-width: 1px;
+}
+
+.gauge-svg .status-3 {
+  fill: none;
+  stroke: var(--mix-ring-3);
+  stroke-width: 1px;
+}
+
+.gauge-legend li {
+  align-items: center;
+  display: inline-flex;
+}
+
+.gauge-legend b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-left: 0.35rem;
+}
+
+/* Context pressure: 0–100% track, the median filled, the p95 ticked; the p95
+   value sits above the track and the median below, so they never collide. Each
+   label puts its own N% point on its N% mark, so it never leaves the track. */
+.pressure-plot {
+  padding: 1.05rem 0;
+  position: relative;
+}
+
+/* 25px: the 15px track from y 5 to 20, the tick 3px past each edge. */
+.pressure-track {
+  height: 25px;
+  overflow: visible;
+}
+
+.pressure-frame {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1px;
+}
+
+/* A page-coloured halo keeps the tick apart from the fill it may sit on. */
+.pressure-tick-halo {
+  stroke: var(--bg);
+  stroke-width: 6px;
+}
+
+.pressure-tick-mark {
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+
+/* A value above 100% ends the track: an ink chevron there says it goes further. */
+.pressure-saturated path {
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+
+.pressure-mark {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  position: absolute;
+  white-space: nowrap;
+}
+
+.pressure-mark b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.pressure-p95 {
+  top: 0;
+}
+
+.pressure-median {
+  bottom: 0;
+}
+
+/* A line on the trend's own buckets: the polyline spans the plot under the peak
+   rule, points sit on their bucket centres. */
+.trend-area {
+  inset: 2.25rem 0 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.trend-path {
+  display: block;
+  height: 100%;
+  overflow: visible;
+  width: 100%;
+}
+
+.trend-path polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2px;
+}
+
+.trend-dot {
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg);
+  height: 8px;
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, 50%);
+  width: 8px;
+}
+
+.trend-dot[data-peak] {
+  background: var(--ink);
+}
+
+.trend-dot[data-zero] {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  height: 5px;
+  width: 5px;
+}
+
+/* Weekly compaction: a point per week with its rate written above it. */
+.point-trend {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.point-trend figcaption {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* The zero line sits above the plot's foot, so a value at zero is written under
+   its point, clear of the line leaving it. */
+.point-plot {
+  height: 7.5rem;
+  isolation: isolate;
+  position: relative;
+}
+
+.point-plot::after {
+  border-bottom: 1px solid var(--rule);
+  bottom: 1.1rem;
+  content: "";
+  inset-inline: 0;
+  position: absolute;
+  z-index: -1;
+}
+
+.point-plot .trend-area {
+  container-type: inline-size;
+  inset: 1.6rem 0.25rem 1.1rem;
+}
+
+.point-value {
+  height: 0;
+  pointer-events: auto;
+  position: absolute;
+  width: 0;
+}
+
+/* A point and its halo stay inside their week's column (up to 8px and 2px), so
+   two points around an empty week keep the gap between them visible. */
+.point-value .trend-dot {
+  --week-width: calc(100cqi / var(--trend-count, 1));
+  bottom: 0;
+  box-shadow: 0 0 0 min(2px, calc(var(--week-width) * 0.2)) var(--bg);
+  height: min(8px, calc(var(--week-width) * 0.6));
+  left: 0;
+  width: min(8px, calc(var(--week-width) * 0.6));
+}
+
+/* A value sits on a page-coloured plate, so a segment passing under it never
+   crosses its digits. */
+.point-value b {
+  background: var(--bg);
+  border-radius: 2px;
+  bottom: 0.45rem;
+  display: none;
+  padding: 0 0.15rem;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  left: 0;
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* A value too wide to centre near an edge starts, or ends, just past its point. */
+.point-value b[data-edge="start"] {
+  transform: translateX(-0.25rem);
+}
+
+.point-value b[data-edge="end"] {
+  transform: translateX(calc(-100% + 0.25rem));
+}
+
+/* A zero or a low point's value sits under it, clear of the lines rising from it. */
+.point-value[data-below] b {
+  bottom: auto;
+  top: 0.4rem;
+}
+
+.point-value[data-missing] b {
+  bottom: 0.2rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* Each plot width writes the values that clear each other at that width
+   (LABEL_PLOT_TIERS): 280, 440, 640 and 960px. */
+.point-value b[data-tiers~="0"] {
+  display: block;
+}
+
+@container (min-width: 440px) {
+  .point-value b:not([data-tiers~="1"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="1"] {
+    display: block;
+  }
+}
+
+@container (min-width: 640px) {
+  .point-value b:not([data-tiers~="2"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="2"] {
+    display: block;
+  }
+}
+
+@container (min-width: 960px) {
+  .point-value b:not([data-tiers~="3"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="3"] {
+    display: block;
+  }
+}
+
+/* The first and last weeks are named under their own points. */
+.point-axis > span {
+  position: absolute;
+  top: 0;
+}
+
+.compaction-trend {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+/* The weekly line takes the whole row under the cache tables, never one cell of
+   two beside an empty one. */
+.usage-insights .compaction-trend {
+  grid-column: 1 / -1;
+}
+
+.catalog-rankings {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.catalog-rankings h3 {
+  margin: 0 0 0.6rem;
+}
+
+/* Tables: condensed, tabular figures, hairline rows. A hairline shadow marks the
+   side that still has columns to scroll to. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.table-scroll[data-overflow-start] {
+  box-shadow: inset 2px 0 0 var(--rule);
+}
+
+.table-scroll[data-overflow-end] {
+  box-shadow: inset -2px 0 0 var(--rule);
+}
+
+.table-scroll[data-overflow-start][data-overflow-end] {
+  box-shadow:
+    inset 2px 0 0 var(--rule),
+    inset -2px 0 0 var(--rule);
+}
+
+tr[aria-current] > * {
+  background: var(--raised);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+table {
+  border-collapse: collapse;
+  font-size: 0.75rem;
+  font-stretch: 80%;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 0.6rem 0.5rem 0;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+thead th {
+  border-bottom-color: var(--rule);
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+tbody th {
+  font-weight: 600;
+}
+
+/* Row labels and identifiers keep one line at every width; measures take only
+   the room they need, right-aligned, so the label column gets the rest. */
+.table-scroll tr > :first-child,
+.conversation-table td {
+  white-space: nowrap;
+}
+
+/* Row labels can be long (a project or model name of any length): they wrap
+   into the room the measures leave, so the measures stay in view. No table
+   outside the explorer scrolls on a desktop, and on a phone the pinned label
+   never covers the measures it labels. */
+.table-scroll:not(.conversation-table) tbody tr > :first-child {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.table-scroll:not(.conversation-table) tr > :not(:first-child),
+.conversation-table .num {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+}
+
+tbody tr:hover > * {
+  background: var(--raised);
+}
+
+caption {
+  caption-side: top;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  padding-bottom: 0.4rem;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+td button,
+.inspect {
+  font-size: 0.6875rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.55rem;
+}
+
+details {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+details[open] > summary {
+  margin-bottom: 0.5rem;
+}
+
+.cost-breakdown {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1.5rem;
+}
+
+.cost-breakdown-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  justify-content: space-between;
+}
+
+.cost-breakdown-head h3 {
+  margin: 0;
+}
+
+.cost-breakdown-head label {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.cost-breakdown-head select {
+  width: auto;
+}
+
+.cost-label,
+#costNotice {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  margin: 0;
+}
+
+/* Usage insights: same readout language, definitions in small print. */
+.usage-insights {
+  display: grid;
+  gap: 1rem;
+}
+
+.usage-insights .mini-grid {
+  column-gap: 3rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+}
+
+.insight-readouts .metric-card > span {
+  white-space: nowrap;
+}
+
+.insight-notes dl {
+  display: grid;
+  gap: 0.35rem 1.5rem;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0 0 0.6rem;
+}
+
+.insight-notes dt {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.insight-notes dd {
+  margin: 0;
+}
+
+.insight-notes p {
+  margin: 0.25rem 0 0;
+}
+
+/* Two tables per row unless three fit whole: a cache table needs about 28rem. */
+.usage-insights .cost-breakdown {
+  column-gap: 3rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  margin-top: 0.5rem;
+  row-gap: 1.25rem;
+}
+
+/* Theme toggles name their target theme; phones show its glyph instead. */
+.theme-glyph {
+  display: none;
+  fill: none;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  vertical-align: -0.2em;
+  width: 1rem;
+}
+
+/* States. */
+.empty,
+.empty-state p {
+  color: var(--muted);
+  margin: 0;
+}
+
+.empty {
+  border: 1px dashed var(--line);
+  font-size: 0.75rem;
+  padding: 0.85rem 1rem;
+}
+
+.empty-state {
+  border: 1px dashed var(--rule);
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+  margin: 1rem 0;
+  padding: 2.5rem 2rem;
+}
+
+.empty-state h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.callout {
+  align-items: baseline;
+  background: var(--raised);
+  border: 0;
+  border-left: 3px solid var(--accent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.9rem;
+}
+
+.callout.error {
+  border-left-color: var(--danger);
+}
+
+.callout.error strong {
+  color: var(--danger);
+}
+
+.detail-card {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin-top: 1.25rem;
+  padding: 1rem 0 0;
+}
+
+.detail-card h4 {
+  margin-top: 1.5rem;
+}
+
+/* Explorer: a table on wide screens, one card per conversation on phones. */
+.conversation-cards {
+  display: none;
+}
+
+.conversation-card {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  padding: 0.75rem 0;
+}
+
+.conversation-card[aria-current] {
+  border-left: 2px solid var(--accent);
+  padding-left: 0.6rem;
+}
+
+.conversation-card > div:first-child {
+  display: grid;
+  gap: 0.2rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.conversation-card > div:first-child span,
+.conversation-card dt {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.conversation-card dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+  margin: 0;
+}
+
+.conversation-card dl div {
+  display: grid;
+}
+
+.conversation-card dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin: 0;
+}
+
+.conversation-card button {
+  justify-self: start;
+  position: relative;
+  z-index: 2;
+}
+
+/* Loading: placeholders shaped like the band and two panels. */
+.dashboard-skeleton {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.dashboard-skeleton .skeleton {
+  animation: pulse 1.4s ease-in-out infinite alternate;
+  background: var(--sunken);
+  border-radius: 2px;
+}
+
+.skeleton-band {
+  height: 16rem;
+}
+
+.skeleton-panel {
+  height: 9rem;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 0.9;
+  }
+}
+
+footer,
+.dashboard-footer {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  display: grid;
+  font-size: 0.6875rem;
+  gap: 0.5rem;
+  margin-top: 3rem;
+  padding-top: 1rem;
+}
+
+footer p {
+  margin: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Anchors the hidden exact value of a compact count to the count itself. */
+.exact-value {
+  position: relative;
+}
+
+.sr-only {
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+@media (max-width: 72rem) {
+  .headline-readouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 52rem) {
+  .dashboard-layout-grid {
+    display: block;
+  }
+
+  .dashboard-layout-widget {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin-bottom: 2.25rem;
+  }
+
+  .dashboard-widget-content,
+  .dashboard-widget-content > * {
+    height: auto;
+  }
+
+  .headline-main {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filter-panel > label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .headline-keys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-key:nth-child(3) {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .metric-key:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+
+  .catalog-rankings {
+    grid-template-columns: 1fr;
+  }
+
+  /* Narrow tables scroll sideways with the row label kept in view. */
+  .table-scroll td,
+  .table-scroll th {
+    white-space: nowrap;
+  }
+
+  .table-scroll tr > :first-child {
+    background: var(--bg);
+    left: 0;
+    position: sticky;
+    z-index: 1;
+  }
+}
+
+@media (max-width: 36rem) {
+  .dashboard-shell {
+    padding: 0.85rem 1rem 3rem;
+  }
+
+  /* Phones: nameplate and theme toggle share one line, filters stay compact so
+     the headline figure is reached within the first screen. */
+  .hero {
+    align-items: start;
+    flex-wrap: nowrap;
+    gap: 0.75rem;
+  }
+
+  .dashboard-shell .hero:has(.hero-actions > :nth-child(3)) {
+    flex-wrap: wrap;
+  }
+
+  /* Persistent actions shrink to a verb and wrap rather than hide a button. The
+     row is the containing block of its hidden label parts, so they never widen
+     the page. */
+  .hero-actions {
+    justify-content: flex-start;
+    max-width: 100%;
+    position: relative;
+  }
+
+  .hero-actions {
+    gap: 0.3rem;
+  }
+
+  .hero-actions > * {
+    flex: 0 0 auto;
+  }
+
+  .hero-actions select {
+    padding-left: 0.45rem;
+    padding-right: 1.25rem;
+    background-position: calc(100% - 0.45rem) 52%;
+  }
+
+  .hero-actions .inline-control > span {
+    display: none;
+  }
+
+  .wide-only {
+    clip: rect(0, 0, 0, 0);
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  .hero-intro {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* A full action bar takes its own row under the nameplate. */
+  .dashboard-shell .hero:has(.hero-actions > :nth-child(3)) .hero-intro {
+    flex-basis: 100%;
+  }
+
+  .eyebrow {
+    font-size: 0.6875rem;
+  }
+
+  /* Condensed width axis: the five actions fit one row at 390 px. */
+  .hero-actions button,
+  .hero-actions select {
+    font-stretch: 75%;
+    letter-spacing: 0;
+    min-height: 2rem;
+  }
+
+  .hero-actions button {
+    padding: 0.3rem 0.45rem;
+  }
+
+  .theme-glyph {
+    display: inline-block;
+  }
+
+  .metric-reserve {
+    display: block;
+    visibility: hidden;
+  }
+
+  .theme-word {
+    display: none;
+  }
+
+  /* The change drops under the hero figure, so neither is squeezed. */
+  .metric-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric-key > p {
+    white-space: nowrap;
+  }
+
+  /* A key figure's change and its period stay on one line, condensed; a period
+     too long for the card ("vs prior 365 d" after "+99999%") is cut, never the
+     change, so the line reserved for it is enough. */
+  .metric-key > .metric-delta {
+    flex-wrap: nowrap;
+    font-stretch: 75%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .metric-key > .metric-delta b {
+    flex-shrink: 0;
+  }
+
+  .metric-key > .metric-delta span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .filter-panel {
+    gap: 0.45rem 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .filter-panel select,
+  .filter-panel input {
+    min-height: 2rem;
+    padding-bottom: 0.25rem;
+    padding-top: 0.25rem;
+  }
+
+  .headline-readouts,
+  .mini-grid,
+  .usage-insights .mini-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .custom-dates,
+  .custom-range {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bar {
+    grid-template-columns: minmax(5rem, 1fr) minmax(3rem, 1fr) auto;
+  }
+
+  .conversation-table {
+    display: none;
+  }
+
+  .conversation-cards {
+    display: grid;
+  }
+
+  .insight-notes dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The smallest phones stack the two dates so each keeps a usable width. */
+@media (max-width: 22rem) {
+  .custom-dates,
+  .custom-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* "partial · 12 unpriced" keeps clear of the key figures' middle rule. */
+  .metric-key > p {
+    font-stretch: 75%;
+    letter-spacing: 0;
+  }
+
+  /* Only the narrowest phones put a key figure's change on two lines, the change
+     then its period, so its reserved room is two lines high there; above, both
+     stay on one line. */
+  .metric-key > .metric-delta {
+    flex-wrap: wrap;
+  }
+
+  .metric-key > .metric-delta span {
+    flex-basis: 100%;
+  }
+
+  .metric-key > .metric-reserve {
+    min-height: calc(2lh + 0.3rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-skeleton .skeleton {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none;
+    scroll-behavior: auto;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .trend-col,
+  .trend-dot,
+  .fill,
+  .gauge-svg,
+  .activity-cell,
+  .activity-legend i {
+    forced-color-adjust: none;
+  }
+
+  /* Forced colours drop box shadows: the pressure track keeps a system-coloured
+     edge and its p95 tick and saturation chevron system-coloured marks, so all
+     stay visible with a 0% median. */
+  .pressure-frame {
+    stroke: CanvasText;
+  }
+
+  .pressure-tick-halo {
+    stroke: Canvas;
+  }
+
+  .pressure-tick-mark {
+    stroke: CanvasText;
+  }
+
+  .pressure-saturated path {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+}

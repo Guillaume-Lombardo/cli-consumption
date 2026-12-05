@@ -49,6 +49,11 @@ export interface DashboardRange {
   end: Date;
   previous: { start: Date; end: Date } | null;
   allHistory?: boolean;
+  /**
+   * The chosen period does not overlap the exported data: `start` is after `end`,
+   * so the range selects nothing and has no previous period.
+   */
+  outside?: boolean;
 }
 
 export interface DashboardFilters {
@@ -141,6 +146,20 @@ export function createDashboardCalculations(input: unknown) {
     );
   const ratio = (numerator: number, denominator: number) =>
     denominator ? (100 * numerator) / denominator : 0;
+  /** Split token counters into the ring's mutually exclusive parts (ADR 0006). */
+  const tokenParts = (rows: readonly object[]): Array<[string, number]> => {
+    const parts: Array<[string, number]> = [
+      [
+        "Input",
+        total(rows, "uncached_input_tokens") + total(rows, "cache_write_input_tokens"),
+      ],
+      ["Cache", total(rows, "cached_input_tokens")],
+      ["Visible output", total(rows, "visible_output_tokens")],
+      ["Reasoning", total(rows, "reasoning_output_tokens")],
+    ];
+    const unattributed = total(rows, "unattributed_tokens");
+    return unattributed > 0 ? [...parts, ["Unattributed", unattributed]] : parts;
+  };
   const pricing: DashboardPricing | null = data.meta.pricing ?? null;
 
   /** Return one call's estimate, or null when it is unpriced or has no pricing. */
@@ -302,7 +321,9 @@ export function createDashboardCalculations(input: unknown) {
     let end = maximum;
     if (period === "custom") {
       start = customStart ?? exportStart;
-      end = customEnd ?? maximum;
+      // An open end runs to the export's declared end, which the export covers
+      // even after its latest activity, and to the latest activity otherwise.
+      end = customEnd ?? exportEnd ?? maximum;
     } else if (period !== "all") {
       start = new Date(maximum);
       start.setUTCDate(start.getUTCDate() - Number(period) + 1);
@@ -319,6 +340,9 @@ export function createDashboardCalculations(input: unknown) {
       };
     }
 
+    // A chosen period wholly outside the export clamps to an inverted range: it
+    // selects nothing, and is never shown as a one-day period.
+    if (start > end) return { start, end, previous: null, outside: true };
     const width = end.getTime() - start.getTime();
     const previous = {
       start: new Date(start.getTime() - width - 1),
@@ -333,6 +357,7 @@ export function createDashboardCalculations(input: unknown) {
 
   /** Test an ISO timestamp against the inclusive analytical range. */
   function inRange(value: string | null | undefined, range: DashboardRange | null) {
+    if (range?.outside) return false;
     if (!range || !validDate(value)) return !range?.start;
     const time = Date.parse(value);
     return (
@@ -345,6 +370,7 @@ export function createDashboardCalculations(input: unknown) {
     value: number | null | undefined,
     range: DashboardRange | null,
   ) {
+    if (range?.outside) return false;
     if (value === null || value === undefined) return !range?.start;
     const time = Number(value);
     return (
@@ -359,6 +385,8 @@ export function createDashboardCalculations(input: unknown) {
     range: DashboardRange | null,
   ) {
     if (!range) return true;
+    // A period outside the export selects nothing, not even an open conversation.
+    if (range.outside) return false;
     if (!validDate(conversation.startedAt) && !validDate(conversation.endedAt)) {
       return false;
     }
@@ -618,10 +646,15 @@ export function createDashboardCalculations(input: unknown) {
     const selectedEnd =
       range?.end ??
       (() => {
-        const timestamps = slice.turns.map((turn) => turn.startedAt).filter(validDate);
-        return timestamps.length
-          ? new Date(Math.max(...timestamps.map(Date.parse)))
-          : new Date(0);
+        // A reduce, not Math.max(...array): large selections exceed the argument limit.
+        const latest = slice.turns.reduce(
+          (best, turn) =>
+            validDate(turn.startedAt)
+              ? Math.max(best, Date.parse(turn.startedAt))
+              : best,
+          Number.NEGATIVE_INFINITY,
+        );
+        return Number.isFinite(latest) ? new Date(latest) : new Date(0);
       })();
     const endDay = new Date(selectedEnd);
     endDay.setUTCHours(0, 0, 0, 0);
@@ -818,16 +851,10 @@ export function createDashboardCalculations(input: unknown) {
       dailyPeakTokens: timedTokenCalls.length
         ? Math.max(...[...byDate.values()].map((row) => row.values.tokens ?? 0))
         : null,
-      tokenComposition: [
-        [
-          "Input",
-          total(tokenCalls, "uncached_input_tokens") +
-            total(tokenCalls, "cache_write_input_tokens"),
-        ],
-        ["Cache", total(tokenCalls, "cached_input_tokens")],
-        ["Output", total(tokenCalls, "visible_output_tokens")],
-        ["Reasoning", total(tokenCalls, "reasoning_output_tokens")],
-      ],
+      // The parts partition `total_tokens` (input + output + unattributed), so the
+      // ring adds up to the headline total; tokens a provider reports without a
+      // category get their own part, and only when there are any.
+      tokenComposition: tokenParts(tokenCalls),
       tokenSeries,
       availableBreakdowns,
       rankings: {

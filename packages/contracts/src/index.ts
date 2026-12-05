@@ -60,6 +60,8 @@ const DEFAULT_WIDGET_TYPES: readonly DashboardWidgetType[] = [
 
 const FULL_WIDTH_DEFAULTS: ReadonlySet<DashboardWidgetType> = new Set([
   "headline-metrics",
+  "activity",
+  "cohorts",
   "usage-insights",
   "conversation-explorer",
 ]);
@@ -80,6 +82,8 @@ function defaultWidgets(): DashboardWidgetV1[] {
     let width = 6;
     if (FULL_WIDTH_DEFAULTS.has(type)) {
       if (leftTaken) {
+        // A half-width widget left alone takes the whole row instead of leaving a gap.
+        widenLast(widgets);
         row += 1;
         leftTaken = false;
       }
@@ -101,7 +105,13 @@ function defaultWidgets(): DashboardWidgetV1[] {
       config: {},
     });
   }
+  if (leftTaken) widenLast(widgets);
   return widgets;
+}
+
+function widenLast(widgets: DashboardWidgetV1[]) {
+  const last = widgets.at(-1);
+  if (last) last.size = { ...last.size, width: DASHBOARD_GRID_COLUMNS };
 }
 
 /** Canonical replacement for the pre-layout dashboard composition. */

@@ -20,9 +20,7 @@ export default async function LoginPage({
       <section className="login-card" aria-labelledby="login-title">
         <p className="eyebrow">Private analytics</p>
         <h1 id="login-title">CLI Consumption</h1>
-        <p>
-          Sign in to view metadata-only reporting. Provider content is never displayed.
-        </p>
+        <p>Metadata only. Prompts and responses are never displayed.</p>
         {reason === "session" ? (
           <p className="callout">Your session expired. Sign in again to continue.</p>
         ) : null}

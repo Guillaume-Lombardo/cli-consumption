@@ -35,11 +35,14 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     .locator('[data-widget-type="headline-metrics"] .metric-card')
     .filter({ hasText: "Est. cost" });
   await expect(costMetric).toContainText("$0.01");
-  await expect(costMetric).toContainText("not an invoice");
+  await expect(costMetric).toHaveAttribute("title", /not an invoice/);
+  // One cost basis note: a visible label whose title names the pricing version.
   await expect(
-    page.getByText(
-      "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
-    ),
+    page
+      .getByTitle(
+        "Estimate at public API list prices (USD, pricing 2026.12.04): an estimate, not an invoice.",
+      )
+      .first(),
   ).toBeVisible();
   const layoutWidgets = page.locator("[data-widget-type]");
   await expect(layoutWidgets).toHaveCount(13);
@@ -259,7 +262,14 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   let exported = "";
   for await (const chunk of stream) exported += chunk.toString();
   expect(exported).toContain('data-profile="share-safe"');
-  expect(exported).toContain('data-theme="dark"');
+  // The snapshot keeps the theme on screen, which follows the system until chosen.
+  const shownTheme = await page.evaluate(
+    () =>
+      document.documentElement.dataset.theme ??
+      (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
+  );
+  expect(["dark", "light"]).toContain(shownTheme);
+  expect(exported).toContain(`data-theme="${shownTheme}"`);
   expect(exported).toContain('data-widget-count="10"');
   expect(exported).toContain("project-a offline export");
   expect(exported).not.toContain("e2e-export-token");
@@ -288,8 +298,8 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
     await page.evaluate(async () => {
       await document.fonts.ready;
       return (
-        document.fonts.check('16px "Inter Variable"') &&
-        getComputedStyle(document.body).fontFamily.startsWith('"Inter Variable"')
+        document.fonts.check('16px "Martian Mono Variable"') &&
+        getComputedStyle(document.body).fontFamily.startsWith('"Martian Mono Variable"')
       );
     }),
   ).toBe(true);
@@ -437,4 +447,76 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
     animations: "disabled",
     maxDiffPixelRatio: 0.005,
   });
+});
+
+test("draws the headline trend and the token series at one grain", async ({ page }) => {
+  await collectorAction("reset");
+  // A real 90-day window on the default layout (Activity full width): daily
+  // columns when every trend is wider than 30rem, weekly ones for all of them as
+  // soon as one is narrower. At 850 px the side-by-side headline trend is the
+  // narrow one while the full-width token series is not.
+  await collectorAction("echo-window");
+  await collectorAction("default-layout");
+  await page.goto("/login");
+  await page.getByLabel("Dashboard password").fill("e2e dashboard password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/dashboard\?range=30$/);
+  const grainsAt = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 });
+    const trends = page.locator(".trend:not(.trend-empty)");
+    await expect(trends).toHaveCount(2);
+    return trends.evaluateAll((figures) => {
+      const rem = Number.parseFloat(
+        getComputedStyle(document.documentElement).fontSize,
+      );
+      const narrowest = Math.min(
+        ...figures.map((figure) => figure.getBoundingClientRect().width),
+      );
+      return {
+        expected: narrowest <= 30 * rem ? "week" : "day",
+        grains: figures.map((figure) =>
+          [...figure.querySelectorAll<HTMLElement>(".trend-variant")]
+            .filter((variant) => getComputedStyle(variant).display !== "none")
+            .map((variant) => variant.dataset.grain)
+            .join(","),
+        ),
+        narrowest: Math.round(narrowest),
+      };
+    });
+  };
+  const open = async () => {
+    await page.goto("/dashboard?range=custom&from=2026-06-04&to=2026-09-02");
+    await expect(page.locator(".headline-period b")).toHaveText(/90 d$/);
+  };
+
+  await open();
+  const seen = new Set<string>();
+  for (const width of [390, 700, 850, 1100, 1440]) {
+    await expect
+      .poll(
+        async () => {
+          const { expected, grains } = await grainsAt(width);
+          return grains.every((grain) => grain === expected);
+        },
+        { message: `one grain at ${width} px` },
+      )
+      .toBe(true);
+    const { grains, narrowest } = await grainsAt(width);
+    seen.add(grains[0] ?? "");
+    expect(grains, `${width} px, narrowest trend ${narrowest} px`).toHaveLength(2);
+  }
+  // At 850 px the narrow headline trend makes the full-width series weekly too.
+  expect((await grainsAt(850)).grains).toEqual(["week", "week"]);
+  // The sweep crosses the threshold, so both grains are exercised.
+  expect([...seen].sort()).toEqual(["day", "week"]);
+
+  // A three-column Activity widget on a wide page keeps both trends weekly.
+  await collectorAction("activity-width/3");
+  await open();
+  await expect(page.locator('[data-widget-type="activity"]')).toHaveAttribute(
+    "data-size-width",
+    "3",
+  );
+  await page.setViewportSize({ width: 960, height: 900 });
+  await expect.poll(async () => (await grainsAt(960)).grains).toEqual(["week", "week"]);
 });

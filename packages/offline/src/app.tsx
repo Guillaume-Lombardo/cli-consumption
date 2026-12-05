@@ -4,28 +4,45 @@ import {
 } from "@cli-consumption/analytics";
 import {
   assertDashboardDatasetV1,
-  dashboardLayoutComposition,
   type DashboardDatasetV1,
   type DashboardWidgetType,
+  dashboardLayoutComposition,
 } from "@cli-consumption/contracts";
 import {
+  COMPARISON_TITLE,
+  comparableWindow,
   costBasis,
   costHelp,
   formatConversationCost,
-  formatCostSummary,
   formatDuration,
   formatPercent,
+  formatBounds,
+  formatOutsideExport,
+  selectionBounds,
+  formatPeriod,
+  formatTimestamp,
+  plottedSpan,
+  formatTokenCount,
 } from "@cli-consumption/ui";
 import {
   ActivityCatalog,
+  CompletionGauge,
   Bars,
+  ConversationCards,
   CostBreakdown,
   DashboardLayoutGrid,
+  HeadlineMetrics,
   Metric,
+  PressureGauge,
+  ScrollRegion,
   Section,
+  ThemeGlyph,
+  tokenTrend,
+  TokenCount,
+  tokensExact,
   UsageInsightsPanel,
 } from "@cli-consumption/ui/react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 declare global {
@@ -50,13 +67,6 @@ const number = (value: number | null | undefined) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? "—"
     : Intl.NumberFormat("en").format(Math.round(value));
-const short = (value: number | null | undefined) =>
-  value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : Intl.NumberFormat("en", {
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(value);
 
 function group<T>(
   rows: readonly T[],
@@ -105,12 +115,7 @@ function Cohorts({
         </select>
       </label>
       {rows.length ? (
-        <section
-          className="table-scroll"
-          aria-label="Scrollable cohort comparison"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion label="Scrollable cohort comparison">
           <table>
             <thead>
               <tr>
@@ -129,7 +134,9 @@ function Cohorts({
                   <td>{row.label}</td>
                   <td>{number(row.turns)}</td>
                   <td>{formatDuration(row.durationP50)}</td>
-                  <td>{short(row.tokensP50)}</td>
+                  <td>
+                    <TokenCount value={row.tokensP50} />
+                  </td>
                   <td>{row.toolsPerTurn.toFixed(1)}</td>
                   <td>{formatPercent(row.pressureP95)}</td>
                   <td>{formatPercent(row.abortRate)}</td>
@@ -137,7 +144,7 @@ function Cohorts({
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
       ) : (
         <p className="empty">No cohort has enough data for this selection.</p>
       )}
@@ -159,28 +166,106 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       provider: "",
     };
   });
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
+  // A theme embedded by the export, or picked here, is explicit; otherwise the
+  // stylesheet and the toggle label follow the system preference as it changes.
+  const [themeChoice, setThemeChoice] = useState<"dark" | "light" | null>(() => {
     const embedded = globalThis.__CLI_CONSUMPTION_THEME__;
-    if (embedded === "dark" || embedded === "light") return embedded;
-    return window.matchMedia("(prefers-color-scheme: light)").matches
-      ? "light"
-      : "dark";
+    return embedded === "dark" || embedded === "light" ? embedded : null;
   });
+  const [systemScheme, setSystemScheme] = useState<"dark" | "light">(() =>
+    window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark",
+  );
+  const theme = themeChoice ?? systemScheme;
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: light)");
+    const follow = () => setSystemScheme(media?.matches ? "light" : "dark");
+    media?.addEventListener?.("change", follow);
+    return () => media?.removeEventListener?.("change", follow);
+  }, []);
   const [selectedConversation, setSelectedConversation] = useState<number | null>(null);
-  document.documentElement.dataset.theme = theme;
+  useEffect(() => {
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
+    else delete document.documentElement.dataset.theme;
+  }, [themeChoice]);
 
   const range = calculations.rangeFor(period, custom);
+  // A bounded export knows only its own window; an unbounded one, all history.
+  const coverage = useMemo(() => {
+    const at = (value: string | null | undefined) =>
+      value && Number.isFinite(Date.parse(value)) ? new Date(value) : null;
+    return {
+      since: at(data.meta.exportWindow?.since),
+      until: at(data.meta.exportWindow?.until),
+    };
+  }, [data]);
   const slice = calculations.selectSlice({ ...filters, range });
   const metrics = calculations.metrics(slice);
   const calls = calculations.semanticTokenCalls(slice);
   const catalog = calculations.chartCatalog(slice, range);
   const cost = calculations.costSummary(slice.calls);
   const currency = data.meta.pricing?.currency;
+  // A selection without a chosen end ("all", or a custom range without "To")
+  // runs to the export's end or to the latest data: it has no length to compare,
+  // as in the persistent dashboard, so no previous period is shown.
+  const openEnd = period === "all" || (period === "custom" && !custom.to);
+  const previousRange = openEnd ? null : range?.previous;
+  // The previous period of equal length, under the rule shared with the persistent
+  // dashboard: no conversation there, or a period outside the export window, means
+  // no baseline, so no change is shown rather than "new".
+  const candidateSlice = previousRange
+    ? calculations.selectSlice({
+        ...filters,
+        range: { ...previousRange, previous: null },
+      })
+    : null;
+  const comparable = comparableWindow(previousRange, {
+    conversations: candidateSlice?.conversations.length ?? 0,
+    coverage,
+  });
+  const previousSlice = comparable ? candidateSlice : null;
+  const previousMetrics = previousSlice ? calculations.metrics(previousSlice) : null;
+  const trend = tokenTrend(catalog, !range?.start);
+  // The total covers the whole period; only the chart is bounded (52 UTC weeks),
+  // so the plotted span is named on the chart, never on the total.
+  const trendNote = plottedSpan(trend, range?.start ?? null);
+  const periodDays = range?.start
+    ? Math.round(
+        (Date.UTC(
+          range.end.getUTCFullYear(),
+          range.end.getUTCMonth(),
+          range.end.getUTCDate(),
+        ) -
+          Date.UTC(
+            range.start.getUTCFullYear(),
+            range.start.getUTCMonth(),
+            range.start.getUTCDate(),
+          )) /
+          86_400_000,
+      ) + 1
+    : 0;
+  // The bounds that apply: a rolling period, a chosen date or the export window.
+  // Without a chosen end, the end is the export's own, else none.
+  const bounds = selectionBounds(range, { openEnd, exportUntil: coverage.until });
+  // A chosen period with no overlap keeps the dates entered and names the export.
+  const periodLabel = range?.outside
+    ? formatOutsideExport(custom, {
+        exportSince: coverage.since,
+        exportUntil: coverage.until,
+      })
+    : formatBounds(bounds.since, bounds.until);
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,
     (item) => item.kind,
     (item) => item.durationMs ?? 0,
+  );
+  // The explorer lists the latest conversations first, as the persistent one does.
+  const explored = useMemo(
+    () =>
+      [...slice.conversations].sort((left, right) =>
+        String(right.startedAt ?? "").localeCompare(String(left.startedAt ?? "")),
+      ),
+    [slice.conversations],
   );
   const selected = slice.conversations.find(
     (conversation) => conversation.key === selectedConversation,
@@ -206,6 +291,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   const compacted = new Set(slice.compactions.map((item) => item.conversationKey)).size;
   const delegated = new Set(slice.subagents.map((item) => item.conversationKey)).size;
 
+  // Share-safe timestamps are rounded to the UTC day: show the day, not 00:00.
+  const started = (value: string | null) =>
+    value ? (
+      <time dateTime={value}>
+        {formatTimestamp(value, { dateOnly: data.meta.shareSafe })}
+      </time>
+    ) : (
+      "Unknown"
+    );
+
   function updateFilter(key: FilterKey, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
     setSelectedConversation(null);
@@ -213,42 +308,58 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
 
   const widgetContent: Record<DashboardWidgetType, ReactNode> = {
     "headline-metrics": (
-      <section className="metric-grid" id="cards" aria-label="Headline metrics">
-        <Metric
-          label="Closed turns"
-          value={number(metrics.completed + metrics.aborted)}
-        />
-        <Metric label="Active days" value={number(metrics.activeDays)} />
-        <Metric label="Conversations" value={number(slice.conversations.length)} />
-        <Metric
-          label="Total tokens"
-          value={number(metrics.tokens)}
-          help="Local provider counters; not billing data."
-        />
-        <Metric label="Median tokens / turn" value={short(metrics.tokensPerTurn)} />
-        <Metric label="Median TTFT" value={formatDuration(metrics.ttftP50)} />
-        <Metric label="Median duration" value={formatDuration(metrics.durationP50)} />
-        <Metric
-          label={data.meta.shareSafe ? "Summed turn time" : "Active time"}
-          value={formatDuration(metrics.activeMs)}
-        />
-        <Metric label="Daily token peak" value={short(catalog.dailyPeakTokens)} />
-        <Metric label="Turn rate" value={`${metrics.throughput.toFixed(1)}/h`} />
-        <Metric
-          label="Context pressure p95"
-          value={formatPercent(metrics.pressureP95)}
-        />
-        <Metric label="Model calls" value={number(slice.calls.length)} />
-        <Metric
-          label="Est. cost"
-          value={formatCostSummary(cost, currency)}
-          help={costHelp(cost)}
-        />
-      </section>
+      <HeadlineMetrics
+        activeTimeLabel={data.meta.shareSafe ? "Summed turn time" : "Active time"}
+        comparison={
+          previousSlice && comparable
+            ? {
+                label: `vs prior ${periodDays} d`,
+                span: formatPeriod(comparable.start, comparable.end),
+                title: COMPARISON_TITLE,
+              }
+            : null
+        }
+        currency={currency}
+        id="cards"
+        period={periodLabel}
+        previous={
+          previousSlice && previousMetrics
+            ? {
+                activeDays: previousMetrics.activeDays,
+                closedTurns: previousMetrics.completed + previousMetrics.aborted,
+                conversations: previousSlice.conversations.length,
+                cost: calculations.costSummary(previousSlice.calls),
+                tokens: previousMetrics.tokens,
+              }
+            : null
+        }
+        tokensHelp="Local provider counters · not billing data"
+        trend={trend}
+        trendNote={trendNote}
+        values={{
+          activeDays: metrics.activeDays,
+          activeMs: metrics.activeMs,
+          closedTurns: metrics.completed + metrics.aborted,
+          conversations: slice.conversations.length,
+          cost,
+          dailyPeakTokens: catalog.dailyPeakTokens,
+          durationP50: metrics.durationP50,
+          modelCalls: slice.calls.length,
+          pressureP95: metrics.pressureP95,
+          throughput: metrics.throughput,
+          tokens: metrics.tokens,
+          tokensPerTurn: metrics.tokensPerTurn,
+          ttftP50: metrics.ttftP50,
+        }}
+      />
     ),
     activity: (
-      <Section title="Activity" note="52 UTC weeks · missing days are not zero">
-        <ActivityCatalog catalog={catalog} currency={currency} />
+      <Section title="Activity" note="52 UTC weeks · missing ≠ zero">
+        <ActivityCatalog
+          catalog={catalog}
+          currency={currency}
+          trimLeadingDays={!range?.start}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["provider", "project", "model"]}
@@ -257,13 +368,17 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     tools: (
-      <Section title="Tools" note="names only">
+      <Section title="Tools" note="calls · names only">
         <Bars rows={catalog.rankings.tools} />
       </Section>
     ),
     models: (
-      <Section title="Models" note="provider-reported tokens · estimated cost">
-        <Bars rows={catalog.rankings.models} value={short} />
+      <Section title="Models" note="tokens · est. cost">
+        <Bars
+          rows={catalog.rankings.models}
+          value={formatTokenCount}
+          exact={tokensExact}
+        />
         <CostBreakdown
           currency={currency}
           dimensions={["model"]}
@@ -282,7 +397,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "workflow-complexity": (
-      <Section title="Workflow complexity" note="content-free metadata">
+      <Section title="Workflow complexity">
         <div className="mini-grid">
           <Metric
             label="Turns using tools"
@@ -313,34 +428,30 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "turn-outcomes": (
-      <Section title="Turn outcomes" note="technical status, not task quality">
-        <Bars rows={outcomes} />
+      <Section title="Turn outcomes" note="technical status · not quality">
+        <CompletionGauge rows={outcomes} />
       </Section>
     ),
     "context-pressure": (
       <Section title="Context pressure" note="input / context window">
+        <PressureGauge
+          median={calculations.percentile(pressures, 0.5)}
+          p95={calculations.percentile(pressures, 0.95)}
+        />
         <div className="mini-grid">
-          <Metric
-            label="Median pressure"
-            value={formatPercent(calculations.percentile(pressures, 0.5))}
-          />
-          <Metric
-            label="Pressure p95"
-            value={formatPercent(calculations.percentile(pressures, 0.95))}
-          />
           <Metric label="Context samples" value={number(slice.contexts.length)} />
           <Metric label="Turn configurations" value={number(slice.settings.length)} />
         </div>
       </Section>
     ),
     "technical-work-items": (
-      <Section title="Technical work items" note="content-free intervals">
+      <Section title="Technical work items" note="time by kind">
         <Bars rows={work} value={formatDuration} />
       </Section>
     ),
     cohorts: <Cohorts calculations={calculations} slice={slice} />,
     "data-quality": (
-      <Section title="Data quality" note="coverage and ingestion health">
+      <Section title="Data quality" note="coverage · ingestion">
         <div className="mini-grid">
           <Metric label="Duration coverage" value={formatPercent(durationCoverage)} />
           <Metric label="Malformed records" value={number(malformed)} />
@@ -358,21 +469,16 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
       </Section>
     ),
     "usage-insights": (
-      <Section title="Usage insights" note="estimates from content-free metadata">
+      <Section title="Usage insights">
         <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
       </Section>
     ),
     "conversation-explorer": (
-      <Section title="Conversation explorer" note="complete related rows">
+      <Section title="Conversation explorer">
         <span className="muted" id="conversationCount">
           {slice.conversations.length} conversations
         </span>
-        <section
-          className="table-scroll"
-          aria-label="Scrollable conversations"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: overflow regions need keyboard access in Safari.
-          tabIndex={0}
-        >
+        <ScrollRegion className="conversation-table" label="Scrollable conversations">
           <table id="table">
             <thead>
               <tr>
@@ -381,23 +487,32 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
                 <th>Machine</th>
                 <th>Project</th>
                 <th>Models</th>
-                <th>Turns</th>
-                <th>Tokens</th>
-                <th>Est. cost</th>
+                <th className="num">Turns</th>
+                <th className="num">Tokens</th>
+                <th className="num">Est. cost</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {slice.conversations.map((conversation) => (
-                <tr key={conversation.key}>
-                  <td>{conversation.startedAt ?? "Unknown"}</td>
+              {explored.map((conversation) => (
+                <tr
+                  aria-current={
+                    conversation.key === selectedConversation ? "true" : undefined
+                  }
+                  key={conversation.key}
+                >
+                  <td>{started(conversation.startedAt)}</td>
                   <td>{conversation.provider}</td>
                   <td>{conversation.machine}</td>
                   <td>{conversation.project}</td>
                   <td>{conversation.models.join(", ") || "Unknown"}</td>
-                  <td>{number(conversation.turns)}</td>
-                  <td>{short(conversation.total_tokens)}</td>
-                  <td>{formatConversationCost(conversation, currency)}</td>
+                  <td className="num">{number(conversation.turns)}</td>
+                  <td className="num">
+                    <TokenCount value={conversation.total_tokens} />
+                  </td>
+                  <td className="num">
+                    {formatConversationCost(conversation, currency)}
+                  </td>
                   <td>
                     <button
                       className="secondary inspect"
@@ -411,7 +526,22 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
               ))}
             </tbody>
           </table>
-        </section>
+        </ScrollRegion>
+        <ConversationCards
+          items={explored.map((conversation) => ({
+            cost: formatConversationCost(conversation, currency),
+            id: String(conversation.key),
+            machine: conversation.machine,
+            models: conversation.models.join(", ") || "Unknown model",
+            project: conversation.project,
+            provider: conversation.provider,
+            selected: conversation.key === selectedConversation,
+            started: started(conversation.startedAt),
+            tokens: conversation.total_tokens,
+            turns: number(conversation.turns),
+          }))}
+          onInspect={(id) => setSelectedConversation(Number(id))}
+        />
         {selected ? (
           <section className="detail-card" aria-label="Conversation detail">
             <h3>{selected.project}</h3>
@@ -442,25 +572,31 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         <div className="hero-intro">
           <h1>CLI Consumption</h1>
           <div className="hero-copy">
-            <p className="eyebrow">Portable local-first report</p>
-            <p>
-              Activity, responsiveness, token composition, and workflows — never
-              prompts, responses, or tool arguments.
+            <p className="eyebrow">
+              Offline snapshot · metadata only, no prompts or responses
             </p>
             {data.meta.shareSafe ? (
-              <strong className="privacy-badge" id="privacyBadge">
-                Share-safe dashboard
+              <strong
+                className="privacy-badge"
+                id="privacyBadge"
+                title="Share-safe dashboard: pseudonymized labels, grouped tools, rounded timestamps"
+              >
+                Share-safe
               </strong>
             ) : null}
           </div>
         </div>
         <button
+          aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
           className="secondary"
           id="themeToggle"
           type="button"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          onClick={() => setThemeChoice(theme === "dark" ? "light" : "dark")}
         >
-          {theme === "dark" ? "Light theme" : "Dark theme"}
+          <ThemeGlyph to={theme === "dark" ? "light" : "dark"} />
+          <span className="theme-word">
+            {theme === "dark" ? "Light theme" : "Dark theme"}
+          </span>
         </button>
       </header>
       <section className="filter-panel" aria-label="Dashboard filters">
@@ -521,22 +657,22 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         widgets={layout}
         renderWidget={(type) => widgetContent[type as DashboardWidgetType]}
       />
-      <details>
-        <summary>Metric definitions and privacy notes</summary>
-        <p>
-          Token events are local usage metadata, not billing data. Detailed reports
-          contain operational labels and timestamps. Share-safe reports pseudonymize
-          labels, group tools, and round timestamps.
-        </p>
-        <p id="costNotice">
-          {costBasis(data.meta.pricing)} Subscription usage is shown as its
-          API-equivalent value. Calls without a list price (unknown model, non-additive
-          token semantics, missing or unattributed tokens) show n/a and are never
-          counted as zero; a sum that leaves them out is marked partial.
-        </p>
-      </details>
       <footer>
-        Generated as one self-contained file. It performs no network request.
+        <details>
+          <summary>Definitions and privacy notes</summary>
+          <p>
+            Token events are local usage metadata, not billing data. Detailed reports
+            contain operational labels and timestamps. Share-safe reports pseudonymize
+            labels, group tools, and round timestamps.
+          </p>
+          <p id="costNotice">
+            {costBasis(data.meta.pricing)} Subscription usage is shown as its
+            API-equivalent value. Calls without a list price (unknown model,
+            non-additive token semantics, missing or unattributed tokens) show n/a and
+            are never counted as zero; a sum that leaves them out is marked partial.
+          </p>
+        </details>
+        <p>Self-contained file · no network requests.</p>
       </footer>
     </main>
   );

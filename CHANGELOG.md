@@ -111,6 +111,44 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Redesign both dashboards (persistent and offline) around one headline band: total
+  tokens for the selected period beside a daily trend with its peak labelled, then
+  estimated cost, closed turns, active days and conversations with a neutral change
+  against the previous period of equal length, then a dense readout of secondary
+  measurements. The period and its comparison window are always named. Sections are
+  numbered, panel notes are shortened, charts gain exact-value tables, and the light
+  and dark palettes are revalidated for contrast and colour-vision deficiency. The
+  bundled font is now Martian Mono (SIL OFL 1.1, four subsets), which roughly halves
+  the offline stylesheet; dashboards still make no network requests. Both follow the
+  system light or dark preference until a theme is chosen, including the sign-in
+  page. Both dashboards apply one comparison rule: a change is shown only against
+  a previous period that has conversations and, in a bounded offline export, lies
+  inside the exported window; a cost change also needs both periods fully priced.
+  Long periods are drawn per UTC week or month, and the token series shares the
+  headline trend's axis. Each chart takes the form that fits its data: the token
+  mix is a ring with its total at the centre, turn outcomes a completion gauge,
+  context pressure one 0–100% track with its median and p95, the overall token
+  series and the weekly compaction trend dotted lines with their values written,
+  and the activity calendar fills each level to its own height. A period with a
+  single bound reads "from 3 Aug 2026" or "until 16 Aug 2026" rather than "All
+  history"; offline, an open end stops at the export's end and shows no comparison,
+  and a period that misses the export entirely keeps the dates entered and reads
+  "outside the export" with the export's dates, never an invented day. The token
+  mix adds a hatched "Unattributed" sector when a provider reports tokens it does
+  not split, so the ring's total equals the headline total.
+  Long row labels wrap instead of widening tables. The context pressure gauge keeps
+  its track and p95 tick in forced colours, marks a value above 100% at the end of
+  its track, and keeps its labels inside the track at any width; both gauges are
+  drawn as inline SVG with their numbers in HTML. A token share is never written as
+  0% or 100% while another counter is non-zero. Token counts outside the detail
+  tables read compactly in three significant digits ("4.56M", "124k"), with the
+  exact count in their title and accessible text. Activity and Cohorts span the full width by default, and
+  narrow screens get conversation cards and sideways-scrolling tables. After a
+  failed reload, the persistent dashboard no longer shows, explores or exports a
+  selection that the filters no longer describe. `npm run check:contrast` measures
+  every painted colour pair in both themes against WCAG AA and runs in
+  `npm run verify` (G1L-911).
+
 - `report insights` computes its indicators with SQL aggregates on SQLite and
   PostgreSQL instead of loading the dashboard dataset, so a year of history no longer
   hits the 250,000-record or 128 MiB selected-value limit and needs no `--since`.

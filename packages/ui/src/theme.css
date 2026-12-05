@@ -2074,6 +2074,38 @@ footer p {
   margin: 0;
 }
 
+.quota-row {
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.quota-kind {
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 0.5rem;
+  margin-block: 0.375rem 0.625rem;
+  color: var(--muted);
+}
+
+.quota-row[data-kind="heuristic"] .quota-kind {
+  border-inline-start: 2px dashed var(--control-border);
+}
+
+.quota-readouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.quota-readouts dt {
+  color: var(--muted);
+}
+
+.quota-readouts dd {
+  margin: 0;
+}
+
 .muted {
   color: var(--muted);
 }

@@ -33,9 +33,19 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Provider-reported quota window slot, duration, percentage used, observation and
   reset timestamps, and coarse limit reason and spend-control state. These samples
   travel in signed snapshots and sync requests. The detailed terminal block report
-  displays quota details with the provider and source-machine label. Dashboard and
-  CSV output omit the quota samples. The collection path discards account, plan,
-  limit name and ID, model alias, credit balance, and individual spend details.
+  displays quota details with the provider and source-machine label. The detailed
+  dashboard dataset and offline HTML can expose a bounded snapshot of active
+  time-based windows and heuristic activity blocks. It includes the report time,
+  provider and machine labels, window slot and duration, start/end timestamps,
+  percentage used, local tokens per minute and projected exhaustion when available.
+  Active windows can begin before the selected period. These figures can disclose
+  usage outside the collector and precise work patterns. Raw samples, individual
+  observation timestamps, limit reasons and spend-control states are excluded.
+  HTTP dashboard and export requests require an authenticated read to include it,
+  even on loopback. Share-safe dashboard datasets and HTML omit the entire snapshot,
+  including heuristic blocks. CSV continues to omit quota data. The collection path
+  discards account, plan, limit name and ID, model alias, credit balance, and
+  individual spend details.
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
 - Git commit counters from explicitly selected repositories, described under
@@ -556,9 +566,10 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 `retention --apply` can purge them when the statusline is idle or recording is off.
 
 Statusline quota observations are local only. They are explicitly excluded from
-snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
-schema is 7. The local `report blocks` view exposes these observations without
-associating them with a conversation, machine, or account. The separate collector
+snapshot extraction, signed snapshot files, `upload-db`, sync, dashboards, and
+offline HTML. The snapshot schema is 7. The local `report blocks` view exposes
+these observations without associating them with a conversation, machine, or
+account. The separate collector
 budget endpoint can publish a derived status with explicit operator authorization.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`

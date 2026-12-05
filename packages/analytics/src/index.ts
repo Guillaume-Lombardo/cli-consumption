@@ -48,6 +48,8 @@ export interface DashboardRange {
   start: Date | null;
   end: Date;
   previous: { start: Date; end: Date } | null;
+  /** End of the latest activity day before the range is clipped to the export. */
+  activityDayEnd?: Date;
   allHistory?: boolean;
   /**
    * The chosen period does not overlap the exported data: `start` is after `end`,
@@ -312,8 +314,9 @@ export function createDashboardCalculations(input: unknown) {
       ? dates.reduce((maximum, value) => Math.max(maximum, value), -Infinity)
       : (customEnd ?? exportEnd ?? customStart ?? exportStart)?.getTime();
     if (latest === undefined) return null;
-    let maximum = new Date(latest);
-    maximum.setUTCHours(23, 59, 59, 999);
+    const activityDayEnd = new Date(latest);
+    activityDayEnd.setUTCHours(23, 59, 59, 999);
+    let maximum = activityDayEnd;
     if (exportEnd && exportEnd < maximum) maximum = exportEnd;
     if (exportStart && maximum < exportStart) maximum = exportStart;
 
@@ -331,10 +334,10 @@ export function createDashboardCalculations(input: unknown) {
     }
     if (exportStart && (!start || start < exportStart)) start = exportStart;
     if (exportEnd && end > exportEnd) end = exportEnd;
+    const selection = { start, end, activityDayEnd };
     if (!start) {
       return {
-        start: null,
-        end,
+        ...selection,
         previous: null,
         allHistory: period === "all" && !exportEnd,
       };
@@ -342,15 +345,14 @@ export function createDashboardCalculations(input: unknown) {
 
     // A chosen period wholly outside the export clamps to an inverted range: it
     // selects nothing, and is never shown as a one-day period.
-    if (start > end) return { start, end, previous: null, outside: true };
+    if (start > end) return { ...selection, previous: null, outside: true };
     const width = end.getTime() - start.getTime();
     const previous = {
       start: new Date(start.getTime() - width - 1),
       end: new Date(start.getTime() - 1),
     };
     return {
-      start,
-      end,
+      ...selection,
       previous: exportStart && previous.start < exportStart ? null : previous,
     };
   }

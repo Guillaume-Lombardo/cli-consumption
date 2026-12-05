@@ -104,6 +104,11 @@ export const WIDGET_CATALOG: Record<
     metrics: "conversation metadata and detail",
     title: "Conversation explorer",
   },
+  "quota-windows": {
+    description: "Active provider windows and local five-hour activity blocks.",
+    metrics: "quota use, reset, local rate, projected exhaustion",
+    title: "Quota windows",
+  },
 };
 
 function clone(layout: DashboardLayoutV1): DashboardLayoutV1 {

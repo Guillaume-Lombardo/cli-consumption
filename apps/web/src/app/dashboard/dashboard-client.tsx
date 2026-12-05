@@ -5,6 +5,7 @@ import {
   type DashboardSlice,
 } from "@cli-consumption/analytics";
 import {
+  assertDashboardDatasetV1,
   type DashboardLayoutV1,
   type DashboardWidgetType,
   type DashboardWidgetV1,
@@ -35,6 +36,8 @@ import {
   HeadlineMetrics,
   Metric,
   PressureGauge,
+  QuotaDefinitions,
+  QuotaWindows,
   ScrollRegion,
   Section,
   ThemeGlyph,
@@ -595,6 +598,12 @@ function MetricsView({
         currency={currency}
         onSessionExpired={onSessionExpired}
         query={query}
+      />
+    ),
+    "quota-windows": (
+      <QuotaWindows
+        snapshot={data.meta.quotaSnapshot}
+        shareSafe={data.meta.shareSafe}
       />
     ),
   };
@@ -1214,6 +1223,7 @@ export function DashboardClient() {
         .then((previousPayload) => {
           if (controller.signal.aborted) return;
           if (!sameWindow(previousPayload?.window, prior.window)) return;
+          assertDashboardDatasetV1(previousPayload);
           setPrevious({
             data: previousPayload,
             query,
@@ -1238,6 +1248,7 @@ export function DashboardClient() {
       .then((payload) => {
         // A response that resolved just before a new query must not replace it.
         if (controller.signal.aborted) return;
+        assertDashboardDatasetV1(payload);
         setLoaded({
           data: payload,
           query,
@@ -1263,6 +1274,9 @@ export function DashboardClient() {
   // After a failure the last selection is not shown under filters it no longer
   // matches: the error says so and offers a retry instead.
   const current = loaded?.query === query ? loaded : null;
+  const showsQuota = (
+    editingLayout ? layoutHistory.present : layoutBaseline
+  ).widgets.some((widget) => widget.type === "quota-windows");
   // A comparison answered for a failed attempt never pairs with a later retry.
   const comparison = current && previous?.request === current.request ? previous : null;
   const comparing =
@@ -1646,11 +1660,27 @@ export function DashboardClient() {
             slice={current.slice}
           />
         ) : (
-          <section className="empty-state">
-            <h2>No activity in this selection</h2>
-            <p>Choose a wider period or clear one of the operational filters.</p>
-          </section>
+          <>
+            <section className="empty-state">
+              <h2>No activity in this selection</h2>
+              <p>Choose a wider period or clear one of the operational filters.</p>
+            </section>
+            {showsQuota && current.data.meta.quotaSnapshot ? (
+              <QuotaWindows
+                snapshot={current.data.meta.quotaSnapshot}
+                shareSafe={current.data.meta.shareSafe}
+              />
+            ) : null}
+          </>
         )
+      ) : null}
+      {!loading && current && showsQuota ? (
+        <footer>
+          <details>
+            <summary>Quota definitions and privacy</summary>
+            <QuotaDefinitions />
+          </details>
+        </footer>
       ) : null}
     </main>
   );

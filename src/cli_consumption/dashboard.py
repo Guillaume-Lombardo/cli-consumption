@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import cache
 from html import escape
@@ -41,6 +41,7 @@ from cli_consumption.storage import (
     ToolCall,
     initialize_database,
 )
+from cli_consumption.timestamps import canonical_timestamp
 
 # Terminal outcomes are available through the authorized aggregate only.
 _DASHBOARD_USAGE_SIGNALS = tuple(
@@ -60,6 +61,8 @@ TOKEN_FIELDS = (
 )
 DASHBOARD_CONTRACT_VERSION = 1
 MAX_DASHBOARD_RECORDS = 250_000
+MAX_DASHBOARD_QUOTA_ROWS = 100
+MAX_DASHBOARD_QUOTA_SCAN_ROWS = 250_000
 MAX_DASHBOARD_ESTIMATED_BYTES = 128 * 1024 * 1024
 MAX_DASHBOARD_HTML_BYTES = 128 * 1024 * 1024
 MAX_DASHBOARD_INDEX_BYTES = 128 * 1024 * 1024
@@ -134,6 +137,7 @@ def generate_dashboard(
     layout: DashboardLayoutV1 | None = None,
     theme: Literal["dark", "light"] | None = None,
     pricing: PriceTable | None = None,
+    include_quota: bool = True,
 ) -> None:
     if theme not in (None, "dark", "light"):
         raise ValueError("invalid_dashboard_theme")
@@ -150,6 +154,10 @@ def generate_dashboard(
             filters=filters or ReportFilters(),
             pricing=pricing,
             insight_signals=True,
+            quota_snapshot=include_quota
+            and any(
+                widget.type == "quota-windows" for widget in validated_layout.widgets
+            ),
         )
         _atomic_write(
             output,
@@ -171,6 +179,7 @@ def build_dashboard_dataset(
     filters: ReportFilters | None = None,
     timeout_seconds: float | None = None,
     pricing: PriceTable | None = None,
+    include_quota: bool = True,
 ) -> dict[str, Any]:
     """Build one bounded dashboard dataset from a coherent database snapshot."""
     initialize_database(engine)
@@ -187,6 +196,7 @@ def build_dashboard_dataset(
             filters=active_filters,
             pricing=pricing,
             insight_signals=True,
+            quota_snapshot=include_quota,
             _connection=connection,
         )
 
@@ -325,6 +335,7 @@ class _DashboardContext:
     conversation_costs: dict[int, _ConversationCost] = field(default_factory=dict)
     # Selected providers that record each usage-insight signal anywhere in storage.
     insight_signals: dict[str, list[str]] = field(default_factory=dict)
+    quota_snapshot: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -407,6 +418,7 @@ def _dashboard_context(
     filters: ReportFilters,
     pricing: PriceTable | None = None,
     insight_signals: bool = False,
+    quota_snapshot: bool = False,
 ) -> _DashboardContext:
     budget = _IndexBudget()
     token_semantics: dict[str, str] = {
@@ -522,7 +534,66 @@ def _dashboard_context(
             if insight_signals
             else {}
         ),
+        quota_snapshot=(
+            _quota_snapshot(connection, window, filters)
+            if quota_snapshot and not share_safe
+            else None
+        ),
     )
+
+
+def _quota_snapshot(
+    connection: Connection, window: ExportWindow, filters: ReportFilters
+) -> dict[str, Any] | None:
+    from cli_consumption.block_report import BlockScanLimitError, active_blocks_on
+
+    # Quotas and local rates apply to a whole provider/machine scope.
+    if filters.projects or filters.models:
+        return None
+    instant = datetime.now(UTC)
+    if window.until is not None and window.until <= instant:
+        if window.until == datetime.min.replace(tzinfo=UTC):
+            return None
+        instant = window.until.astimezone(UTC) - timedelta(microseconds=1)
+    if window.since is not None and window.since > instant:
+        return None
+    try:
+        blocks = active_blocks_on(
+            connection, filters, instant, scan_limit=MAX_DASHBOARD_QUOTA_SCAN_ROWS
+        )
+    except BlockScanLimitError:
+        return {
+            "asOf": canonical_timestamp(instant),
+            "truncated": False,
+            "rows": [],
+            "scanLimited": True,
+        }
+    if not blocks:
+        return None
+    return {
+        "asOf": canonical_timestamp(instant),
+        "truncated": len(blocks) > MAX_DASHBOARD_QUOTA_ROWS,
+        "rows": [
+            {
+                "provider": block["provider"],
+                "machine": block["machine"],
+                "kind": block["kind"],
+                "window": block.get("window"),
+                "windowMinutes": block["window_minutes"],
+                "startedAt": block["started_at"],
+                "endsAt": block["ends_at"],
+                "usedPercent": block.get("used_percent"),
+                "tokensPerMinute": block["tokens_per_minute"],
+                # The terminal reports the observation instant when already at 100%.
+                "projectedExhaustionAt": (
+                    None
+                    if block.get("used_percent") == 100
+                    else block.get("projected_exhaustion_at")
+                ),
+            }
+            for block in blocks[:MAX_DASHBOARD_QUOTA_ROWS]
+        ],
+    }
 
 
 # Token semantics whose cached-input counts are measured (mirrors packages/analytics).
@@ -734,6 +805,7 @@ def _dashboard_payload(
     filters: ReportFilters | None = None,
     pricing: PriceTable | None = None,
     insight_signals: bool = False,
+    quota_snapshot: bool = False,
     _connection: Connection | None = None,
 ) -> dict[str, Any]:
     """Materialize a small payload for tests and direct library callers.
@@ -752,6 +824,7 @@ def _dashboard_payload(
                 filters=filters,
                 pricing=pricing,
                 insight_signals=insight_signals,
+                quota_snapshot=quota_snapshot,
                 _connection=connection,
             )
     context = _dashboard_context(
@@ -761,6 +834,7 @@ def _dashboard_payload(
         filters=filters or ReportFilters(),
         pricing=pricing,
         insight_signals=insight_signals,
+        quota_snapshot=quota_snapshot,
     )
     payload: dict[str, Any] = {
         "contractVersion": DASHBOARD_CONTRACT_VERSION,
@@ -870,6 +944,8 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
         metadata["exportWindow"] = context.window.metadata(
             day_precision=context.share_safe
         )
+    if context.quota_snapshot is not None:
+        metadata["quotaSnapshot"] = context.quota_snapshot
     if context.insight_signals:
         # Version 1 consumers also read the combined coverage under insightSignals.
         metadata["insightSignals"] = context.insight_signals

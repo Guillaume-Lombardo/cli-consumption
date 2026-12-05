@@ -389,8 +389,9 @@ class PaginationStore:
 
 
 class ReportingRuntime:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, *, authenticated_reads: bool = False) -> None:
         self.engine = engine
+        self._authenticated_reads = authenticated_reads
         self.pagination = PaginationStore()
         self._reports = threading.BoundedSemaphore(MAX_CONCURRENT_REPORTS)
         self._exports = threading.BoundedSemaphore(MAX_CONCURRENT_EXPORTS)
@@ -435,6 +436,7 @@ class ReportingRuntime:
                 window=window,
                 filters=query.filters.filters(),
                 timeout_seconds=REPORTING_TIMEOUT_SECONDS,
+                include_quota=self._authenticated_reads,
             )
             payload["contractVersion"] = DASHBOARD_CONTRACT_VERSION
             payload["window"] = window.metadata(
@@ -634,6 +636,7 @@ class ReportingRuntime:
                     timeout_seconds=EXPORT_TIMEOUT_SECONDS,
                     layout=layout,
                     theme=theme,
+                    include_quota=self._authenticated_reads,
                 )
                 return path
             except BaseException:
@@ -649,9 +652,10 @@ def install_reporting_routes(
     authorize_export: Callable[..., None],
     authorize_layout: Callable[..., None],
     authorize_private_read: Callable[..., None],
+    authenticated_reads: bool,
     budgets: BudgetConfig | None,
 ) -> ReportingRuntime:
-    runtime = ReportingRuntime(engine)
+    runtime = ReportingRuntime(engine, authenticated_reads=authenticated_reads)
     app.state.reporting = runtime
     budget_cache: tuple[float, tuple[Status | None, Status | None]] | None = None
     budget_refresh = threading.Lock()
@@ -868,9 +872,16 @@ def _conversation_list_fingerprint(request: ConversationListRequest) -> str:
 
 def _filter_options_from_payload(payload: dict[str, Any]) -> dict[str, list[str]]:
     conversations = payload["conversations"]
+    quota_rows = payload["meta"].get("quotaSnapshot", {}).get("rows", [])
     return {
-        "providers": sorted({str(row["provider"]) for row in conversations}),
-        "machines": sorted({str(row["machine"]) for row in conversations}),
+        "providers": sorted(
+            {str(row["provider"]) for row in conversations}
+            | {row["provider"] for row in quota_rows}
+        ),
+        "machines": sorted(
+            {str(row["machine"]) for row in conversations}
+            | {row["machine"] for row in quota_rows if row["machine"]}
+        ),
         "projects": sorted({str(row["project"]) for row in conversations}),
         "models": sorted(
             {str(model) for row in conversations for model in row.get("models", [])}

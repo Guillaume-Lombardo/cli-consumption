@@ -206,6 +206,63 @@ async function signIn(page: Page) {
 
 test.beforeAll(() => mkdirSync(output, { recursive: true }));
 
+test("quota windows in both dashboards", async ({ browser }) => {
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const quota = readFileSync(
+    resolve(root, "tests/fixtures/dashboard_quota_snapshot.json"),
+    "utf8",
+  );
+  const path = resolve(output, "quota-demo.html");
+  writeFileSync(
+    path,
+    html.replace(
+      '"meta":{"shareSafe":false,',
+      `"meta":{"shareSafe":false,"exportWindow":{"since":null,"until":"2026-08-24T12:00:00.000001Z"},"quotaSnapshot":${quota.replace('"demo-laptop"', '"quota-only-machine"')},`,
+    ),
+  );
+  for (const device of Object.keys(devices) as Device[]) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(pathToFileURL(path).href);
+      for (const renderer of ["offline", "persistent"] as const) {
+        if (renderer === "persistent") await signIn(page);
+        const panel = page.locator('[data-widget-type="quota-windows"]');
+        await expect(panel.getByText("72.5%")).toBeVisible();
+        await expect(
+          panel.getByText("Heuristic · 5-hour activity block"),
+        ).toBeVisible();
+        await expect(panel.getByText("2026-08-24 17:00 CEST")).toBeVisible();
+        await expect(panel.getByText("2026-08-24 15:20 CEST")).toBeVisible();
+        expect(
+          await panel.evaluate((element) => element.scrollWidth - element.clientWidth),
+        ).toBeLessThanOrEqual(1);
+        await page.evaluate(() => document.fonts.ready);
+        await panel.screenshot({
+          path: resolve(output, `${renderer}-${device}-${theme}-quota.png`),
+        });
+        if (renderer === "offline" && device === "narrow" && theme === "light") {
+          await page.locator("#machine").selectOption("quota-only-machine");
+          await expect(panel.getByText("72.5%")).toBeVisible();
+          await expect(
+            panel.getByText("Heuristic · 5-hour activity block"),
+          ).toHaveCount(0);
+          await page.locator("#machine").selectOption("");
+          await page.locator("#provider").selectOption("claude");
+          await expect(panel.getByText("72.5%")).toHaveCount(0);
+          await expect(
+            panel.getByText("Heuristic · 5-hour activity block"),
+          ).toBeVisible();
+          await page.locator("#period").selectOption("custom");
+          await page.locator("#customDates").getByLabel("To").fill("2026-08-20");
+          await expect(panel.getByText("No active window available")).toBeVisible();
+        }
+      }
+      await context.close();
+    }
+  }
+});
+
 for (const device of Object.keys(devices) as Device[]) {
   for (const theme of themes) {
     test(`offline ${device} ${theme}`, async ({ browser }) => {

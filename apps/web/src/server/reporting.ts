@@ -82,13 +82,17 @@ export async function proxyBudgetSummary(
       signal: AbortSignal.timeout(20_000),
     });
     if (
-      upstream.status === 200 &&
+      (upstream.status === 200 || upstream.status === 503) &&
       upstream.headers.get("content-type")?.startsWith("application/json")
     ) {
       const parsed = await readBoundedJsonObject(upstream, 1024);
       if (parsed.status === "ok") {
         const { schema, schema_version, calendar, quota } = parsed.body;
+        if (upstream.status === 503 && parsed.body.detail === "reporting_busy") {
+          return json("reporting_busy", 503);
+        }
         if (
+          upstream.status === 200 &&
           schema === "cli-consumption/budget-summary" &&
           schema_version === 2 &&
           isBudgetStatus(calendar) &&

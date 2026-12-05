@@ -173,6 +173,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep the dashboard's last budget statuses during a busy collector refresh, and
+  clear them across dashboard tabs when one detects session loss (G1L-924).
 - Reuse authenticated collector budget and quota statuses for 30 seconds, bound
   Codex quota history reads to the configured windows, and warn when the budget
   endpoint has no read credential (G1L-921).

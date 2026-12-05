@@ -9,6 +9,7 @@ import {
 } from "../../lib/budget-summary";
 
 const REFRESH_MS = 60_000;
+const UNAVAILABLE: BudgetSummary = { calendar: "unavailable", quota: "unavailable" };
 const LABELS: Record<BudgetStatus, string> = {
   disabled: "Disabled",
   unavailable: "n/a",
@@ -52,15 +53,21 @@ export function BudgetPanel({ onSessionExpired }: { onSessionExpired: () => void
           onSessionExpired();
           return;
         }
-        if (!response.ok) throw new Error("Budget status unavailable");
-        const { calendar, quota } = (await response.json()) as Partial<BudgetSummary>;
-        if (!isBudgetStatus(calendar) || !isBudgetStatus(quota)) {
-          throw new Error("Budget status unavailable");
+        if (
+          response.status === 503 &&
+          (await response.json())?.detail === "reporting_busy"
+        ) {
+          if (!signal.aborted) setSummary((previous) => previous ?? UNAVAILABLE);
+        } else {
+          if (!response.ok) throw new Error("Budget status unavailable");
+          const { calendar, quota } = (await response.json()) as Partial<BudgetSummary>;
+          if (!isBudgetStatus(calendar) || !isBudgetStatus(quota)) {
+            throw new Error("Budget status unavailable");
+          }
+          if (!signal.aborted) setSummary({ calendar, quota });
         }
-        if (!signal.aborted) setSummary({ calendar, quota });
       } catch {
-        if (!signal.aborted)
-          setSummary({ calendar: "unavailable", quota: "unavailable" });
+        if (!signal.aborted) setSummary(UNAVAILABLE);
       }
       if (!signal.aborted) timer = setTimeout(() => void refresh(), REFRESH_MS);
     }

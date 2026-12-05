@@ -423,6 +423,44 @@ test("keeps the private budget summary independent of selections and tied to the
   await expect(widget.getByText("Disabled", { exact: true })).toHaveCount(2);
 });
 
+test("clears the budget widget across tabs when one detects session loss", async ({
+  page,
+}) => {
+  await collectorAction("reset");
+  await collectorAction("budget-alert");
+  await page.goto("/login");
+  await page.getByLabel("Dashboard password").fill("e2e dashboard password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const widget = page.getByRole("region", { name: "Budgets" });
+  await expect(widget).toContainText("Exceeded");
+
+  const peer = await page.context().newPage();
+  await peer.goto("/dashboard");
+  const peerWidget = peer.getByRole("region", { name: "Budgets" });
+  await expect(peerWidget).toContainText("Exceeded");
+  await peer.waitForLoadState("networkidle");
+  const peerApiRequests: string[] = [];
+  peer.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/")) {
+      peerApiRequests.push(request.url());
+    }
+  });
+
+  const expiredReport = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/reporting/dashboard" &&
+      response.status() === 401,
+  );
+  await page.context().clearCookies();
+  await page.getByRole("combobox", { name: "Period" }).selectOption("7");
+  await expiredReport;
+  await expect(page).toHaveURL(/\/login\?reason=session$/);
+  await expect(peer).toHaveURL(/\/login\?reason=session$/);
+  await expect(widget).toHaveCount(0);
+  await expect(peerWidget).toHaveCount(0);
+  expect(peerApiRequests).toEqual([]);
+});
+
 test("keeps the chart catalog stable in light and dark responsive layouts", async ({
   page,
 }) => {

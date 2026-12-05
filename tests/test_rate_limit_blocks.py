@@ -541,6 +541,13 @@ def test_dashboard_quota_snapshot_contract_and_privacy(
         headers = {"Authorization": f"Bearer {credential}"}
         with TestClient(application) as client:
             assert client.post(endpoint, json=query).status_code == 401
+            export_endpoint = "/api/v1/reporting/export"
+            unauthorized_export = client.post(export_endpoint, json=query)
+            assert unauthorized_export.status_code == 401
+            assert unauthorized_export.json() == {"detail": "authentication_required"}
+            forbidden_export = client.post(export_endpoint, json=query, headers=headers)
+            assert forbidden_export.status_code == 403
+            assert forbidden_export.json() == {"detail": "authorization_denied"}
             response = client.post(endpoint, json=query, headers=headers)
             assert response.status_code == 200
             assert CANARY not in response.text

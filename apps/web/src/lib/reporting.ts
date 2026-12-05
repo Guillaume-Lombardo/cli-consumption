@@ -110,6 +110,22 @@ export function queryForRange(
   return { filters, profile: "detailed", version: 1, window };
 }
 
+async function reportingError(response: Response): Promise<Error> {
+  try {
+    const payload = (await response.json()) as { detail?: unknown };
+    const detail = payload?.detail;
+    if (
+      typeof detail === "string" &&
+      (detail !== "session_expired" || response.status === 401)
+    ) {
+      return new Error(detail);
+    }
+  } catch {
+    // Keep the fixed fallback; upstream text is never surfaced.
+  }
+  return new Error("reporting_unavailable");
+}
+
 export async function postReporting<T>(
   resource: string,
   body: unknown,
@@ -122,17 +138,7 @@ export async function postReporting<T>(
     method: "POST",
     signal,
   });
-  if (response.status === 401) throw new Error("session_expired");
-  if (!response.ok) {
-    let code = "reporting_unavailable";
-    try {
-      const payload = (await response.json()) as { detail?: unknown };
-      if (typeof payload.detail === "string") code = payload.detail;
-    } catch {
-      // Keep the fixed fallback; upstream text is never surfaced.
-    }
-    throw new Error(code);
-  }
+  if (!response.ok) throw await reportingError(response);
   return (await response.json()) as T;
 }
 
@@ -145,17 +151,7 @@ async function versionedLayoutResponse(
   response: Response,
   resolveRetiredWidgets = false,
 ): Promise<VersionedDashboardLayout> {
-  if (response.status === 401) throw new Error("session_expired");
-  if (!response.ok) {
-    let code = "reporting_unavailable";
-    try {
-      const payload = (await response.json()) as { detail?: unknown };
-      if (typeof payload.detail === "string") code = payload.detail;
-    } catch {
-      // Keep the fixed fallback; upstream text is never surfaced.
-    }
-    throw new Error(code);
-  }
+  if (!response.ok) throw await reportingError(response);
   const etag = response.headers.get("ETag");
   if (!etag) throw new Error("reporting_unavailable");
   const received: unknown = await response.json();
@@ -210,16 +206,6 @@ export async function fetchOfflineExport(
     method: "POST",
     signal,
   });
-  if (response.status === 401) throw new Error("session_expired");
-  if (!response.ok) {
-    let code = "reporting_unavailable";
-    try {
-      const payload = (await response.json()) as { detail?: unknown };
-      if (typeof payload.detail === "string") code = payload.detail;
-    } catch {
-      // Keep the fixed fallback; upstream text is never surfaced.
-    }
-    throw new Error(code);
-  }
+  if (!response.ok) throw await reportingError(response);
   return response.blob();
 }

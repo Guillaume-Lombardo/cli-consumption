@@ -190,6 +190,32 @@ describe("persistent dashboard", () => {
     },
   );
 
+  it("broadcasts a fixed signal when an authenticated request loses its session", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        postMessage = postMessage;
+        close() {}
+      },
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).endsWith("/api/reporting/budgets")) {
+        return Response.json({ calendar: "exceeded", quota: "disabled" });
+      }
+      if (String(input).endsWith("/api/layout")) {
+        return Response.json({ detail: "session_expired" }, { status: 401 });
+      }
+      throw new Error("unexpected_test_request");
+    });
+
+    render(<DashboardClient />);
+    await waitFor(() =>
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith("session_expired"),
+    );
+    expect(screen.queryByRole("region", { name: "Budgets" })).toBeNull();
+  });
+
   it("blocks editing until the initial layout baseline and ETag resolve", async () => {
     let resolveLayout: (response: Response) => void = () => undefined;
     const pendingLayout = new Promise<Response>((resolve) => {

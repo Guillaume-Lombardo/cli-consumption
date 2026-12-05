@@ -34,6 +34,8 @@ import {
   HeadlineMetrics,
   Metric,
   PressureGauge,
+  QuotaDefinitions,
+  QuotaWindows,
   RoutingSimulation,
   ScrollRegion,
   Section,
@@ -87,7 +89,13 @@ function options(data: DashboardDatasetV1, key: FilterKey) {
     key === "model"
       ? data.conversations.flatMap((conversation) => conversation.models)
       : data.conversations.map((conversation) => conversation[key]);
-  return [...new Set(values.filter(Boolean))].sort();
+  const quotaValues =
+    key === "provider" || key === "machine"
+      ? (data.meta.quotaSnapshot?.rows.map((row) => row[key]) ?? [])
+      : [];
+  return [...new Set([...values, ...quotaValues])]
+    .filter((value): value is string => Boolean(value))
+    .sort();
 }
 
 function Cohorts({
@@ -247,6 +255,31 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   // The bounds that apply: a rolling period, a chosen date or the export window.
   // Without a chosen end, the end is the export's own, else none.
   const bounds = selectionBounds(range, { openEnd, exportUntil: coverage.until });
+  const capturedQuota = data.meta.quotaSnapshot;
+  const quotaAt = capturedQuota ? Date.parse(capturedQuota.asOf) : NaN;
+  // The captured instant is already inside the export. Check the original
+  // calendar cutoff before the analytics range was clipped to millisecond precision.
+  const quotaEnd =
+    period === "custom" && custom.to
+      ? Date.parse(`${custom.to}T23:59:59.999Z`)
+      : openEnd
+        ? null
+        : (range?.activityDayEnd?.getTime() ?? null);
+  const quota =
+    capturedQuota &&
+    !filters.project &&
+    !filters.model &&
+    (!bounds.since || quotaAt >= bounds.since.getTime()) &&
+    (quotaEnd === null || quotaAt <= quotaEnd)
+      ? {
+          ...capturedQuota,
+          rows: capturedQuota.rows.filter(
+            (row) =>
+              (!filters.provider || row.provider === filters.provider) &&
+              (!filters.machine || row.machine === filters.machine),
+          ),
+        }
+      : undefined;
   // A chosen period with no overlap keeps the dates entered and names the export.
   const periodLabel = range?.outside
     ? formatOutsideExport(custom, {
@@ -479,6 +512,7 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
         </UsageInsightsPanel>
       </Section>
     ),
+    "quota-windows": <QuotaWindows snapshot={quota} shareSafe={data.meta.shareSafe} />,
     "conversation-explorer": (
       <Section title="Conversation explorer">
         <span className="muted" id="conversationCount">
@@ -677,6 +711,9 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
             non-additive token semantics, missing or unattributed tokens) show n/a and
             are never counted as zero; a sum that leaves them out is marked partial.
           </p>
+          {layout.some((widget) => widget.type === "quota-windows") ? (
+            <QuotaDefinitions />
+          ) : null}
         </details>
         <p>Self-contained file · no network requests.</p>
       </footer>

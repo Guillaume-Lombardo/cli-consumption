@@ -24,6 +24,7 @@ export const DASHBOARD_WIDGET_REGISTRY = {
     minHeight: 2,
     maxHeight: 8,
   },
+  "quota-windows": { minWidth: 6, maxWidth: 12, minHeight: 1, maxHeight: 4 },
 } as const;
 
 export type DashboardWidgetType = keyof typeof DASHBOARD_WIDGET_REGISTRY;
@@ -56,6 +57,7 @@ const DEFAULT_WIDGET_TYPES: readonly DashboardWidgetType[] = [
   "data-quality",
   "usage-insights",
   "conversation-explorer",
+  "quota-windows",
 ];
 
 const FULL_WIDTH_DEFAULTS: ReadonlySet<DashboardWidgetType> = new Set([
@@ -64,6 +66,7 @@ const FULL_WIDTH_DEFAULTS: ReadonlySet<DashboardWidgetType> = new Set([
   "cohorts",
   "usage-insights",
   "conversation-explorer",
+  "quota-windows",
 ]);
 const DEFAULT_HEIGHTS: Partial<Record<DashboardWidgetType, number>> = {
   "usage-insights": 2,
@@ -580,6 +583,26 @@ export type DashboardUsageSignalCapabilities = Record<
 export type InsightSignalName = (typeof INSIGHT_SIGNAL_NAMES)[number];
 export type DashboardInsightSignals = Record<InsightSignalName, string[]>;
 
+export interface DashboardQuotaRow {
+  provider: string;
+  machine: string | null;
+  kind: "observed" | "heuristic";
+  window: "primary" | "secondary" | null;
+  windowMinutes: number;
+  startedAt: string;
+  endsAt: string;
+  usedPercent: number | null;
+  tokensPerMinute: number | null;
+  projectedExhaustionAt: string | null;
+}
+
+export interface DashboardQuotaSnapshot {
+  asOf: string;
+  truncated: boolean;
+  rows: DashboardQuotaRow[];
+  scanLimited?: true;
+}
+
 export interface DashboardDatasetV1 {
   contractVersion: typeof DASHBOARD_DATASET_VERSION;
   meta: {
@@ -594,6 +617,8 @@ export interface DashboardDatasetV1 {
     insightSignals?: DashboardInsightSignals;
     /** Selected providers that declare support for each adapter usage signal. */
     usageSignalCapabilities?: DashboardUsageSignalCapabilities;
+    /** A detailed-only snapshot at the report cutoff, with up to 100 active rows. */
+    quotaSnapshot?: DashboardQuotaSnapshot;
   };
   conversations: DashboardConversation[];
   turns: DashboardTurn[];
@@ -729,6 +754,99 @@ function validRoutingPrices(value: unknown): boolean {
   );
 }
 
+const QUOTA_ROW_KEYS = [
+  "provider",
+  "machine",
+  "kind",
+  "window",
+  "windowMinutes",
+  "startedAt",
+  "endsAt",
+  "usedPercent",
+  "tokensPerMinute",
+  "projectedExhaustionAt",
+];
+const QUOTA_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+00:00$/;
+
+function quotaTimestamp(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    QUOTA_TIMESTAMP.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 23) === value.slice(0, 23)
+  );
+}
+
+function validQuotaSnapshot(value: unknown, shareSafe: boolean): boolean {
+  if (value === undefined) return true;
+  if (
+    shareSafe ||
+    !object(value) ||
+    !quotaTimestamp(value.asOf) ||
+    typeof value.truncated !== "boolean" ||
+    !Array.isArray(value.rows)
+  ) {
+    return false;
+  }
+  if (value.scanLimited === true) {
+    return (
+      exactKeys(value, ["asOf", "truncated", "rows", "scanLimited"]) &&
+      !value.truncated &&
+      value.rows.length === 0
+    );
+  }
+  if (
+    !exactKeys(value, ["asOf", "truncated", "rows"]) ||
+    value.rows.length < 1 ||
+    value.rows.length > 100
+  ) {
+    return false;
+  }
+  const asOf = value.asOf;
+  return value.rows.every((row: unknown) => {
+    if (
+      !object(row) ||
+      !exactKeys(row, QUOTA_ROW_KEYS) ||
+      typeof row.provider !== "string" ||
+      (row.machine !== null && typeof row.machine !== "string") ||
+      !quotaTimestamp(row.startedAt) ||
+      !quotaTimestamp(row.endsAt) ||
+      row.startedAt > asOf ||
+      row.endsAt <= asOf ||
+      typeof row.windowMinutes !== "number" ||
+      !Number.isInteger(row.windowMinutes) ||
+      row.windowMinutes < 1 ||
+      row.windowMinutes > 527_040 ||
+      (row.tokensPerMinute !== null &&
+        (typeof row.tokensPerMinute !== "number" ||
+          !Number.isFinite(row.tokensPerMinute) ||
+          row.tokensPerMinute < 0))
+    ) {
+      return false;
+    }
+    if (row.kind === "heuristic") {
+      return (
+        row.windowMinutes === 300 &&
+        row.window === null &&
+        row.usedPercent === null &&
+        row.projectedExhaustionAt === null
+      );
+    }
+    return (
+      row.kind === "observed" &&
+      (row.window === "primary" || row.window === "secondary") &&
+      typeof row.usedPercent === "number" &&
+      Number.isFinite(row.usedPercent) &&
+      row.usedPercent >= 0 &&
+      row.usedPercent <= 100 &&
+      (row.projectedExhaustionAt === null ||
+        (quotaTimestamp(row.projectedExhaustionAt) &&
+          row.projectedExhaustionAt >= row.startedAt &&
+          row.projectedExhaustionAt < row.endsAt))
+    );
+  });
+}
+
 /** Fail closed before analytics consume an unknown or incomplete contract. */
 export function assertDashboardDatasetV1(
   value: unknown,
@@ -744,6 +862,7 @@ export function assertDashboardDatasetV1(
     typeof meta.shareSafe !== "boolean" ||
     !validRoutingPrices(meta.routingPrices) ||
     (meta.shareSafe && meta.routingPrices !== undefined) ||
+    !validQuotaSnapshot(meta.quotaSnapshot, meta.shareSafe) ||
     !validPricing(meta.pricing) ||
     !validSelectedModels(meta.selectedModels) ||
     !validInsightSignals(meta.insightSignals, INSIGHT_SIGNAL_NAMES) ||

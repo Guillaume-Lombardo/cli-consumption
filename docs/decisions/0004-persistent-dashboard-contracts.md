@@ -190,6 +190,16 @@ declared adapter signal (`cache`, `compaction`, `aborts`, `workItems`, `delegati
 Existing v1 consumers can read the combined coverage in `meta.insightSignals`.
 Coverage for `pressure` and `toolRuns` still uses stored evidence.
 
+Optional `meta.quotaSnapshot` carries a detailed-only, as-of view of active
+time-based quota windows and heuristic five-hour blocks. Each row has only
+provider/machine scope, window type/slot and duration, start/end timestamps, the
+observed usage percentage, local tokens per minute and projected exhaustion
+where available. Fixed UTC timestamps retain microsecond precision. A
+`truncated` flag marks the 100-row display cap. When the source scan limit is
+reached, `scanLimited: true` accompanies an empty row list. HTTP requests require
+authentication for this snapshot. Statusline-recorded observations remain in the
+local block report. Share-safe, project and model selections omit the snapshot.
+
 Token composition means `input_tokens`, `cached_input_tokens`,
 `cache_write_input_tokens`, `uncached_input_tokens`, `output_tokens`,
 `reasoning_output_tokens`, `visible_output_tokens`, `unattributed_tokens`, and
@@ -199,7 +209,7 @@ identifiers on another route.
 The API never returns normalized SQL primary keys, provider external IDs, content
 hashes, source-format labels, project-mapping sources, ingestion-run IDs, receipt keys,
 scope-lock rows, raw model JSON, or arbitrary metadata. It never silently truncates a
-section. A selection either returns one coherent complete dataset or a generic limit,
+section. A selection either returns one coherent dataset or a generic limit,
 timeout, or cancellation error.
 
 Every reporting response uses `Cache-Control: no-store`, has no validator that embeds

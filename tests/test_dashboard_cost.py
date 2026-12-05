@@ -157,6 +157,34 @@ def test_routing_rates_preserve_override_precision(
     assert dataset["meta"]["routingPrices"][model]["rates"]["input"] == rate
 
 
+@pytest.mark.parametrize(
+    ("since", "until", "includes_split"),
+    [
+        ("09:01", "09:03", True),
+        ("09:00", "09:01", False),
+    ],
+    ids=["at-since", "at-until"],
+)
+def test_routing_one_hour_cache_split_respects_export_bounds(
+    engine: Engine, tmp_path: Path, since: str, until: str, includes_split: bool
+) -> None:
+    dataset = build_dashboard_dataset(
+        engine,
+        pricing=load_pricing(_override(tmp_path)),
+        window=ExportWindow(
+            since=datetime.fromisoformat(f"2026-11-02T{since}:00+00:00"),
+            until=datetime.fromisoformat(f"2026-11-02T{until}:00+00:00"),
+        ),
+    )
+    call = next(row for row in dataset["modelCalls"] if row["model"] == PRICED_MODEL)
+    assert call["timestamp"] == "2026-11-02T09:01:00.000000+00:00"
+    assert call["estimatedCost"] == pytest.approx(0.041)
+    if includes_split:
+        assert call["routingCacheWrite1h"] == 1_000
+    else:
+        assert "routingCacheWrite1h" not in call
+
+
 @pytest.mark.parametrize("share_safe", [False, True])
 def test_offline_routing_omits_overrides_without_calls_in_the_window(
     engine: Engine, tmp_path: Path, share_safe: bool

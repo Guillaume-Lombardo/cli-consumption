@@ -52,6 +52,7 @@ WIDGET_REGISTRY: dict[str, tuple[int, int, int, int]] = {
     "data-quality": (3, 12, 1, 4),
     "usage-insights": (6, 12, 1, 6),
     "conversation-explorer": (12, 12, 2, 8),
+    "quota-windows": (6, 12, 1, 4),
 }
 WidgetType = Literal[
     "headline-metrics",
@@ -67,6 +68,7 @@ WidgetType = Literal[
     "data-quality",
     "usage-insights",
     "conversation-explorer",
+    "quota-windows",
 ]
 
 
@@ -167,6 +169,7 @@ _FULL_WIDTH_DEFAULTS = frozenset(
         "cohorts",
         "usage-insights",
         "conversation-explorer",
+        "quota-windows",
     }
 )
 _DEFAULT_HEIGHTS = {"usage-insights": 2, "conversation-explorer": 2}

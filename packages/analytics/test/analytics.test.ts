@@ -454,6 +454,21 @@ describe("shared dashboard analytics", () => {
     expect(createDashboardCalculations(empty).rangeFor("30")).toBeNull();
   });
 
+  it("keeps the rolling calendar cutoff distinct from the export's end", () => {
+    const data = fixture();
+    data.meta.exportWindow = { since: null, until: "2026-08-03T00:00:00.000001Z" };
+    const boundary = createDashboardCalculations(data).rangeFor("30");
+    const quotaAt = Date.parse("2026-08-03T00:00:00.000000Z");
+    expect(boundary?.activityDayEnd?.toISOString()).toBe("2026-08-02T23:59:59.999Z");
+    expect(boundary?.activityDayEnd?.getTime()).toBeLessThan(quotaAt);
+
+    data.meta.exportWindow.until = "2026-08-02T12:00:00.000001Z";
+    const clipped = createDashboardCalculations(data).rangeFor("30");
+    // The clipping millisecond still contains instants before the exclusive bound.
+    expect(clipped?.end.toISOString()).toBe("2026-08-02T12:00:00.000Z");
+    expect(clipped?.activityDayEnd?.toISOString()).toBe("2026-08-02T23:59:59.999Z");
+  });
+
   it("handles the maximum timestamped selection without argument spreading", () => {
     const data = fixture();
     data.workItems = Array.from({ length: 150_000 }, (_, index) => ({

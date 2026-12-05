@@ -3,6 +3,7 @@ import {
   type ActivityMetric,
   type CacheInsightRow,
   type DashboardChartCatalog,
+  type DashboardQuotaSnapshot,
   INSIGHT_FREQUENT_COMPACTIONS,
   INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS,
   INSIGHT_LOW_CACHE_RATE,
@@ -33,6 +34,7 @@ import {
   formatExactCount,
   formatInsightRatio,
   formatPercent,
+  formatTimestamp,
   formatTokenCount,
   INSIGHTS_LABEL,
   isUnavailable,
@@ -2302,6 +2304,134 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+const QUOTA_WINDOW_NAMES = {
+  primary: "Primary",
+  secondary: "Secondary",
+};
+
+function QuotaTime({ value }: { value: string }) {
+  return (
+    <time dateTime={value}>{formatTimestamp(value, { timeZone: "Europe/Paris" })}</time>
+  );
+}
+
+function quotaPercent(value: number | null): string {
+  if (value === null) return "—";
+  if (value > 0 && value < 0.005) return "<0.01%";
+  if (value >= 99.995 && value < 100) return ">99.99%";
+  return `${value.toLocaleString("en", { maximumFractionDigits: 2 })}%`;
+}
+
+export function QuotaWindows({
+  snapshot,
+  shareSafe,
+}: {
+  snapshot: DashboardQuotaSnapshot | undefined;
+  shareSafe: boolean;
+}) {
+  return (
+    <Section title="Quota windows" note="Active at snapshot">
+      {shareSafe ? (
+        <p className="muted">Quota windows are omitted from share-safe reports.</p>
+      ) : snapshot?.scanLimited ? (
+        <p className="muted">Quota scan limit reached.</p>
+      ) : !snapshot?.rows.length ? (
+        <p className="muted">No active window available for this selection.</p>
+      ) : (
+        <>
+          <p className="muted">
+            As of <QuotaTime value={snapshot.asOf} />
+          </p>
+          <div className="quota-rows">
+            {snapshot.rows.map((row) => {
+              const observed = row.kind === "observed";
+              const rate = row.tokensPerMinute;
+              const exactRate = rate?.toLocaleString("en", {
+                maximumFractionDigits: 2,
+              });
+              return (
+                <div
+                  className="quota-row"
+                  data-kind={row.kind}
+                  key={JSON.stringify([row.provider, row.machine, row.window])}
+                >
+                  <h3 className="quota-source">
+                    {row.provider}
+                    {row.machine ? ` · ${row.machine}` : ""}
+                  </h3>
+                  <p className="quota-kind">
+                    {row.window
+                      ? `Observed · ${QUOTA_WINDOW_NAMES[row.window]} · ${row.windowMinutes.toLocaleString("en")} min`
+                      : "Heuristic · 5-hour activity block"}
+                  </p>
+                  <dl className="quota-readouts">
+                    <div>
+                      <dt>Started</dt>
+                      <dd>
+                        <QuotaTime value={row.startedAt} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{observed ? "Resets" : "Block ends"}</dt>
+                      <dd>
+                        <QuotaTime value={row.endsAt} />
+                      </dd>
+                    </div>
+                    {observed ? (
+                      <div>
+                        <dt>Quota used</dt>
+                        <dd>{quotaPercent(row.usedPercent)}</dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt>Local tokens / min</dt>
+                      <dd>
+                        {rate === null || exactRate === undefined ? (
+                          "—"
+                        ) : (
+                          <ExactValue
+                            exact={exactRate}
+                            value={rate >= 999.5 ? formatTokenCount(rate) : exactRate}
+                          />
+                        )}
+                      </dd>
+                    </div>
+                    {row.projectedExhaustionAt ? (
+                      <div>
+                        <dt>Projected 100%</dt>
+                        <dd>
+                          <QuotaTime value={row.projectedExhaustionAt} />
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {!shareSafe && snapshot?.truncated ? (
+        <p className="muted">
+          Only the first 100 windows are included in this snapshot.
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
+export function QuotaDefinitions() {
+  return (
+    <p>
+      Quota windows are captured at the earlier of the report end and generation time.
+      Provider percentages can include activity outside this dataset. Local rates use
+      recorded calls across the window, and a projection extrapolates observed quota
+      use. Five-hour activity blocks are heuristic. Share-safe reports omit the quota
+      snapshot.
+    </p>
   );
 }
 

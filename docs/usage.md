@@ -761,6 +761,24 @@ nullable projected exhaustion time. Quota timing and machine labels are private
 operational metadata. Statusline observations use null for machine and token rate,
 and gateway spend limits also use null for the start and duration.
 
+The live and offline dashboards include **Quota windows** in the default layout.
+For a saved custom layout, add it from the widget palette. The snapshot describes
+windows active at generation time, or just before the selected end if it is in the
+past. It applies the provider and machine filters. A project or model selection
+has no quota view because the figures describe the whole scope. The local rate
+uses the recorded activity in the active window, including activity before the
+selected period when the window started earlier. Observed percentages may include
+activity outside this database. The dashboard seeds heuristic blocks with calls
+from the five hours before capture. All quota timestamps display in Europe/Paris.
+
+Detailed offline HTML preserves the captured snapshot. The HTTP dashboard and
+export routes include it only for authenticated requests. Statusline-recorded
+quota observations remain local to the block report. Local date filters show the
+snapshot when the capture instant is within the selection. Share-safe HTML and the
+share-safe dataset omit it entirely. Very large scopes may exceed the scan limit
+of 250,000 source rows per scan. The widget reports when this limit is reached.
+The snapshot displays at most 100 active windows.
+
 ## Correlate git activity with usage
 
 Collection can also read content-free commit counters from repositories you select.

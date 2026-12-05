@@ -10,6 +10,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Simulate routing a share of model calls in detailed dashboards and offline
   HTML. Show pricing coverage and compare the current and simulated estimates.
+- Show active quota windows and heuristic five-hour activity blocks in the live
+  and offline dashboards. Share-safe exports omit the quota snapshot.
 - Show the collector's current calendar budget and observed quota statuses on the
   persistent dashboard, independently of the selected date range or filters.
 

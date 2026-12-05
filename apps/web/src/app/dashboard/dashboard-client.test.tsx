@@ -10,6 +10,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import quotaFixture from "../../../../../tests/fixtures/dashboard_quota_snapshot.json";
 import {
   type DashboardDatasetResponse,
   type DashboardQueryV1,
@@ -156,6 +157,39 @@ afterEach(() => {
 });
 
 describe("persistent dashboard", () => {
+  it.each([
+    { quotaSnapshot: quotaFixture, label: "72.5%" },
+    {
+      quotaSnapshot: { ...quotaFixture, rows: [], scanLimited: true },
+      label: "Quota scan limit reached.",
+    },
+  ])(
+    "shows $label when the selected period has no conversations",
+    async ({ quotaSnapshot, label }) => {
+      const data = {
+        ...dataset(),
+        conversations: [],
+        meta: { shareSafe: false, quotaSnapshot },
+      };
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        if (String(input).endsWith("/api/layout")) {
+          return Response.json(DEFAULT_DASHBOARD_LAYOUT_V1, {
+            headers: { ETag: ETAG },
+          });
+        }
+        if (String(input).endsWith("/dashboard")) {
+          return Response.json({ ...data, window: requested(init).window });
+        }
+        throw new Error("unexpected_test_request");
+      });
+      render(<DashboardClient />);
+      expect(await screen.findByText(label, { exact: false })).toBeVisible();
+      expect(
+        screen.getByRole("heading", { name: "No activity in this selection" }),
+      ).toBeVisible();
+    },
+  );
+
   it("broadcasts a fixed signal when an authenticated request loses its session", async () => {
     const postMessage = vi.fn();
     vi.stubGlobal(
@@ -258,7 +292,9 @@ describe("persistent dashboard", () => {
     expect(
       await screen.findByRole("heading", { name: "Activity" }),
     ).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(13);
+    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(
+      DEFAULT_DASHBOARD_LAYOUT_V1.widgets.length,
+    );
     expect(document.body).not.toHaveTextContent(canary);
     expect(screen.getByRole("button", { name: "Reload saved layout" })).toBeEnabled();
 
@@ -1151,7 +1187,9 @@ describe("persistent dashboard", () => {
     const dialog = screen.getByRole("dialog", { name: "Review offline snapshot" });
     expect(dialog).toHaveTextContent("Share-safe");
     expect(dialog).toHaveTextContent("dark");
-    expect(dialog).toHaveTextContent("12 visible widgets");
+    expect(dialog).toHaveTextContent(
+      `${DEFAULT_DASHBOARD_LAYOUT_V1.widgets.length - 1} visible widgets`,
+    );
     expect(dialog).toHaveTextContent("1 active filters");
     expect(dialog).not.toHaveTextContent(PROJECT);
     await user.click(screen.getByRole("button", { name: "Download snapshot" }));

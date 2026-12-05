@@ -283,6 +283,17 @@ for (const device of Object.keys(devices) as Device[]) {
       await recordOverflow(page, `login-${device}-${theme}`);
       await page.screenshot({ path: resolve(output, `login-${device}-${theme}.png`) });
       await signIn(page);
+      const outcomes = page.locator(".tool-outcomes");
+      const coverage = outcomes.getByRole("table", { name: "Tool outcome coverage" });
+      await expect(coverage).toBeVisible();
+      expect(
+        await coverage.evaluate(
+          (table) => table.scrollWidth <= (table.parentElement?.clientWidth ?? 0) + 1,
+        ),
+      ).toBe(true);
+      await outcomes.screenshot({
+        path: resolve(output, `persistent-${device}-${theme}-tool-outcomes.png`),
+      });
       await capture(page, `persistent-${device}-${theme}`, device);
       await context.close();
     });

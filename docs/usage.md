@@ -876,6 +876,10 @@ database-wide `read` access, including on localhost. An export token also has
 `read` access. Requests without a recognized bearer token return HTTP 401.
 The route accepts the same version, window, filters, and profile as the dashboard
 query. Detailed responses carry the CLI JSON aggregate under `tool_outcomes`.
+The authenticated web dashboard shows the rate and per-source coverage in
+**Usage insights** for the selected window and filters. With a model filter
+active, the dashboard shows `n/a` because terminal tool outcomes are aggregated
+by conversation.
 Share-safe responses, dashboard datasets, standalone HTML and CSV omit it.
 
 `meta.usageSignalCapabilities` lists the selected canonical providers that declare

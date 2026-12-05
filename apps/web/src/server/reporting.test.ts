@@ -208,6 +208,67 @@ describe("reporting BFF", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("only sends minimized detailed tool outcomes to the authenticated browser", async () => {
+    configure();
+    const outcome = {
+      known: 8,
+      failed: 2,
+      unknown: 3,
+      rate: 0.25,
+    };
+    const row = { source: "sqlite-v2-both", completed: 6, failed: 2, unknown: 3 };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        expect(String(url)).toBe(
+          "https://collector.example/api/v1/reporting/tool-outcomes",
+        );
+        expect(new Headers(init?.headers).get("Authorization")).toBe(
+          `Bearer ${CANARY}`,
+        );
+        return Response.json({
+          tool_outcomes: {
+            ...outcome,
+            label: CANARY,
+            coverage: [{ ...row, arguments: CANARY, output: CANARY }],
+          },
+          raw: CANARY,
+        });
+      });
+    const detailed = () => request('{"version":1,"profile":"detailed"}');
+    const token = createSessionToken(SESSION_SECRET);
+
+    expect(
+      (await proxyReportingRequest(detailed(), "tool-outcomes", undefined)).status,
+    ).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const response = await proxyReportingRequest(detailed(), "tool-outcomes", token);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const body = await response.text();
+    expect(body).not.toContain(CANARY);
+    expect(JSON.parse(body)).toEqual({
+      tool_outcomes: { ...outcome, coverage: [row] },
+    });
+
+    const shareSafe = await proxyReportingRequest(
+      request('{"version":1,"profile":"share-safe"}'),
+      "tool-outcomes",
+      token,
+    );
+    expect(await shareSafe.json()).toEqual({});
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        tool_outcomes: { ...outcome, coverage: [{ ...row, source: CANARY }] },
+      }),
+    );
+    const malformed = await proxyReportingRequest(detailed(), "tool-outcomes", token);
+    expect(malformed.status).toBe(502);
+    expect(await malformed.text()).toBe('{"detail":"reporting_unavailable"}');
+  });
+
   it("reduces malformed upstream errors to fixed codes without logging secrets", async () => {
     configure();
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);

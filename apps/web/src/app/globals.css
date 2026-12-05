@@ -10,6 +10,29 @@
  * the offline dashboard lives in packages/ui/src/theme.css.
  */
 
+.tool-outcomes {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  max-width: 40rem;
+  min-width: 0;
+  padding-top: 0.75rem;
+}
+
+.tool-outcomes caption {
+  text-align: left;
+}
+
+.tool-outcomes th,
+.tool-outcomes td {
+  padding-inline-end: 0.35rem;
+}
+
+.tool-outcomes .table-scroll tbody tr > :first-child {
+  min-width: 0;
+}
+
 /* Sign-in and error pages: the same nameplate, nothing else. */
 .login-shell {
   display: grid;

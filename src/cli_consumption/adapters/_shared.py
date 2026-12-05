@@ -577,6 +577,7 @@ def ensure_provider_sqlite_fields(
     fields: Iterable[tuple[str, str]],
     *,
     where_equals: tuple[str, object] | None = None,
+    not_indexed: bool = False,
 ) -> None:
     identifier = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     # The equality filter comes first so SQLite skips other rows before it reads
@@ -590,11 +591,12 @@ def ensure_provider_sqlite_fields(
             raise ValueError("invalid_sqlite_field_check")
         predicate = f'"{column}" = ? AND '
         parameters = (value, MAX_PROVIDER_SQLITE_FIELD_BYTES)
+    scan = " NOT INDEXED" if not_indexed else ""
     for table, field in fields:
         if not identifier.fullmatch(table) or not identifier.fullmatch(field):
             raise ValueError("invalid_sqlite_field_check")
         oversized = connection.execute(
-            f'SELECT 1 FROM "{table}" '
+            f'SELECT 1 FROM "{table}"{scan} '
             f'WHERE {predicate}length(CAST("{field}" AS BLOB)) > ? LIMIT 1',
             parameters,
         ).fetchone()

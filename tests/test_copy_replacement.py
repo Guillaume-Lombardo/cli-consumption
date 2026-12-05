@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from storage_helpers import postgresql_engine, read_table
+from test_antigravity_adapter import _tool_outcome_copies
 from test_opencode_adapter import CANARY, v2_database
 
 from cli_consumption.adapters.opencode import OpenCodeAdapter
@@ -69,6 +70,21 @@ def copies(tmp_path: Path) -> tuple[Snapshot, Snapshot]:
     older.conversations[0]["content_hash"] = "f" * 64
     richer.conversations[0]["content_hash"] = "0" * 64
     return older, richer
+
+
+@pytest.mark.parametrize("richer_first", [False, True])
+def test_antigravity_prefers_terminal_tool_evidence(
+    database: Engine, tmp_path: Path, richer_first: bool
+) -> None:
+    incomplete, complete = _tool_outcome_copies(tmp_path)
+    # Make the hash tiebreaker favor the incomplete copy.
+    incomplete.conversations[0]["content_hash"] = "f" * 64
+    complete.conversations[0]["content_hash"] = "0" * 64
+    first, second = (complete, incomplete) if richer_first else (incomplete, complete)
+    assert ingest_snapshot(database, first).written == 1
+    assert ingest_snapshot(database, second).written == int(not richer_first)
+    assert ingest_snapshot(database, incomplete).skipped == 1
+    assert read_table(database, "tool_calls")[1]["outcome"] == "completed"
 
 
 @pytest.mark.parametrize("richer_first", [False, True])

@@ -131,10 +131,10 @@ PostgreSQL, retention, synchronization, readiness, and automation.
 
 ## Supported CLIs
 
-The current registry supports Aider, Amazon Q Developer CLI, Amp, Claude Code, Cline,
-Codex, Continue, Crush, Cursor CLI, Gemini CLI, GitHub Copilot CLI, Goose, Grok Build,
-Kilo Code, Kimi Code CLI, Mistral Vibe CLI, OpenCode, OpenHands CLI, Pi, Plandex, and
-Qwen Code.
+The current registry supports Aider, Amazon Q Developer CLI, Amp, Antigravity,
+Claude Code, Cline, Codex, Continue, Crush, Cursor CLI, Gemini CLI, GitHub Copilot
+CLI, Goose, Grok Build, Kilo Code, Kimi Code CLI, Mistral Vibe CLI, OpenCode, OpenHands
+CLI, Pi, Plandex, and Qwen Code.
 
 Provider formats are internal and can change without notice. Exact source locations,
 token semantics, extraction limits, synthetic qualification fixtures, provenance, and

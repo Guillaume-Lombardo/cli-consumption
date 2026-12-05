@@ -334,7 +334,7 @@ describe("reporting BFF", () => {
       unknown: 3,
       rate: 0.25,
     };
-    const row = { source: "sqlite-v2-both", completed: 6, failed: 2, unknown: 3 };
+    const row = { source: "sqlite-step-status", completed: 6, failed: 2, unknown: 3 };
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (url, init) => {

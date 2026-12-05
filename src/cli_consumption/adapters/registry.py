@@ -21,6 +21,10 @@ from cli_consumption.adapters._shared import (
 from cli_consumption.adapters.aider import AiderAdapter
 from cli_consumption.adapters.amazon_q import AmazonQAdapter
 from cli_consumption.adapters.amp import AmpAdapter
+from cli_consumption.adapters.antigravity import (
+    AntigravityAdapter,
+    has_antigravity_store,
+)
 from cli_consumption.adapters.base import (
     Adapter,
     IncrementalAdapter,
@@ -172,6 +176,7 @@ class ProviderDiagnostic:
 
 
 PROVIDER_HOME_UNAVAILABLE = "provider_home_unavailable"
+_ANTIGRAVITY_HOME = HomeOverride("ANTIGRAVITY_HOME")
 _CLAUDE_HOME = HomeOverride("CLAUDE_CONFIG_DIR", comma_separated=True)
 _OPENCODE_HOME = HomeOverride("XDG_DATA_HOME", "opencode")
 _QUALIFIED_ON = "2026-12-03"
@@ -255,6 +260,32 @@ ADAPTER_SPECS = (
             "thread JSON",
             "https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual",
             "No subthreads, compactions, reasoning split, or latency.",
+        ),
+    ),
+    AdapterSpec(
+        "antigravity",
+        AntigravityAdapter,
+        ".t3/userdata/providers/antigravity",
+        ("*/antigravity-acp/conversations/*.db", "conversations/*.db"),
+        documented_source=(
+            "~/.t3/userdata/providers/antigravity/*/antigravity-acp/ and "
+            "~/.gemini/antigravity-cli/"
+        ),
+        local_homes=(
+            SourceHome(".t3/userdata/providers/antigravity", (_ANTIGRAVITY_HOME,)),
+            SourceHome(".gemini/antigravity-cli", (_ANTIGRAVITY_HOME,)),
+        ),
+        source_matcher=has_antigravity_store,
+        token_semantics="additive",
+        usage_signals=("cache", "toolOutcomes"),
+        qualification=_qualification(
+            "antigravity",
+            "ACP 1.5.17",
+            "SQLite trajectories with protobuf metadata",
+            "https://antigravity.google/docs/ide/extensions/acp/",
+            "Local cascade conversations only; standalone layout unverified; "
+            "no fork lineage or retries.",
+            qualified_on="2026-12-05",
         ),
     ),
     AdapterSpec(

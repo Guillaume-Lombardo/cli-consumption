@@ -40,7 +40,11 @@ GIT_ACTIVITY_SCHEMA = 7
 TOOL_OUTCOME_SCHEMA = 8
 ToolOutcome = Literal["completed", "failed", "unknown"]
 ToolOutcomeSource = Literal[
-    "sqlite-v1", "sqlite-v2-inline", "sqlite-v2-part", "sqlite-v2-both"
+    "sqlite-v1",
+    "sqlite-v2-inline",
+    "sqlite-v2-part",
+    "sqlite-v2-both",
+    "sqlite-step-status",
 ]
 MAX_GIT_LINES = 1_000_000_000
 MAX_GIT_FILES = 10_000_000
@@ -431,10 +435,17 @@ class SnapshotPayload(StrictRecord):
 
     @model_validator(mode="after")
     def validate_tool_outcome_provider(self) -> SnapshotPayload:
-        if self.provider != "opencode" and any(
-            call.outcome_source is not None for call in self.tool_calls
-        ):
-            raise ValueError("tool outcome source is unsupported for this provider")
+        for call in self.tool_calls:
+            if call.outcome_source is not None:
+                provider = (
+                    "antigravity"
+                    if call.outcome_source == "sqlite-step-status"
+                    else "opencode"
+                )
+                if self.provider != provider:
+                    raise ValueError(
+                        "tool outcome source is unsupported for this provider"
+                    )
         return self
 
     @model_validator(mode="after")

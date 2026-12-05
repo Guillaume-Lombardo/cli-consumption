@@ -863,11 +863,12 @@ provider has stored context samples or turn-attached tool calls in any period,
 project, or machine. Share-safe output disables repeated tool runs.
 
 Detailed `report insights` shows reported terminal tool failures for the
-qualified OpenCode 2.x SQLite projection. It uses failed calls divided by
+qualified OpenCode 2.x and Antigravity ACP SQLite formats. It uses failed calls divided by
 calls with a known terminal outcome, with separate completed, failed, and
 unknown counts by projection format. `sqlite-v2-both` counts a call found
 in both inline and separate parts within the same copy once. When equivalent
 copies contribute evidence, coverage retains one of their observed sources.
+`sqlite-step-status` identifies Antigravity's recorded step outcomes.
 `sqlite-v1`, older stored calls
 (`unknown`), and unsupported providers contribute only to the unknown count.
 The terminal shows `n/a` and JSON returns `null` for an empty denominator.

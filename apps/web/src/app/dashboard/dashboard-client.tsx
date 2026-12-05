@@ -68,6 +68,7 @@ import {
   type RangeChoice,
   saveDashboardLayout,
 } from "../../lib/reporting";
+import { BudgetPanel } from "./budget-panel";
 import {
   addWidget,
   createLayoutHistory,
@@ -311,6 +312,7 @@ function MetricsView({
   data,
   editing,
   layout,
+  onSessionExpired,
   onWidgetChange,
   onWidgetRemove,
   previous,
@@ -324,6 +326,7 @@ function MetricsView({
   editing: boolean;
   previous: { data: DashboardDatasetResponse; slice: DashboardSlice } | null;
   layout: DashboardLayoutV1;
+  onSessionExpired: () => void;
   onWidgetChange: (
     id: string,
     delta: { height?: number; width?: number; x?: number; y?: number },
@@ -593,7 +596,13 @@ function MetricsView({
         ) : null}
       </Section>
     ),
-    "conversation-explorer": <ConversationExplorer currency={currency} query={query} />,
+    "conversation-explorer": (
+      <ConversationExplorer
+        currency={currency}
+        onSessionExpired={onSessionExpired}
+        query={query}
+      />
+    ),
   };
   return (
     <DashboardLayoutGrid
@@ -673,9 +682,11 @@ function Cohorts({
 
 function ConversationExplorer({
   currency,
+  onSessionExpired,
   query,
 }: {
   currency: string | undefined;
+  onSessionExpired: () => void;
   query: DashboardQueryV1;
 }) {
   const [page, setPage] = useState<ConversationPage | null>(null);
@@ -713,7 +724,7 @@ function ConversationExplorer({
       } catch (caught) {
         if (request !== pageRequest.current) return;
         if (caught instanceof Error && caught.message === "session_expired") {
-          window.location.assign("/login?reason=session");
+          onSessionExpired();
           return;
         }
         setError(messageFor(caught));
@@ -726,7 +737,7 @@ function ConversationExplorer({
         }
       }
     },
-    [query],
+    [onSessionExpired, query],
   );
 
   useEffect(() => {
@@ -749,7 +760,7 @@ function ConversationExplorer({
     } catch (caught) {
       if (request !== detailRequest.current) return;
       if (caught instanceof Error && caught.message === "session_expired") {
-        window.location.assign("/login?reason=session");
+        onSessionExpired();
         return;
       }
       setError(messageFor(caught));
@@ -920,6 +931,26 @@ function ConversationDetailView({
 }
 
 export function DashboardClient() {
+  const [sessionEnding, setSessionEnding] = useState(false);
+  const onSessionExpired = useCallback(() => {
+    setSessionEnding(true);
+    window.location.replace("/login?reason=session");
+  }, []);
+  const sessionChannel = useRef<BroadcastChannel>(null);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("cli-consumption-session");
+    sessionChannel.current = channel;
+    channel.onmessage = (event) => {
+      if (event.data === "signed_out") onSessionExpired();
+    };
+    return () => {
+      sessionChannel.current = null;
+      channel.close();
+    };
+  }, [onSessionExpired]);
+
   const [range, setRange] = useState<RangeChoice>("30");
   const [custom, setCustom] = useState({ from: "", to: "" });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -997,7 +1028,7 @@ export function DashboardClient() {
       })
       .catch((caught) => {
         if (caught instanceof Error && caught.message === "session_expired") {
-          window.location.assign("/login?reason=session");
+          onSessionExpired();
           return;
         }
         setLayoutError(
@@ -1006,7 +1037,7 @@ export function DashboardClient() {
         setLayoutRecoveryNeeded(true);
       })
       .finally(() => setLayoutLoading(false));
-  }, []);
+  }, [onSessionExpired]);
 
   const layoutDirty = useMemo(
     () => JSON.stringify(layoutHistory.present) !== JSON.stringify(layoutBaseline),
@@ -1068,7 +1099,7 @@ export function DashboardClient() {
       setEditingLayout(false);
     } catch (caught) {
       if (caught instanceof Error && caught.message === "session_expired") {
-        window.location.assign("/login?reason=session");
+        onSessionExpired();
         return;
       }
       const conflict = caught instanceof Error && caught.message === "layout_conflict";
@@ -1099,7 +1130,7 @@ export function DashboardClient() {
       return saved.etag;
     } catch (caught) {
       if (caught instanceof Error && caught.message === "session_expired") {
-        window.location.assign("/login?reason=session");
+        onSessionExpired();
         return null;
       }
       setLayoutNotice(
@@ -1182,7 +1213,15 @@ export function DashboardClient() {
             slice: selectRenderedSlice(previousPayload, model),
           });
         })
-        .catch(() => undefined)
+        .catch((caught) => {
+          if (
+            !controller.signal.aborted &&
+            caught instanceof Error &&
+            caught.message === "session_expired"
+          ) {
+            onSessionExpired();
+          }
+        })
         .finally(() => {
           if (!controller.signal.aborted) setCompared(request);
         });
@@ -1202,7 +1241,7 @@ export function DashboardClient() {
       .catch((caught) => {
         if (controller.signal.aborted) return;
         if (caught instanceof Error && caught.message === "session_expired") {
-          window.location.assign("/login?reason=session");
+          onSessionExpired();
           return;
         }
         setError(messageFor(caught));
@@ -1211,7 +1250,7 @@ export function DashboardClient() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [attempt, query]);
+  }, [attempt, onSessionExpired, query]);
 
   // After a failure the last selection is not shown under filters it no longer
   // matches: the error says so and offers a retry instead.
@@ -1228,15 +1267,18 @@ export function DashboardClient() {
   }
 
   async function signOut() {
+    setSessionEnding(true);
     try {
       const response = await fetch("/api/session", { method: "DELETE" });
       if (response.ok || response.status === 401) {
-        window.location.assign("/login");
+        sessionChannel.current?.postMessage("signed_out");
+        window.location.replace("/login");
         return;
       }
     } catch {
       // The fixed message below intentionally omits transport details.
     }
+    setSessionEnding(false);
     setError("Sign-out failed. Check the connection and try again.");
   }
 
@@ -1291,7 +1333,7 @@ export function DashboardClient() {
     } catch (caught) {
       if (controller.signal.aborted) return;
       if (caught instanceof Error && caught.message === "session_expired") {
-        window.location.assign("/login?reason=session");
+        onSessionExpired();
         return;
       }
       setExportError(messageFor(caught));
@@ -1367,7 +1409,12 @@ export function DashboardClient() {
               <span className="wide-only"> theme</span>
             </span>
           </button>
-          <button className="secondary" type="button" onClick={() => void signOut()}>
+          <button
+            className="secondary"
+            disabled={sessionEnding}
+            type="button"
+            onClick={() => void signOut()}
+          >
             Sign out
           </button>
         </div>
@@ -1532,6 +1579,7 @@ export function DashboardClient() {
           }
         />
       ) : null}
+      {!sessionEnding ? <BudgetPanel onSessionExpired={onSessionExpired} /> : null}
       <Filters
         custom={custom}
         filters={filters}
@@ -1570,6 +1618,7 @@ export function DashboardClient() {
             data={current.data}
             editing={editingLayout}
             layout={editingLayout ? layoutHistory.present : layoutBaseline}
+            onSessionExpired={onSessionExpired}
             onWidgetChange={changeWidget}
             onWidgetRemove={(id) =>
               commitLayout(

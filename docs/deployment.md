@@ -177,7 +177,7 @@ date range or data filters. A detailed response contains exactly these fields.
 | Field | Value |
 | --- | --- |
 | `schema` | `cli-consumption/budget-summary` |
-| `schema_version` | `1` |
+| `schema_version` | `2`, identifying the summary with both calendar and quota statuses. |
 | `calendar` | `disabled` without calendar rules. Otherwise the highest calendar rule status. |
 | `quota` | `disabled` without quota rules. Otherwise the highest quota rule status. |
 | `notice` | Fixed explanation of recorded usage, estimated USD at public API list prices, and observed quotas. |
@@ -190,7 +190,10 @@ process memory for 30 seconds after each successful evaluation and authorizes
 every request before reading them. While it refreshes an expired or empty
 cache, concurrent detailed requests can receive `reporting_busy` (HTTP 503).
 Responses include `Cache-Control: no-store`.
-The summary is separate from dashboard datasets, HTML, CSV and MCP.
+The persistent dashboard uses version 2. Upgrade the collector first when
+deploying the web service separately. The widget shows `n/a` if the collector
+does not yet serve this version. The summary is separate from dashboard datasets,
+HTML, CSV and MCP.
 
 ## Run the persistent dashboard
 

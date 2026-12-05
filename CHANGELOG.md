@@ -10,6 +10,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Show active quota windows and heuristic five-hour activity blocks in the live
   and offline dashboards. Share-safe exports omit the quota snapshot.
+- Show the collector's current calendar budget and observed quota statuses on the
+  persistent dashboard, independently of the selected date range or filters.
 
 - Report terminal OpenCode 2.x tool outcomes in detailed CLI insights and through
   the authorized reporting API. The failure rate uses calls with a known

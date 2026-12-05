@@ -789,6 +789,8 @@ def create_app(
         authorize_export=require_scopes("read", "export"),
         authorize_layout=require_scopes("layout"),
         authorize_private_read=require_scopes("read", authenticated=True),
+        # Reporting scope guards allow anonymous access only with no credentials.
+        authenticated_reads=bool(credentials),
         budgets=budgets,
     )
 

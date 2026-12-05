@@ -2308,8 +2308,6 @@ export function Section({
 const QUOTA_WINDOW_NAMES = {
   primary: "Primary",
   secondary: "Secondary",
-  "5h": "Five-hour",
-  "7d": "Weekly",
 };
 
 function QuotaTime({ value }: { value: string }) {
@@ -2336,6 +2334,8 @@ export function QuotaWindows({
     <Section title="Quota windows" note="Active at snapshot">
       {shareSafe ? (
         <p className="muted">Quota windows are omitted from share-safe reports.</p>
+      ) : snapshot?.scanLimited ? (
+        <p className="muted">Quota scan limit reached.</p>
       ) : !snapshot?.rows.length ? (
         <p className="muted">No active window available for this selection.</p>
       ) : (

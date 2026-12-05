@@ -31,6 +31,15 @@ describe("optional dashboard quota snapshot", () => {
     );
   });
 
+  it("accepts a content-free quota scan limit state", () => {
+    const limited = { ...quotaSnapshot, rows: [], scanLimited: true };
+    expect(() => assertDashboardDatasetV1(dataset(limited))).not.toThrow();
+    expect(() => assertDashboardDatasetV1(dataset(limited, true))).toThrow();
+    expect(() =>
+      assertDashboardDatasetV1(dataset({ ...quotaSnapshot, scanLimited: true })),
+    ).toThrow();
+  });
+
   it.each([
     { endsAt: quotaSnapshot.asOf },
     { startedAt: "2026-08-24T14:00:00.000000+00:00" },
@@ -39,6 +48,8 @@ describe("optional dashboard quota snapshot", () => {
     { tokensPerMinute: Number.POSITIVE_INFINITY },
     { projectedExhaustionAt: "2026-08-24T17:00:00.000000+00:00" },
     { account: "PRIVATE_CANARY" },
+    { window: "5h" },
+    { window: "7d" },
     { kind: "heuristic" },
   ])("rejects malformed or extra row data", (patch) => {
     const snapshot = {

@@ -41,9 +41,11 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
   Active windows can begin before the selected period. These figures can disclose
   usage outside the collector and precise work patterns. Raw samples, individual
   observation timestamps, limit reasons and spend-control states are excluded.
-  Share-safe dashboard datasets and HTML omit the entire snapshot, including
-  heuristic blocks. CSV continues to omit quota data. The collection path discards account, plan,
-  limit name and ID, model alias, credit balance, and individual spend details.
+  HTTP dashboard and export requests require an authenticated read to include it,
+  even on loopback. Share-safe dashboard datasets and HTML omit the entire snapshot,
+  including heuristic blocks. CSV continues to omit quota data. The collection path
+  discards account, plan, limit name and ID, model alias, credit balance, and
+  individual spend details.
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained
 - Git commit counters from explicitly selected repositories, described under
@@ -564,9 +566,10 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 `retention --apply` can purge them when the statusline is idle or recording is off.
 
 Statusline quota observations are local only. They are explicitly excluded from
-snapshot extraction, signed snapshot files, `upload-db`, and sync. The snapshot
-schema is 7. The local `report blocks` view exposes these observations without
-associating them with a conversation, machine, or account. The separate collector
+snapshot extraction, signed snapshot files, `upload-db`, sync, dashboards, and
+offline HTML. The snapshot schema is 7. The local `report blocks` view exposes
+these observations without associating them with a conversation, machine, or
+account. The separate collector
 budget endpoint can publish a derived status with explicit operator authorization.
 
 The transcript path is read only when it resolves inside a Claude Code `projects`
@@ -600,6 +603,13 @@ The statuses can disclose that usage crossed an operator-defined threshold.
 Quota percentages can reflect activity outside the collector's dataset.
 The response carries no labels, selectors, thresholds, observed values, rule
 identifiers or counts, timestamps, file paths or credentials.
+
+The persistent dashboard requests this summary separately through its
+authenticated, same-origin BFF. The BFF uses the read credential and returns
+only the two validated statuses, with `Cache-Control: no-store`. The widget
+keeps them in page memory until sign-out or session loss. Dates and filters
+have no effect on the summary's scope. Sign-out notifies other open tabs on the
+same origin where the browser supports cross-tab messaging.
 
 Share-safe requests omit the entire summary, including its status. Dashboard
 datasets, standalone HTML, CSV and MCP also omit it. Configuration failures and

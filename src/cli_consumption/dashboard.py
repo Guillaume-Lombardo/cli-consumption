@@ -62,6 +62,7 @@ TOKEN_FIELDS = (
 DASHBOARD_CONTRACT_VERSION = 1
 MAX_DASHBOARD_RECORDS = 250_000
 MAX_DASHBOARD_QUOTA_ROWS = 100
+MAX_DASHBOARD_QUOTA_SCAN_ROWS = 250_000
 MAX_DASHBOARD_ESTIMATED_BYTES = 128 * 1024 * 1024
 MAX_DASHBOARD_HTML_BYTES = 128 * 1024 * 1024
 MAX_DASHBOARD_INDEX_BYTES = 128 * 1024 * 1024
@@ -136,6 +137,7 @@ def generate_dashboard(
     layout: DashboardLayoutV1 | None = None,
     theme: Literal["dark", "light"] | None = None,
     pricing: PriceTable | None = None,
+    include_quota: bool = True,
 ) -> None:
     if theme not in (None, "dark", "light"):
         raise ValueError("invalid_dashboard_theme")
@@ -152,7 +154,8 @@ def generate_dashboard(
             filters=filters or ReportFilters(),
             pricing=pricing,
             insight_signals=True,
-            quota_snapshot=any(
+            quota_snapshot=include_quota
+            and any(
                 widget.type == "quota-windows" for widget in validated_layout.widgets
             ),
         )
@@ -176,6 +179,7 @@ def build_dashboard_dataset(
     filters: ReportFilters | None = None,
     timeout_seconds: float | None = None,
     pricing: PriceTable | None = None,
+    include_quota: bool = True,
 ) -> dict[str, Any]:
     """Build one bounded dashboard dataset from a coherent database snapshot."""
     initialize_database(engine)
@@ -192,7 +196,7 @@ def build_dashboard_dataset(
             filters=active_filters,
             pricing=pricing,
             insight_signals=True,
-            quota_snapshot=True,
+            quota_snapshot=include_quota,
             _connection=connection,
         )
 
@@ -555,17 +559,20 @@ def _quota_snapshot(
         return None
     try:
         blocks = active_blocks_on(
-            connection, filters, instant, scan_limit=MAX_DASHBOARD_RECORDS
+            connection, filters, instant, scan_limit=MAX_DASHBOARD_QUOTA_SCAN_ROWS
         )
     except BlockScanLimitError:
-        return None
-    # Publish a fixed aggregate, without sample timestamps, reasons or spend-control data.
-    timed = [block for block in blocks if block["window_minutes"] is not None]
-    if not timed:
+        return {
+            "asOf": canonical_timestamp(instant),
+            "truncated": False,
+            "rows": [],
+            "scanLimited": True,
+        }
+    if not blocks:
         return None
     return {
         "asOf": canonical_timestamp(instant),
-        "truncated": len(timed) > MAX_DASHBOARD_QUOTA_ROWS,
+        "truncated": len(blocks) > MAX_DASHBOARD_QUOTA_ROWS,
         "rows": [
             {
                 "provider": block["provider"],
@@ -584,7 +591,7 @@ def _quota_snapshot(
                     else block.get("projected_exhaustion_at")
                 ),
             }
-            for block in timed[:MAX_DASHBOARD_QUOTA_ROWS]
+            for block in blocks[:MAX_DASHBOARD_QUOTA_ROWS]
         ],
     }
 

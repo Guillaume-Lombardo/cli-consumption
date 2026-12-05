@@ -389,8 +389,9 @@ class PaginationStore:
 
 
 class ReportingRuntime:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, *, authenticated_reads: bool = False) -> None:
         self.engine = engine
+        self._authenticated_reads = authenticated_reads
         self.pagination = PaginationStore()
         self._reports = threading.BoundedSemaphore(MAX_CONCURRENT_REPORTS)
         self._exports = threading.BoundedSemaphore(MAX_CONCURRENT_EXPORTS)
@@ -435,6 +436,7 @@ class ReportingRuntime:
                 window=window,
                 filters=query.filters.filters(),
                 timeout_seconds=REPORTING_TIMEOUT_SECONDS,
+                include_quota=self._authenticated_reads,
             )
             payload["contractVersion"] = DASHBOARD_CONTRACT_VERSION
             payload["window"] = window.metadata(
@@ -634,6 +636,7 @@ class ReportingRuntime:
                     timeout_seconds=EXPORT_TIMEOUT_SECONDS,
                     layout=layout,
                     theme=theme,
+                    include_quota=self._authenticated_reads,
                 )
                 return path
             except BaseException:
@@ -649,9 +652,10 @@ def install_reporting_routes(
     authorize_export: Callable[..., None],
     authorize_layout: Callable[..., None],
     authorize_private_read: Callable[..., None],
+    authenticated_reads: bool,
     budgets: BudgetConfig | None,
 ) -> ReportingRuntime:
-    runtime = ReportingRuntime(engine)
+    runtime = ReportingRuntime(engine, authenticated_reads=authenticated_reads)
     app.state.reporting = runtime
     budget_cache: tuple[float, tuple[Status | None, Status | None]] | None = None
     budget_refresh = threading.Lock()
@@ -721,7 +725,7 @@ def install_reporting_routes(
         return _bounded_json(
             {
                 "schema": "cli-consumption/budget-summary",
-                "schema_version": 1,
+                "schema_version": 2,
                 "calendar": calendar.name.lower()
                 if calendar is not None
                 else "disabled",

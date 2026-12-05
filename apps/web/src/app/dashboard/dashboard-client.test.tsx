@@ -157,28 +157,38 @@ afterEach(() => {
 });
 
 describe("persistent dashboard", () => {
-  it("shows a quota snapshot when the selected period has no conversations", async () => {
-    const data = {
-      ...dataset(),
-      conversations: [],
-      meta: { shareSafe: false, quotaSnapshot: quotaFixture },
-    };
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input).endsWith("/api/layout")) {
-        return Response.json(DEFAULT_DASHBOARD_LAYOUT_V1, { headers: { ETag: ETAG } });
-      }
-      if (String(input).endsWith("/dashboard")) {
-        return Response.json({ ...data, window: requested(init).window });
-      }
-      throw new Error("unexpected_test_request");
-    });
-    render(<DashboardClient />);
-    expect(await screen.findByText("72.5%")).toBeVisible();
-    expect(screen.getByText("Heuristic · 5-hour activity block")).toBeVisible();
-    expect(
-      screen.getByRole("heading", { name: "No activity in this selection" }),
-    ).toBeVisible();
-  });
+  it.each([
+    { quotaSnapshot: quotaFixture, label: "72.5%" },
+    {
+      quotaSnapshot: { ...quotaFixture, rows: [], scanLimited: true },
+      label: "Quota scan limit reached.",
+    },
+  ])(
+    "shows $label when the selected period has no conversations",
+    async ({ quotaSnapshot, label }) => {
+      const data = {
+        ...dataset(),
+        conversations: [],
+        meta: { shareSafe: false, quotaSnapshot },
+      };
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        if (String(input).endsWith("/api/layout")) {
+          return Response.json(DEFAULT_DASHBOARD_LAYOUT_V1, {
+            headers: { ETag: ETAG },
+          });
+        }
+        if (String(input).endsWith("/dashboard")) {
+          return Response.json({ ...data, window: requested(init).window });
+        }
+        throw new Error("unexpected_test_request");
+      });
+      render(<DashboardClient />);
+      expect(await screen.findByText(label, { exact: false })).toBeVisible();
+      expect(
+        screen.getByRole("heading", { name: "No activity in this selection" }),
+      ).toBeVisible();
+    },
+  );
 
   it("blocks editing until the initial layout baseline and ETag resolve", async () => {
     let resolveLayout: (response: Response) => void = () => undefined;

@@ -558,7 +558,7 @@ export interface DashboardQuotaRow {
   provider: string;
   machine: string | null;
   kind: "observed" | "heuristic";
-  window: "primary" | "secondary" | "5h" | "7d" | null;
+  window: "primary" | "secondary" | null;
   windowMinutes: number;
   startedAt: string;
   endsAt: string;
@@ -571,6 +571,7 @@ export interface DashboardQuotaSnapshot {
   asOf: string;
   truncated: boolean;
   rows: DashboardQuotaRow[];
+  scanLimited?: true;
 }
 
 export interface DashboardDatasetV1 {
@@ -703,10 +704,21 @@ function validQuotaSnapshot(value: unknown, shareSafe: boolean): boolean {
   if (
     shareSafe ||
     !object(value) ||
-    !exactKeys(value, ["asOf", "truncated", "rows"]) ||
     !quotaTimestamp(value.asOf) ||
     typeof value.truncated !== "boolean" ||
-    !Array.isArray(value.rows) ||
+    !Array.isArray(value.rows)
+  ) {
+    return false;
+  }
+  if (value.scanLimited === true) {
+    return (
+      exactKeys(value, ["asOf", "truncated", "rows", "scanLimited"]) &&
+      !value.truncated &&
+      value.rows.length === 0
+    );
+  }
+  if (
+    !exactKeys(value, ["asOf", "truncated", "rows"]) ||
     value.rows.length < 1 ||
     value.rows.length > 100
   ) {
@@ -744,10 +756,7 @@ function validQuotaSnapshot(value: unknown, shareSafe: boolean): boolean {
     }
     return (
       row.kind === "observed" &&
-      (row.window === "primary" ||
-        row.window === "secondary" ||
-        row.window === "5h" ||
-        row.window === "7d") &&
+      (row.window === "primary" || row.window === "secondary") &&
       typeof row.usedPercent === "number" &&
       Number.isFinite(row.usedPercent) &&
       row.usedPercent >= 0 &&

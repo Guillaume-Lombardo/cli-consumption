@@ -253,6 +253,22 @@ def _count_activity(
         .order_by(calls.c.timestamp)
         .limit(None if scan_limit is None else scan_limit + 1)
     )
+    heuristic_start = None
+    if scan_limit is not None:
+        # A dashboard seeds heuristic blocks from recent calls. Observed windows
+        # can start earlier and need their full activity to calculate the rate.
+        heuristic_start = instant - min(
+            timedelta(minutes=HEURISTIC_MINUTES),
+            instant - datetime.min.replace(tzinfo=UTC),
+        )
+        scan_start = min(
+            heuristic_start,
+            min(
+                (block.activity.start for block in measured.values()),
+                default=heuristic_start,
+            ),
+        )
+        query = query.where(calls.c.timestamp >= canonical_timestamp(scan_start))
     heuristic: dict[tuple[str, str], _Block] = {}
     with connection.execute(query.execution_options(yield_per=1000)) as result:
         for provider, machine, timestamp, tokens in _bounded_rows(result, scan_limit):
@@ -263,6 +279,8 @@ def _count_activity(
                 if measured_activity.start <= when:
                     measured_activity.tokens += tokens
             if provider == "codex" or scoped_measurements:
+                continue
+            if heuristic_start is not None and when < heuristic_start:
                 continue
             block = heuristic.get(scope)
             if block is None or when >= block.end:
@@ -295,7 +313,7 @@ def aggregate_blocks(
     instant = as_of if as_of is not None else datetime.now(UTC)
     initialize_database(engine)
     with _read_snapshot(engine) as connection:
-        rows = active_blocks_on(connection, filters, instant)
+        rows = active_blocks_on(connection, filters, instant, include_local_quotas=True)
     return {
         "schema": REPORT_SCHEMA,
         "schema_version": 1,
@@ -311,10 +329,10 @@ def active_blocks_on(
     instant: datetime,
     *,
     scan_limit: int | None = None,
+    include_local_quotas: bool = False,
 ) -> list[dict[str, Any]]:
     measured = _measured_blocks(connection, filters, instant, scan_limit)
     heuristic = _count_activity(connection, filters, instant, measured, scan_limit)
-    local_quotas = _local_quota_rows(connection, filters, instant)
     rows = []
     for (provider, machine, window), block in sorted(measured.items()):
         latest = block.latest
@@ -330,7 +348,8 @@ def active_blocks_on(
                 "spend_control_reached": latest.spend_control,
             }
         )
-    rows.extend(local_quotas)
+    if include_local_quotas:
+        rows.extend(_local_quota_rows(connection, filters, instant))
     for (provider, machine), activity in sorted(heuristic.items()):
         rows.append(
             {

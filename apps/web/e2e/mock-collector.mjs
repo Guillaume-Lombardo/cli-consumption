@@ -45,6 +45,9 @@ let failNextLayoutMutation = false;
 let tokenScale = 1;
 // Grain checks answer for the requested window instead of the fixed 30 days.
 let echoWindow = false;
+let budgetStatuses = demoMode
+  ? { calendar: "warning", quota: "unavailable" }
+  : { calendar: "disabled", quota: "disabled" };
 
 function layoutEtag() {
   const value = Buffer.alloc(16);
@@ -291,6 +294,7 @@ createServer((request, response) => {
     failNextLayoutMutation = false;
     tokenScale = 1;
     echoWindow = false;
+    budgetStatuses = { calendar: "disabled", quota: "disabled" };
     send(response, 200, { status: "reset" });
     return;
   }
@@ -331,6 +335,24 @@ createServer((request, response) => {
     return;
   }
   const isExport = request.url === "/api/v1/reporting/export";
+  if (request.method === "POST" && request.url === "/__e2e/budget-alert") {
+    budgetStatuses = { calendar: "exceeded", quota: "unavailable" };
+    send(response, 200, { status: "updated" });
+    return;
+  }
+  if (request.method === "GET" && request.url === "/api/v1/reporting/budgets") {
+    if (request.headers.authorization !== "Bearer e2e-read-token") {
+      send(response, 401, { detail: "authentication_required" });
+      return;
+    }
+    send(response, 200, {
+      schema: "cli-consumption/budget-summary",
+      schema_version: 2,
+      ...budgetStatuses,
+      notice: "CANARY_PRIVATE_BUDGET_NOTICE",
+    });
+    return;
+  }
   if (request.method === "GET" && request.url === "/api/v1/reporting/layout") {
     if (request.headers.authorization !== "Bearer e2e-read-token") {
       send(response, 401, { detail: "authentication_required" });

@@ -298,6 +298,9 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   expect(exported).toContain("project-a offline export");
   expect(exported).not.toContain("e2e-export-token");
   expect(exported).not.toMatch(
+    /budget-summary|CANARY_PRIVATE_BUDGET_NOTICE|"calendar":|"quota":/,
+  );
+  expect(exported).not.toMatch(
     /tool_outcomes|tool-outcomes|Technical tool failure rate/,
   );
   expect(exported).not.toMatch(/https?:\/\//);
@@ -308,6 +311,116 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   await expect(page.getByRole("region", { name: "Conversation detail" })).toBeVisible();
   const dashboardAccessibility = await new AxeBuilder({ page }).analyze();
   expect(dashboardAccessibility.violations).toEqual([]);
+});
+
+test("keeps the private budget summary independent of selections and tied to the session", async ({
+  page,
+}) => {
+  await collectorAction("reset");
+  await page.clock.install();
+  await page.goto("/login");
+  const endpoint = "**/api/reporting/budgets";
+  let releaseBudget = () => {};
+  const pendingBudget = new Promise<void>((resolve) => {
+    releaseBudget = resolve;
+  });
+  await page.route(
+    endpoint,
+    async (route) => {
+      await pendingBudget;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const signIn = async () => {
+    await page.getByLabel("Dashboard password").fill("e2e dashboard password");
+    await page.getByRole("button", { name: "Sign in" }).click();
+  };
+  await signIn();
+  const widget = page.getByRole("region", { name: "Budgets" });
+  await expect(widget).toContainText("Loading budget status");
+  const firstBudget = page.waitForResponse((response) =>
+    response.url().endsWith("/api/reporting/budgets"),
+  );
+  releaseBudget();
+  expect((await firstBudget).status()).toBe(200);
+  await expect(widget.getByText("Disabled", { exact: true })).toHaveCount(2);
+
+  await collectorAction("budget-alert");
+  await page.clock.fastForward(61_000);
+  await expect(widget).toContainText("Exceeded");
+  await expect(widget).toContainText("n/a");
+  await expect(widget).toContainText("Current collector status");
+  await expect(widget).toContainText(
+    "recorded usage and estimated USD at public API list prices",
+  );
+  await expect(widget).toContainText("cannot establish a bill");
+
+  const budgetRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/reporting/budgets") {
+      budgetRequests.push(request.url());
+    }
+  });
+  await page.getByRole("combobox", { name: "Period" }).selectOption("7");
+  await page.getByRole("combobox", { name: "Project" }).selectOption("project-a");
+  await expect(page.getByText("Loading the bounded selection…")).toHaveCount(0);
+  await expect(widget).toContainText("Exceeded");
+  expect(budgetRequests).toEqual([]);
+
+  const shareSafe = await page.evaluate(async () => {
+    const response = await fetch("/api/reporting/dashboard", {
+      body: JSON.stringify({
+        version: 1,
+        window: {},
+        filters: {},
+        profile: "share-safe",
+      }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    return { status: response.status, text: await response.text() };
+  });
+  expect(shareSafe.status).toBe(200);
+  expect(shareSafe.text).not.toMatch(
+    /budget-summary|CANARY_PRIVATE_BUDGET_NOTICE|"calendar":|"quota":/,
+  );
+
+  await page.context().clearCookies();
+  await page.clock.fastForward(61_000);
+  await expect(page).toHaveURL(/\/login\?reason=session$/);
+  await expect(widget).toHaveCount(0);
+
+  await signIn();
+  await expect(widget).toContainText("Exceeded");
+  const peer = await page.context().newPage();
+  await peer.goto("/dashboard");
+  const peerWidget = peer.getByRole("region", { name: "Budgets" });
+  await expect(peerWidget).toContainText("Exceeded");
+  await peer.waitForLoadState("networkidle");
+  let releaseSignOut = () => {};
+  const pendingSignOut = new Promise<void>((resolve) => {
+    releaseSignOut = resolve;
+  });
+  await page.route(
+    "**/api/session",
+    async (route) => {
+      await pendingSignOut;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(widget).toHaveCount(0);
+  releaseSignOut();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(peer).toHaveURL(/\/login\?reason=session$/);
+  await expect(peerWidget).toHaveCount(0);
+  await peer.close();
+  expect(await page.context().cookies()).toEqual([]);
+  await collectorAction("reset");
+  await signIn();
+  await expect(widget.getByText("Disabled", { exact: true })).toHaveCount(2);
 });
 
 test("keeps the chart catalog stable in light and dark responsive layouts", async ({

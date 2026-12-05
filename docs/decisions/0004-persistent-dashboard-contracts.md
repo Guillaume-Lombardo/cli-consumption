@@ -195,9 +195,10 @@ time-based quota windows and heuristic five-hour blocks. Each row has only
 provider/machine scope, window type/slot and duration, start/end timestamps, the
 observed usage percentage, local tokens per minute and projected exhaustion
 where available. Fixed UTC timestamps retain microsecond precision. A
-`truncated` flag marks the 100-row display cap. If the bounded scan cannot
-establish the active windows, the metadata is omitted. The v1 dataset also
-omits it for share-safe, project and model selections.
+`truncated` flag marks the 100-row display cap. When the source scan limit is
+reached, `scanLimited: true` accompanies an empty row list. HTTP requests require
+authentication for this snapshot. Statusline-recorded observations remain in the
+local block report. Share-safe, project and model selections omit the snapshot.
 
 Token composition means `input_tokens`, `cached_input_tokens`,
 `cache_write_input_tokens`, `uncached_input_tokens`, `output_tokens`,

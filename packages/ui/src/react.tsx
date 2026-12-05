@@ -1685,12 +1685,28 @@ export function gaugeShares(values: readonly number[]): number[] {
   const total = values.reduce((sum, value) => sum + value, 0);
   if (!(total > 0)) return values.map(() => 0);
   const exact = values.map((value) => (100 * value) / total);
-  const small = exact.map((share) => share > 0 && share < GAUGE_MIN_SHARE);
-  const reserved = small.filter(Boolean).length * GAUGE_MIN_SHARE;
-  const rest = exact.reduce((sum, share, index) => sum + (small[index] ? 0 : share), 0);
-  return exact.map((share, index) =>
-    small[index] ? GAUGE_MIN_SHARE : rest > 0 ? (share * (100 - reserved)) / rest : 0,
-  );
+  // Scaling the others down can push one of them under the floor: repeat until
+  // every non-zero share is at the floor or above it.
+  const floored = exact.map(() => false);
+  for (;;) {
+    const reserved = floored.filter(Boolean).length * GAUGE_MIN_SHARE;
+    const rest = exact.reduce(
+      (sum, share, index) => sum + (floored[index] ? 0 : share),
+      0,
+    );
+    const shares = exact.map((share, index) =>
+      floored[index]
+        ? GAUGE_MIN_SHARE
+        : rest > 0
+          ? (share * (100 - reserved)) / rest
+          : 0,
+    );
+    const under = shares.findIndex(
+      (share, index) => !floored[index] && share > 0 && share < GAUGE_MIN_SHARE,
+    );
+    if (under < 0) return shares;
+    floored[under] = true;
+  }
 }
 
 /**
@@ -2070,6 +2086,17 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
   );
   const writtenAt = (index: number) =>
     tiers.flatMap((kept, tier) => (kept.has(index) ? [String(tier)] : [])).join(" ");
+  // A zero, or a point below each measured neighbour (0.04 among 30s), is written
+  // under it: the lines rise from it, so a label above would sit on them.
+  const writtenBelow = (index: number) => {
+    const value = trend[index]?.per100Turns;
+    if (value === null || value === undefined) return false;
+    if (value === 0) return true;
+    const neighbours = [trend[index - 1], trend[index + 1]]
+      .map((week) => week?.per100Turns)
+      .filter((other): other is number => typeof other === "number");
+    return neighbours.length > 0 && neighbours.every((other) => other > value);
+  };
   // The axis names the first and last weeks under their own points.
   const axisLabels = dayLabels(columns);
   const firstLabel = axisLabels[0] ?? "";
@@ -2106,8 +2133,9 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
           {trend.map((week, index) => (
             <span
               className="point-value"
-              // A value at zero is written under its point, clear of the line.
-              data-floor={week.per100Turns === 0 ? "true" : undefined}
+              // A zero or a low point is written under its point, clear of the
+              // lines rising from it.
+              data-below={writtenBelow(index) ? "true" : undefined}
               data-missing={week.per100Turns === null ? "true" : undefined}
               key={`${week.week}@${column(index)}`}
               style={{

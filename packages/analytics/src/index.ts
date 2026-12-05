@@ -321,7 +321,9 @@ export function createDashboardCalculations(input: unknown) {
     let end = maximum;
     if (period === "custom") {
       start = customStart ?? exportStart;
-      end = customEnd ?? maximum;
+      // An open end runs to the export's declared end, which the export covers
+      // even after its latest activity, and to the latest activity otherwise.
+      end = customEnd ?? exportEnd ?? maximum;
     } else if (period !== "all") {
       start = new Date(maximum);
       start.setUTCDate(start.getUTCDate() - Number(period) + 1);
@@ -355,6 +357,7 @@ export function createDashboardCalculations(input: unknown) {
 
   /** Test an ISO timestamp against the inclusive analytical range. */
   function inRange(value: string | null | undefined, range: DashboardRange | null) {
+    if (range?.outside) return false;
     if (!range || !validDate(value)) return !range?.start;
     const time = Date.parse(value);
     return (
@@ -367,6 +370,7 @@ export function createDashboardCalculations(input: unknown) {
     value: number | null | undefined,
     range: DashboardRange | null,
   ) {
+    if (range?.outside) return false;
     if (value === null || value === undefined) return !range?.start;
     const time = Number(value);
     return (
@@ -381,6 +385,8 @@ export function createDashboardCalculations(input: unknown) {
     range: DashboardRange | null,
   ) {
     if (!range) return true;
+    // A period outside the export selects nothing, not even an open conversation.
+    if (range.outside) return false;
     if (!validDate(conversation.startedAt) && !validDate(conversation.endedAt)) {
       return false;
     }

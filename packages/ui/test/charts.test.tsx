@@ -352,6 +352,10 @@ describe("turn outcomes gauge", () => {
     ]);
     expect(gaugeShares([3, 1]).reduce((sum, share) => sum + share, 0)).toBe(100);
     expect(gaugeShares([0, 0])).toEqual([0, 0]);
+    // Scaling the others down never pushes one under the floor.
+    const shares = gaugeShares([984, 15, 1]);
+    expect(Math.min(...shares)).toBeGreaterThanOrEqual(1.5);
+    expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(100, 9);
   });
 
   it("states an empty selection", () => {

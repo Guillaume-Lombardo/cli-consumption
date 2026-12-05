@@ -304,9 +304,10 @@ function formatSpan(start: Date, end: Date): string {
 
 /**
  * Name a chosen period that does not overlap the exported data: the bounds as
- * entered, then the export's own span ("from 10 Sep 2026, outside the export
- * (1 Aug – 30 Aug 2026)"). It is never shrunk to an invented day. `exportUntil`
- * is the export's exclusive end.
+ * entered, without a length, then the export's own span ("from 10 Sep 2026,
+ * outside the export (1 Aug – 30 Aug 2026)"). It is never shrunk to an invented
+ * day. A start after the end is named as such. `exportUntil` is the export's
+ * exclusive end.
  */
 export function formatOutsideExport(
   entered: { from: string | null | undefined; to: string | null | undefined },
@@ -316,7 +317,19 @@ export function formatOutsideExport(
     const parsed = value ? new Date(`${value}T00:00:00Z`) : null;
     return parsed && Number.isFinite(parsed.getTime()) ? parsed : null;
   };
-  const bounds = formatBounds(day(entered.from), day(entered.to));
+  const full = (value: Date) => `${utcDay(value)} ${value.getUTCFullYear()}`;
+  const from = day(entered.from);
+  const to = day(entered.to);
+  if (from && to && from > to)
+    return `from ${full(from)} to ${full(to)}: the start is after the end`;
+  const bounds =
+    from && to
+      ? formatSpan(from, to)
+      : from
+        ? `from ${full(from)}`
+        : to
+          ? `until ${full(to)}`
+          : "All history";
   const last =
     exportUntil && Number.isFinite(exportUntil.getTime())
       ? new Date(exportUntil.getTime() - 1)

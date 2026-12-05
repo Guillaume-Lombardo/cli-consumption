@@ -1628,7 +1628,8 @@ label {
   transform: translateX(calc(-100% + 0.25rem));
 }
 
-.point-value[data-floor] b {
+/* A zero or a low point's value sits under it, clear of the lines rising from it. */
+.point-value[data-below] b {
   bottom: auto;
   top: 0.4rem;
 }

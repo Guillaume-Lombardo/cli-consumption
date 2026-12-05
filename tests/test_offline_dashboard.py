@@ -318,7 +318,27 @@ def test_offline_period_outside_the_export_names_the_dates_entered(
                     "event_count": 1,
                     "content_hash": "2" * 64,
                     **empty_tokens(),
-                }
+                },
+                {
+                    "id": "gemini:open-conversation",
+                    "provider": "gemini",
+                    "external_id": "open-conversation",
+                    "source_machine": "offline-machine",
+                    "project": "offline-project",
+                    "project_source": "none",
+                    "started_at": "2026-08-20T11:00:00Z",
+                    "ended_at": None,
+                    "duration_seconds": None,
+                    "source": "synthetic",
+                    "models": [],
+                    "iterations": 0,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "compactions": 0,
+                    "event_count": 1,
+                    "content_hash": "3" * 64,
+                    **empty_tokens(),
+                },
             ],
         ),
     )
@@ -355,11 +375,29 @@ def test_offline_period_outside_the_export_names_the_dates_entered(
         assert page.locator("#conversationCount").text_content() == "0 conversations"
         # Both bounds outside the export keep both dates.
         custom_from.fill("2026-07-01")
+        assert period_label.text_content() == f"1 Jul \u2013 10 Jul 2026, {export_span}"
+        # A start after the end is named, never shrunk to one of its days.
+        custom_from.fill("2026-08-24")
+        custom_to.fill("2026-08-20")
         assert period_label.text_content() == (
-            f"1 Jul \u2013 10 Jul 2026 · 10 d, {export_span}"
+            "from 24 Aug 2026 to 20 Aug 2026: the start is after the end"
         )
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        # A start inside the export after its latest activity is covered: it runs
+        # to the export's end without "outside", and keeps only the conversation
+        # still open there.
+        custom_to.fill("")
+        custom_from.fill("2026-08-28")
+        assert period_label.text_content() == "28 Aug \u2013 30 Aug 2026 · 3 d"
+        assert page.locator("#conversationCount").text_content() == "1 conversations"
+        custom_from.fill("2026-07-01")
+        custom_to.fill("2026-07-10")
         # A period that overlaps the export is clipped to it as before.
         custom_to.fill("2026-08-25")
         assert period_label.text_content() == "1 Aug \u2013 25 Aug 2026 · 25 d"
-        assert page.locator("#conversationCount").text_content() == "1 conversations"
+        assert page.locator("#conversationCount").text_content() == "2 conversations"
+        # A conversation still open is not selected by a period after the export.
+        custom_to.fill("")
+        custom_from.fill("2026-09-10")
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
         browser.close()

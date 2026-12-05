@@ -285,6 +285,36 @@ describe("usage insights panel", () => {
     ).toEqual(["0.5,0", "1.5,0"]);
   });
 
+  it("writes a zero or a low point's value under it, clear of the line", () => {
+    const reported = [
+      { week: "2026-06-01", events: 3, turns: 10, per100Turns: 30 },
+      { week: "2026-06-08", events: 1, turns: 2500, per100Turns: 0.04 },
+      { week: "2026-06-15", events: 3, turns: 10, per100Turns: 30 },
+      { week: "2026-06-22", events: 0, turns: 10, per100Turns: 0 },
+      { week: "2026-06-29", events: 2, turns: 10, per100Turns: 20 },
+    ];
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 9,
+            turns: 2540,
+            trend: reported,
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    expect(
+      [...line.querySelectorAll(".point-value")].map((node) =>
+        node.hasAttribute("data-below"),
+      ),
+    ).toEqual([false, true, false, true, false]);
+  });
+
   it("writes only the highest and latest values once weeks lack room", () => {
     const reported = [
       { week: "2026-06-01", events: 9, turns: 10, per100Turns: 90 },

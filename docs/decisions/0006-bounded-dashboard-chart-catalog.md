@@ -70,8 +70,8 @@ needs is written beside its mark, and each chart has a table or text alternative
   from latest to earliest, each only when it stays clear of those already written;
   the choice is made for plots of 280, 440, 640 and 960px and a container query
   writes the set for the plot's actual width, so a wide plot writes more. Labels at
-  either end stay inside the plot, a 0.0 is written under its point rather than
-  on the line, the axis dates sit under the first and last points, and the rest are in
+  either end stay inside the plot, a zero, or a point lower than each measured
+  neighbour, is written under its point, clear of the lines rising from it, the axis dates sit under the first and last points, and the rest are in
   the table. A point and its halo
   never grow wider than their week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
@@ -85,7 +85,10 @@ needs is written beside its mark, and each chart has a table or text alternative
 Offline, a custom period that does not overlap the export (a lone "from" after it,
 a lone "to" before it, or both bounds outside it) keeps the dates entered and reads
 "outside the export (1 Aug – 30 Aug 2026)" with zero measures, no length and no
-comparison, rather than snapping a bound to the export's edge.
+comparison, rather than snapping a bound to the export's edge; even a conversation
+still open is not selected. A start after the end is named as such. A lone "from"
+inside the export runs to the export's declared end, so a covered period without
+activity reads as such, never as outside the export.
 
 Token counts in the headline, readouts, chart labels, legends, rankings and explorer
 cards read in three significant digits with a unit through the shared

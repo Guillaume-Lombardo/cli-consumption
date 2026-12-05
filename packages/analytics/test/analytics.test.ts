@@ -410,6 +410,36 @@ describe("shared dashboard analytics", () => {
       expect(calculations.metrics(slice).tokens).toBe(0);
     }
 
+    // A conversation still open is not selected by a period after the export.
+    const open = fixture();
+    for (const conversation of open.conversations) conversation.endedAt = null;
+    const openCalculations = createDashboardCalculations(open);
+    const after = openCalculations.rangeFor("custom", { from: "2026-09-10", to: "" });
+    expect(
+      openCalculations.selectSlice({
+        provider: "",
+        machine: "",
+        project: "",
+        model: "",
+        range: after,
+      }).conversations,
+    ).toHaveLength(0);
+
+    // A start inside the export but after its latest activity is covered, not
+    // outside: it runs to the export's declared end and selects nothing.
+    const quiet = fixture();
+    quiet.meta.exportWindow = {
+      since: "2026-08-01T00:00:00Z",
+      until: "2026-08-06T00:00:00Z",
+    };
+    const covered = createDashboardCalculations(quiet).rangeFor("custom", {
+      from: "2026-08-04",
+      to: "",
+    });
+    expect(covered?.outside).toBeUndefined();
+    expect(covered?.start?.toISOString()).toBe("2026-08-04T00:00:00.000Z");
+    expect(covered?.end.toISOString()).toBe("2026-08-05T23:59:59.999Z");
+
     const empty = fixture();
     empty.conversations = [];
     empty.turns = [];

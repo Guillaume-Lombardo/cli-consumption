@@ -158,7 +158,11 @@ describe("period and day labels", () => {
     );
     expect(
       formatOutsideExport({ from: "2025-12-20", to: "2025-12-31" }, exported),
-    ).toBe("20 Dec – 31 Dec 2025 · 12 d, outside the export (1 Aug – 30 Aug 2026)");
+    ).toBe("20 Dec – 31 Dec 2025, outside the export (1 Aug – 30 Aug 2026)");
+    // A start after the end is named as such, both dates kept.
+    expect(
+      formatOutsideExport({ from: "2026-08-24", to: "2026-08-20" }, exported),
+    ).toBe("from 24 Aug 2026 to 20 Aug 2026: the start is after the end");
     expect(
       formatOutsideExport(
         { from: "2026-09-10", to: null },

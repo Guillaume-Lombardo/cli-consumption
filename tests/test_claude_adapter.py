@@ -993,9 +993,9 @@ def test_advisor_calls_and_cache_durations_are_stored_idempotently(
         ("unknown", None, 0),
         ("unknown", None, 0),
     ]
-    # The duration split is stored for cost estimation but not yet published.
+    # CSV and HTML exclude the internal storage column.
     model_calls_csv = (output / "model_calls.csv").read_text().splitlines()[0]
     assert "cache_write_1h_input_tokens" not in model_calls_csv
     assert "cache_write_input_tokens" in model_calls_csv
-    assert "cache_write_1h" not in dashboard.read_text()
+    assert "cache_write_1h_input_tokens" not in dashboard.read_text()
     assert all("privacy canary" not in path.read_text() for path in paths)

@@ -9,6 +9,7 @@ import {
   INSIGHT_LOW_CACHE_RATE,
   INSIGHT_REPEATED_TOOL_RUN,
   type InsightCoverage,
+  type RoutingEstimate,
   type TokenBreakdownDimension,
   type TokenSeriesBucket,
   type UsageInsights,
@@ -19,6 +20,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -2535,7 +2537,13 @@ function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[
  * Render the usage insight indicators. Every value is a correlation from
  * content-free metadata; unavailable values read "n/a" and are never zero.
  */
-export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
+export function UsageInsightsPanel({
+  insights,
+  children,
+}: {
+  insights: UsageInsights;
+  children?: ReactNode;
+}) {
   const { aborts, cache, compaction, delegation, pressure, toolRepeats, workItems } =
     insights;
   const lowCacheRate = `${Math.round(100 * INSIGHT_LOW_CACHE_RATE)}%`;
@@ -2631,6 +2639,7 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
           <p key={note}>{note}</p>
         ))}
       </details>
+      {children}
       <div className="cost-breakdown">
         <CacheTable caption="Cache read rate by model" rows={cache.byModel} />
         <CacheTable caption="Cache read rate by project" rows={cache.byProject} />
@@ -2671,6 +2680,126 @@ export function UsageInsightsPanel({ insights }: { insights: UsageInsights }) {
         ) : null}
       </div>
     </div>
+  );
+}
+
+export function RoutingSimulation({
+  scenario,
+  shareSafe,
+}: {
+  scenario: {
+    currency: string;
+    sourceModels: string[];
+    targetModels: string[];
+    estimate(source: string, target: string, percentage: number): RoutingEstimate;
+  } | null;
+  shareSafe: boolean;
+}) {
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
+  const [percent, setPercent] = useState(100);
+  const result = useMemo(() => {
+    if (
+      !scenario?.sourceModels.includes(source) ||
+      !scenario.targetModels.includes(target) ||
+      !Number.isInteger(percent) ||
+      percent < 1 ||
+      percent > 100
+    ) {
+      return null;
+    }
+    return scenario.estimate(source, target, percent);
+  }, [scenario, source, target, percent]);
+
+  if (!scenario && !shareSafe) return null;
+  return (
+    <details className="insight-notes">
+      <summary>Routing simulation</summary>
+      {shareSafe ? (
+        <p>Available in detailed reports. Rates can identify pseudonymized models.</p>
+      ) : !scenario?.sourceModels.length || !scenario.targetModels.length ? (
+        <p>Simulation needs calls and a priced target model in the report.</p>
+      ) : (
+        <>
+          <div className="routing-controls">
+            <label>
+              Source model
+              <select
+                onChange={(event) => setSource(event.currentTarget.value)}
+                value={scenario.sourceModels.includes(source) ? source : ""}
+              >
+                <option value="">Select source</option>
+                {scenario.sourceModels.map((model) => (
+                  <option key={model}>{model}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Target model
+              <select
+                onChange={(event) => setTarget(event.currentTarget.value)}
+                value={scenario.targetModels.includes(target) ? target : ""}
+              >
+                <option value="">Select target</option>
+                {scenario.targetModels.map((model) => (
+                  <option key={model}>{model}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Share of calls (%)
+              <input
+                max={100}
+                min={1}
+                onChange={(event) => setPercent(event.currentTarget.valueAsNumber)}
+                type="number"
+                value={Number.isNaN(percent) ? "" : percent}
+              />
+            </label>
+          </div>
+          <p>
+            Estimate at list prices with unchanged token counts. Neither an invoice nor
+            a recommendation.
+          </p>
+          <div aria-live="polite">
+            {result ? (
+              <>
+                <p>
+                  {count(result.pricedCalls)} priced · {count(result.unpricedCalls)}{" "}
+                  unpriced
+                </p>
+                <div className="mini-grid">
+                  <Metric
+                    label="Current estimate"
+                    value={formatCost(
+                      result.currentCost,
+                      scenario.currency,
+                      "halfEven",
+                    )}
+                  />
+                  <Metric
+                    label="Simulated estimate"
+                    value={formatCost(
+                      result.simulatedCost,
+                      scenario.currency,
+                      "halfEven",
+                    )}
+                  />
+                  <Metric
+                    label="Estimated change"
+                    value={
+                      result.estimatedDifference === null
+                        ? formatCost(null, scenario.currency)
+                        : `${result.estimatedDifference < 0 ? "−" : result.estimatedDifference > 0 ? "+" : ""}${formatCost(Math.abs(result.estimatedDifference), scenario.currency, "halfEven")}`
+                    }
+                  />
+                </div>
+              </>
+            ) : null}
+          </div>
+        </>
+      )}
+    </details>
   );
 }
 

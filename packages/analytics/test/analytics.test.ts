@@ -464,7 +464,8 @@ describe("shared dashboard analytics", () => {
 
     data.meta.exportWindow.until = "2026-08-02T12:00:00.000001Z";
     const clipped = createDashboardCalculations(data).rangeFor("30");
-    expect(clipped?.end.toISOString()).toBe("2026-08-02T11:59:59.999Z");
+    // The clipping millisecond still contains instants before the exclusive bound.
+    expect(clipped?.end.toISOString()).toBe("2026-08-02T12:00:00.000Z");
     expect(clipped?.activityDayEnd?.toISOString()).toBe("2026-08-02T23:59:59.999Z");
   });
 

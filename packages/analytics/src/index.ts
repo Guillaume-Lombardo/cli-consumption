@@ -30,6 +30,7 @@ import {
   USAGE_SIGNAL_NAMES,
   type UsageInsights,
 } from "@cli-consumption/contracts";
+import { simulateRouting } from "./routing";
 
 export {
   type CacheInsightRow,
@@ -111,6 +112,12 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** Sub-millisecond digits discarded by Date.parse, from a report timestamp. */
+function timestampRemainder(value: string | null | undefined): number {
+  const digits = /\.\d{3}(\d{1,3})(?:Z|[+-]\d{2}:\d{2})$/i.exec(value ?? "")?.[1];
+  return digits ? Number(digits.padEnd(3, "0")) : 0;
+}
+
 type ComparisonPreference = "higher" | "lower" | "neutral";
 type CohortDimension =
   | "project"
@@ -138,6 +145,15 @@ export function createDashboardCalculations(input: unknown) {
 
   const validDate = (value: string | null | undefined): value is string =>
     typeof value === "string" && value.length > 0 && Number.isFinite(Date.parse(value));
+  const exportSince = data.meta.exportWindow?.since;
+  const exportUntil = data.meta.exportWindow?.until;
+  const exportStart = validDate(exportSince) ? new Date(exportSince) : null;
+  const exclusiveEnd = validDate(exportUntil) ? new Date(exportUntil) : null;
+  const sinceRemainder = exportStart ? timestampRemainder(exportSince) : 0;
+  const untilRemainder = exclusiveEnd ? timestampRemainder(exportUntil) : 0;
+  const exportEnd = exclusiveEnd
+    ? new Date(exclusiveEnd.getTime() - (untilRemainder ? 0 : 1))
+    : null;
   const day = (value: string | null | undefined) =>
     validDate(value) ? new Date(value).toISOString().slice(0, 10) : "unknown";
   const total = (rows: readonly object[], key: string) =>
@@ -163,6 +179,27 @@ export function createDashboardCalculations(input: unknown) {
     return unattributed > 0 ? [...parts, ["Unattributed", unattributed]] : parts;
   };
   const pricing: DashboardPricing | null = data.meta.pricing ?? null;
+  const routingPrices = data.meta.routingPrices;
+
+  function routingScenario(slice: DashboardSlice) {
+    if (!routingPrices || !pricing) return null;
+    return {
+      currency: pricing.currency,
+      sourceModels: [...new Set(slice.calls.map((call) => call.model))].sort(
+        compareCodeUnits,
+      ),
+      targetModels: Object.keys(routingPrices).sort(compareCodeUnits),
+      estimate(source: string, target: string, percentage: number) {
+        return simulateRouting(
+          slice.calls,
+          source,
+          Object.hasOwn(routingPrices, source) ? routingPrices[source] : undefined,
+          Object.hasOwn(routingPrices, target) ? routingPrices[target] : undefined,
+          percentage,
+        );
+      },
+    };
+  }
 
   /** Return one call's estimate, or null when it is unpriced or has no pricing. */
   function callCost(call: DashboardModelCall): number | null {
@@ -299,13 +336,6 @@ export function createDashboardCalculations(input: unknown) {
     });
     if (!dates.length && period !== "all" && period !== "custom") return null;
 
-    const exportStart = validDate(data.meta.exportWindow?.since)
-      ? new Date(data.meta.exportWindow.since)
-      : null;
-    const exclusiveEnd = validDate(data.meta.exportWindow?.until)
-      ? new Date(data.meta.exportWindow.until)
-      : null;
-    const exportEnd = exclusiveEnd ? new Date(exclusiveEnd.getTime() - 1) : null;
     const customStart =
       period === "custom" && custom.from ? new Date(`${custom.from}T00:00:00Z`) : null;
     const customEnd =
@@ -362,6 +392,17 @@ export function createDashboardCalculations(input: unknown) {
     if (range?.outside) return false;
     if (!range || !validDate(value)) return !range?.start;
     const time = Date.parse(value);
+    // The range uses millisecond display dates. Resolve equal milliseconds at
+    // an export boundary against the exact inclusive start and exclusive end.
+    if (time === exportStart?.getTime() && timestampRemainder(value) < sinceRemainder) {
+      return false;
+    }
+    if (
+      time === exclusiveEnd?.getTime() &&
+      timestampRemainder(value) >= untilRemainder
+    ) {
+      return false;
+    }
     return (
       (!range.start || time >= range.start.getTime()) && time <= range.end.getTime()
     );
@@ -1417,6 +1458,7 @@ export function createDashboardCalculations(input: unknown) {
     pricing,
     rangeFor,
     ratio,
+    routingScenario,
     selectSlice,
     semanticTokenCalls,
     total,

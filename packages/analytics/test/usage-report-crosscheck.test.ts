@@ -1,7 +1,9 @@
+import type { DashboardDatasetV1 } from "@cli-consumption/contracts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { type CostDimension, createDashboardCalculations } from "../src/index";
+import { simulateRouting } from "../src/routing";
 
 interface ExpectedCost {
   amount: number | null;
@@ -18,6 +20,17 @@ interface CrosscheckCase {
     model: string;
   };
   dataset: unknown;
+  routing?: {
+    source_model: string;
+    target_model: string;
+    share: number;
+    calls: number;
+    priced_calls: number;
+    unpriced_calls: number;
+    current_cost: number | null;
+    simulated_cost: number | null;
+    estimated_difference: number | null;
+  }[];
   expected: {
     conversations: number;
     turns: number;
@@ -63,6 +76,244 @@ function caseNamed(name: string): CrosscheckCase {
 }
 
 describe("terminal usage report cross-check", () => {
+  it.each(["priced-all", "priced-window-provider", "priced-model-filter"])(
+    "matches report insights routing for %s",
+    (name) => {
+      const { dataset, dashboardFilter, routing } = caseNamed(name);
+      const calculations = createDashboardCalculations(dataset);
+      const slice = calculations.selectSlice({
+        ...dashboardFilter,
+        range: calculations.rangeFor("all"),
+      });
+      const scenario = calculations.routingScenario(slice);
+      expect(scenario).not.toBeNull();
+      expect(routing?.length).toBeGreaterThan(0);
+      for (const result of routing ?? []) {
+        if (result.calls > 0) {
+          expect(scenario?.sourceModels).toContain(result.source_model);
+        }
+        expect(scenario?.targetModels).toContain(result.target_model);
+        expect(
+          scenario?.estimate(
+            result.source_model,
+            result.target_model,
+            Math.round(result.share * 100),
+          ),
+        ).toEqual({
+          pricedCalls: result.priced_calls,
+          unpricedCalls: result.unpriced_calls,
+          currentCost: result.current_cost,
+          simulatedCost: result.simulated_cost,
+          estimatedDifference: result.estimated_difference,
+        });
+      }
+    },
+  );
+
+  it("counts routing calls at exact sub-millisecond export boundaries", () => {
+    const example = caseNamed("priced-all");
+    const data = example.dataset as DashboardDatasetV1;
+    const call = data.modelCalls.find(
+      (row) => row.model === "gpt-5" && row.estimatedCost != null,
+    );
+    if (!call) throw new Error("missing priced call");
+    const calculations = createDashboardCalculations({
+      ...data,
+      meta: {
+        ...data.meta,
+        exportWindow: {
+          since: "2026-08-03T10:00:00.000500+00:00",
+          until: "2026-08-03T10:00:00.000900+00:00",
+        },
+      },
+      modelCalls: ["000100", "000500", "000850", "000900", "001000"].map((offset) => ({
+        ...call,
+        turnKey: null,
+        timestamp: `2026-08-03T10:00:00.${offset}+00:00`,
+      })),
+    });
+    const slice = calculations.selectSlice({
+      ...example.dashboardFilter,
+      range: calculations.rangeFor("all"),
+    });
+    expect(slice.calls.map((row) => row.timestamp)).toEqual([
+      "2026-08-03T10:00:00.000500+00:00",
+      "2026-08-03T10:00:00.000850+00:00",
+    ]);
+    expect(
+      calculations.routingScenario(slice)?.estimate("gpt-5", "gpt-5-mini", 50),
+    ).toMatchObject({ pricedCalls: 2, unpricedCalls: 0, currentCost: 0.0135 });
+  });
+
+  it("ignores a malformed export timestamp before reading its fractional digits", () => {
+    const data = caseNamed("priced-all").dataset as DashboardDatasetV1;
+    const calculations = createDashboardCalculations({
+      ...data,
+      meta: {
+        ...data.meta,
+        exportWindow: { since: { toString: null }, until: { toString: null } },
+      },
+    });
+    expect(calculations.rangeFor("all")?.allHistory).toBe(true);
+  });
+
+  it("rounds the sum of repeated fractional amounts at a half-even boundary", () => {
+    const { dataset, dashboardFilter } = caseNamed("priced-all");
+    const calculations = createDashboardCalculations(dataset);
+    const slice = calculations.selectSlice({
+      ...dashboardFilter,
+      range: calculations.rangeFor("all"),
+    });
+    const sample = slice.calls.find(
+      (call) => call.model === "gpt-5" && call.estimatedCost != null,
+    );
+    if (!sample) throw new Error("missing priced call");
+    const scenario = calculations.routingScenario({
+      ...slice,
+      calls: Array(9_999).fill({
+        ...sample,
+        input_tokens: 1,
+        uncached_input_tokens: 1,
+        cached_input_tokens: 0,
+        output_tokens: 0,
+        visible_output_tokens: 0,
+        reasoning_output_tokens: 0,
+        total_tokens: 1,
+        estimatedCost: 0.00000125,
+      }),
+    });
+    expect(scenario?.estimate("gpt-5", "gpt-5-mini", 50)).toEqual({
+      currentCost: 0.012499,
+      simulatedCost: 0.007499,
+      estimatedDifference: -0.005,
+      pricedCalls: 9_999,
+      unpricedCalls: 0,
+    });
+
+    const override = {
+      longContext: null,
+      rates: {
+        input: "0.07142857142857142857142857143",
+        output: "0",
+        cache_read: null,
+        cache_write: null,
+        cache_write_1h: null,
+        reasoning: null,
+      },
+    };
+    const call = {
+      ...sample,
+      input_tokens: 7,
+      uncached_input_tokens: 7,
+      cached_input_tokens: 0,
+      output_tokens: 0,
+      visible_output_tokens: 0,
+      reasoning_output_tokens: 0,
+      total_tokens: 7,
+      estimatedCost: 0.0000005,
+    };
+    // Decimal multiplication rounds to exactly half a micro-unit.
+    expect(simulateRouting([call], call.model, override, override, 100)).toEqual({
+      currentCost: 0,
+      simulatedCost: 0,
+      estimatedDifference: 0,
+      pricedCalls: 1,
+      unpricedCalls: 0,
+    });
+
+    override.rates.input = "0.055555555555555555555555555564";
+    const nineTokens = {
+      ...call,
+      input_tokens: 9,
+      uncached_input_tokens: 9,
+      total_tokens: 9,
+    };
+    expect(
+      simulateRouting([nineTokens], call.model, override, override, 100).currentCost,
+    ).toBe(0.000001);
+    const unsafeCacheWrites = {
+      ...call,
+      cache_write_input_tokens: Number.MAX_SAFE_INTEGER + 2,
+      routingCacheWrite1h: Number.MAX_SAFE_INTEGER,
+    };
+    const cachePrice = {
+      ...override,
+      rates: { ...override.rates, cache_write: "1", cache_write_1h: "0" },
+    };
+    expect(
+      simulateRouting([unsafeCacheWrites], call.model, cachePrice, cachePrice, 100),
+    ).toMatchObject({ currentCost: null, pricedCalls: 0, unpricedCalls: 1 });
+  });
+
+  it("rejects routing inputs in a share-safe dataset", () => {
+    const dataset = caseNamed("priced-all").dataset as {
+      meta: Record<string, unknown>;
+    };
+    expect(() =>
+      createDashboardCalculations({
+        ...dataset,
+        meta: { ...dataset.meta, shareSafe: true },
+      }),
+    ).toThrow("invalid_dashboard_dataset");
+  });
+
+  it("uses bounded arithmetic for long override rates and enforces the exact rate limit", () => {
+    const example = caseNamed("priced-all");
+    const dataset = example.dataset as {
+      meta: Record<string, unknown>;
+    };
+    const calculation = createDashboardCalculations(dataset);
+    const slice = calculation.selectSlice({ ...example.dashboardFilter, range: null });
+    const call = slice.calls.find(
+      (row) => row.model === "gpt-5" && row.estimatedCost != null,
+    );
+    if (!call) throw new Error("missing priced call");
+
+    const price = {
+      longContext: null,
+      rates: {
+        input: `1.${"2".repeat(200_000)}`,
+        output: "10",
+        cache_read: "0.125",
+        cache_write: null,
+        cache_write_1h: null,
+        reasoning: null,
+      },
+    };
+    expect(
+      simulateRouting(Array(100).fill(call), call.model, price, price, 100),
+    ).toEqual({
+      currentCost: 0.672222,
+      simulatedCost: 0.672222,
+      estimatedDifference: 0,
+      pricedCalls: 100,
+      unpricedCalls: 0,
+    });
+
+    price.rates.input = `0.5${"0".repeat(27)}5${"0".repeat(200_000)}1`;
+    const singleToken = {
+      ...call,
+      uncached_input_tokens: 1,
+      input_tokens: 1,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      visible_output_tokens: 0,
+      reasoning_output_tokens: 0,
+      total_tokens: 1,
+    };
+    expect(
+      simulateRouting([singleToken], call.model, price, price, 100).currentCost,
+    ).toBe(0.000001);
+
+    price.rates.input = "100000.000000000001";
+    expect(() =>
+      createDashboardCalculations({
+        ...dataset,
+        meta: { ...dataset.meta, routingPrices: { [call.model]: price } },
+      }),
+    ).toThrow("invalid_dashboard_dataset");
+  });
+
   it("keeps dateless calls out of an explicit date range", () => {
     const example = caseNamed("all-dateless");
     const calculations = createDashboardCalculations(example.dataset);

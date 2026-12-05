@@ -1895,6 +1895,17 @@ details[open] > summary {
   margin: 0.25rem 0 0;
 }
 
+.routing-controls {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  margin: 0.6rem 0;
+}
+
+.routing-controls > label {
+  min-width: 0;
+}
+
 /* Two tables per row unless three fit whole: a cache table needs about 28rem. */
 .usage-insights .cost-breakdown {
   column-gap: 3rem;

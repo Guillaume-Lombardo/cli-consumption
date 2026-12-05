@@ -230,6 +230,9 @@ test("quota windows in both dashboards", async ({ browser }) => {
         const panel = page.locator('[data-widget-type="quota-windows"]');
         await expect(panel.getByText("72.5%")).toBeVisible();
         await expect(
+          page.getByText("Routing simulation", { exact: true }),
+        ).toBeVisible();
+        await expect(
           panel.getByText("Heuristic · 5-hour activity block"),
         ).toBeVisible();
         await expect(panel.getByText("2026-08-24 17:00 CEST")).toBeVisible();
@@ -271,6 +274,11 @@ for (const device of Object.keys(devices) as Device[]) {
       await page.goto(demo);
       await page.locator("[data-widget-type]").first().waitFor();
       await settle(page);
+      if (device === "desktop" && theme === "light") {
+        await page.locator(".usage-insights").screenshot({
+          path: resolve(output, "offline-desktop-light-insights.png"),
+        });
+      }
       await capture(page, `offline-${device}-${theme}`, device);
       await context.close();
     });
@@ -295,6 +303,28 @@ for (const device of Object.keys(devices) as Device[]) {
         path: resolve(output, `persistent-${device}-${theme}-tool-outcomes.png`),
       });
       await capture(page, `persistent-${device}-${theme}`, device);
+      await context.close();
+    });
+  }
+}
+
+for (const device of Object.keys(devices) as Device[]) {
+  for (const theme of themes) {
+    test(`routing simulation ${device} ${theme}`, async ({ browser }) => {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(demo);
+      const summary = page.getByText("Routing simulation", { exact: true });
+      await summary.click();
+      await page.getByLabel("Source model").selectOption("gpt-5.4");
+      await page.getByLabel("Target model").selectOption("gpt-5.4-mini");
+      await page.getByLabel("Share of calls (%)").fill("50");
+      await expect(page.getByText("2 priced · 0 unpriced")).toBeVisible();
+      await expect(page.getByText("Estimated change", { exact: true })).toBeVisible();
+      await recordOverflow(page, `routing-${device}-${theme}`);
+      await summary.locator("..").screenshot({
+        path: resolve(output, `routing-${device}-${theme}.png`),
+      });
       await context.close();
     });
   }

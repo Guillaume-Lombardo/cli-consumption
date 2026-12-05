@@ -359,7 +359,10 @@ always use the current schema. Clients emit the current schema and refuse a coll
 advertised range excludes it. Revision `0008` adds the nullable `model_calls` column
 without backfilling earlier rows; downgrade to `0007` drops only the duration split and
 keeps every cache-write total. The terminal report uses the column to price one-hour
-cache writes; it is not yet part of the dashboard datasets or CSV exports.
+cache writes. Detailed dashboard datasets in the API and HTML include positive
+values for priced calls as `routingCacheWrite1h`. A bounded HTML export with local
+pricing includes the counter only for calls timestamped inside the window.
+Share-safe datasets, CSV and conversation detail omit this counter.
 
 Snapshot schema 3 adds an optional model-call `dedup_key`: a lowercase SHA-256 digest
 that identifies one provider response replicated in several conversations or calls,

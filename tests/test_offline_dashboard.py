@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import pytest
 from playwright.sync_api import Request, Route, WebSocket, sync_playwright
+from report_fixtures import seed_crosscheck_database
 
 from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.dashboard import generate_dashboard
@@ -28,6 +29,48 @@ pytestmark = pytest.mark.skipif(
 )
 
 LAYOUT_FIXTURE = Path(__file__).parent / "fixtures" / "dashboard_layout_v1_custom.json"
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_offline_routing_simulation(tmp_path: Path, share_safe: bool) -> None:
+    output = tmp_path / "routing.html"
+    engine = create_database_engine(tmp_path / "routing.sqlite")
+    try:
+        seed_crosscheck_database(engine, "priced")
+        generate_dashboard(engine, output, share_safe=share_safe)
+    finally:
+        engine.dispose()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(
+            offline=True, viewport={"width": 320, "height": 800}
+        )
+        page = context.new_page()
+        requests: list[str] = []
+        page.on("request", lambda request: requests.append(request.url))
+        page.goto(output.as_uri())
+        page.get_by_text("Routing simulation", exact=True).click()
+        if share_safe:
+            assert page.get_by_text(
+                "Available in detailed reports.", exact=False
+            ).is_visible()
+            assert page.get_by_label("Source model").count() == 0
+        else:
+            page.get_by_label("Source model").select_option("claude-opus-4-5")
+            page.get_by_label("Target model").select_option(
+                "anthropic/claude-haiku-4-5"
+            )
+            assert page.get_by_text("1 priced · 2 unpriced").is_visible()
+            assert page.get_by_text("Estimated change", exact=True).is_visible()
+            assert page.get_by_text(
+                "Neither an invoice nor a recommendation.", exact=False
+            ).is_visible()
+            page.get_by_label("Target model").select_option("gpt-5")
+            assert page.get_by_text("0 priced · 3 unpriced").is_visible()
+            assert page.get_by_label("Share of calls (%)").is_visible()
+        browser.close()
+    assert all(urlparse(url).scheme in {"file", "data"} for url in requests)
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

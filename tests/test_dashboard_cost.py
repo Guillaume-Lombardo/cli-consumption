@@ -6,6 +6,7 @@ import csv
 import json
 import os
 from collections.abc import Iterator
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from cli_consumption.cli import app
 from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
 from cli_consumption.exporting import MODEL_CALL_COST_COLUMNS, export_csv
 from cli_consumption.pricing import bundled_pricing, load_pricing
-from cli_consumption.reporting import ReportFilters
+from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import create_database_engine, ingest_snapshot
 from cli_consumption.usage_report import UsageQuery, aggregate_usage
 
@@ -39,7 +40,9 @@ def engine(tmp_path: Path) -> Iterator[Engine]:
     engine.dispose()
 
 
-def _override(tmp_path: Path, rate: float = 1000) -> Path:
+def _override(
+    tmp_path: Path, rate: float = 1000, *, model: str = UNKNOWN_MODEL
+) -> Path:
     path = tmp_path / "prices.json"
     path.write_text(
         json.dumps(
@@ -48,7 +51,7 @@ def _override(tmp_path: Path, rate: float = 1000) -> Path:
                 "schema_version": 1,
                 "version": "team-1",
                 "currency": "USD",
-                "models": {UNKNOWN_MODEL: {"rates": {"input": rate, "output": rate}}},
+                "models": {model: {"rates": {"input": rate, "output": rate}}},
             }
         ),
         encoding="utf-8",
@@ -131,11 +134,108 @@ def test_share_safe_dataset_keeps_estimates_without_private_labels(
         "effectiveDate",
         "overrideVersion",
     }
+    assert "routingPrices" not in dataset["meta"]
     cost_fields = {"estimatedCost", "pricedCalls", "unpricedCalls"}
     for conversation in dataset["conversations"]:
         assert cost_fields <= set(conversation)
     for call in dataset["modelCalls"]:
+        assert "routingCacheWrite1h" not in call
         assert "cache_write_1h_input_tokens" not in call
+
+
+def test_routing_rates_preserve_override_precision(
+    engine: Engine, tmp_path: Path
+) -> None:
+    rate = "0.055555555555555555555555555564"
+    model = "gpt-6.2-sol"
+    override = _override(tmp_path, model=model)
+    override.write_text(
+        override.read_text(encoding="utf-8").replace("1000", rate),
+        encoding="utf-8",
+    )
+    dataset = build_dashboard_dataset(engine, pricing=load_pricing(override))
+    assert dataset["meta"]["routingPrices"][model]["rates"]["input"] == rate
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "includes_split"),
+    [
+        ("09:01", "09:03", True),
+        ("09:00", "09:01", False),
+    ],
+    ids=["at-since", "at-until"],
+)
+def test_routing_one_hour_cache_split_respects_export_bounds(
+    engine: Engine, tmp_path: Path, since: str, until: str, includes_split: bool
+) -> None:
+    dataset = build_dashboard_dataset(
+        engine,
+        pricing=load_pricing(_override(tmp_path)),
+        window=ExportWindow(
+            since=datetime.fromisoformat(f"2026-11-02T{since}:00+00:00"),
+            until=datetime.fromisoformat(f"2026-11-02T{until}:00+00:00"),
+        ),
+    )
+    call = next(row for row in dataset["modelCalls"] if row["model"] == PRICED_MODEL)
+    assert call["timestamp"] == "2026-11-02T09:01:00.000000+00:00"
+    assert call["estimatedCost"] == pytest.approx(0.041)
+    if includes_split:
+        assert call["routingCacheWrite1h"] == 1_000
+    else:
+        assert "routingCacheWrite1h" not in call
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_offline_routing_omits_overrides_without_calls_in_the_window(
+    engine: Engine, tmp_path: Path, share_safe: bool
+) -> None:
+    override = _override(tmp_path)
+    document = json.loads(override.read_text(encoding="utf-8"))
+    private_rate = 9876.5432101234
+    models = document["models"]
+    models["gpt-5.4-mini"] = {"rates": {"input": private_rate, "output": 1}}
+    models["claude-opus-4-5"] = {
+        "aliases": [PRICED_MODEL],
+        "rates": {
+            "input": 5,
+            "output": 25,
+            "cache_read": 0.5,
+            "cache_write": 6.25,
+            "cache_write_1h": private_rate,
+        },
+    }
+    override.write_text(json.dumps(document), encoding="utf-8")
+    output = tmp_path / "dashboard.html"
+    generate_dashboard(
+        engine,
+        output,
+        share_safe=share_safe,
+        pricing=load_pricing(override),
+        window=ExportWindow(
+            since=datetime.fromisoformat("2026-11-02T09:01:30+00:00"),
+            until=datetime.fromisoformat("2026-11-02T09:03:00+00:00"),
+        ),
+    )
+    html = output.read_text(encoding="utf-8")
+    assert str(private_rate) not in html
+    embedded = _embedded_dataset(html)
+    if share_safe:
+        assert "routingPrices" not in embedded["meta"]
+    else:
+        # The older call is still in the overlapping conversation's row dataset.
+        older_call = next(
+            call for call in embedded["modelCalls"] if call["model"] == PRICED_MODEL
+        )
+        assert older_call["estimatedCost"] == pytest.approx(
+            (31_000 + 1_000 * private_rate) / 1_000_000
+        )
+        assert "routingCacheWrite1h" not in older_call
+        rates = embedded["meta"]["routingPrices"]
+        assert PRICED_MODEL not in rates
+        assert rates[UNKNOWN_MODEL]["rates"]["input"] == "1000"
+        for label in ("gpt-5.4-mini", "claude-opus-4-5"):
+            bundled_rate = bundled_pricing().models[label].rates.input
+            assert rates[label]["rates"]["input"] == str(bundled_rate)
 
 
 @pytest.mark.parametrize("share_safe", [False, True])
@@ -153,9 +253,24 @@ def test_offline_html_embeds_the_same_estimates(
     assert [row["estimatedCost"] for row in embedded["conversations"]] == [
         row["estimatedCost"] for row in built["conversations"]
     ]
+    assert PATH_CANARY not in html
+    assert "cache_write_1h_input_tokens" not in html
     if share_safe:
         assert CANARY not in html
         assert PRICED_MODEL not in html
+        assert "routingPrices" not in embedded["meta"]
+        assert not any("routingCacheWrite1h" in call for call in embedded["modelCalls"])
+    else:
+        rates = embedded["meta"]["routingPrices"]
+        assert rates == built["meta"]["routingPrices"]
+        assert set(rates) == {*bundled_pricing().models, PRICED_MODEL}
+        assert set(rates[PRICED_MODEL]) == {"rates", "longContext"}
+        assert rates[PRICED_MODEL]["rates"]["cache_write_1h"] is not None
+        assert [
+            call["routingCacheWrite1h"]
+            for call in embedded["modelCalls"]
+            if "routingCacheWrite1h" in call
+        ] == [1_000]
 
 
 def test_csv_model_calls_carry_estimates_and_leave_unavailable_empty(
@@ -171,6 +286,7 @@ def test_csv_model_calls_carry_estimates_and_leave_unavailable_empty(
 
     assert fieldnames[-len(MODEL_CALL_COST_COLUMNS) :] == list(MODEL_CALL_COST_COLUMNS)
     assert "cache_write_1h_input_tokens" not in fieldnames
+    assert not any(fieldname.startswith("routing") for fieldname in fieldnames)
     assert Decimal(rows[PRICED_MODEL]["estimated_cost"]) == Decimal("0.041")
     assert Decimal(rows["gpt-6.2-sol"]["estimated_cost"]) == Decimal("0.079")
     assert rows[UNKNOWN_MODEL]["estimated_cost"] == ""
@@ -292,6 +408,15 @@ async def test_reporting_api_serves_estimates_in_every_response(
     pricing = dashboard.json()["meta"]["pricing"]
     assert page.json()["pricing"] == pricing
     assert detail.json()["pricing"] == pricing
+    for payload in (page.json(), detail.json()):
+        assert "routingPrices" not in json.dumps(payload)
+        assert "routingCacheWrite1h" not in json.dumps(payload)
+    if profile == "share-safe":
+        assert "routingPrices" not in dashboard.text
+        assert "routingCacheWrite1h" not in dashboard.text
+    else:
+        assert PRICED_MODEL in dashboard.json()["meta"]["routingPrices"]
+        assert "routingCacheWrite1h" in dashboard.text
     items = {item["provider"]: item for item in page.json()["items"]}
     assert items["claude"]["estimatedCost"] == pytest.approx(0.041)
     assert (items["claude"]["pricedCalls"], items["claude"]["unpricedCalls"]) == (1, 1)

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isBudgetStatus } from "../lib/budget-summary";
 import { dashboardServerConfig, type DashboardServerConfig } from "./config";
 import { readBoundedBytes, readBoundedJsonObject } from "./body";
 import { sameOrigin, verifySessionToken } from "./session";
@@ -44,6 +45,65 @@ export function safeUpstreamCode(value: unknown): string {
   return typeof detail === "string" && SAFE_UPSTREAM_CODES.has(detail)
     ? detail
     : "reporting_unavailable";
+}
+
+export async function proxyBudgetSummary(
+  request: Request,
+  sessionToken: string | undefined,
+): Promise<Response> {
+  let config: DashboardServerConfig;
+  try {
+    config = dashboardServerConfig();
+  } catch {
+    return json("reporting_unavailable", 503);
+  }
+  if (
+    !sameOrigin(request, config.dashboardOrigin) ||
+    !verifySessionToken(sessionToken, config.sessionSecret)
+  ) {
+    return json("session_expired", 401);
+  }
+  if (
+    new URL(request.url).search ||
+    (request.body && (await readBoundedBytes(request.body, 0)).status !== "ok")
+  ) {
+    return json("invalid_reporting_request", 400);
+  }
+  try {
+    const upstream = await fetch(new URL("/api/v1/reporting/budgets", config.apiUrl), {
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${config.readToken}`,
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (
+      upstream.status === 200 &&
+      upstream.headers.get("content-type")?.startsWith("application/json")
+    ) {
+      const parsed = await readBoundedJsonObject(upstream, 1024);
+      if (parsed.status === "ok") {
+        const { schema, schema_version, calendar, quota } = parsed.body;
+        if (
+          schema === "cli-consumption/budget-summary" &&
+          schema_version === 2 &&
+          isBudgetStatus(calendar) &&
+          isBudgetStatus(quota)
+        ) {
+          return Response.json(
+            { calendar, quota },
+            { headers: { "Cache-Control": "no-store" } },
+          );
+        }
+      }
+    }
+    if (upstream.body && !upstream.body.locked) await upstream.body.cancel();
+  } catch {
+    // Transport errors and rejected upstream content do not reach the browser.
+  }
+  return json("reporting_unavailable", 502);
 }
 
 export async function proxyReportingRequest(

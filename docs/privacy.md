@@ -590,6 +590,13 @@ Quota percentages can reflect activity outside the collector's dataset.
 The response carries no labels, selectors, thresholds, observed values, rule
 identifiers or counts, timestamps, file paths or credentials.
 
+The persistent dashboard requests this summary separately through its
+authenticated, same-origin BFF. The BFF uses the read credential and returns
+only the two validated statuses, with `Cache-Control: no-store`. The widget
+keeps them in page memory until sign-out or session loss. Dates and filters
+have no effect on the summary's scope. Sign-out notifies other open tabs on the
+same origin where the browser supports cross-tab messaging.
+
 Share-safe requests omit the entire summary, including its status. Dashboard
 datasets, standalone HTML, CSV and MCP also omit it. Configuration failures and
 request errors use fixed diagnostics without file paths, configuration fields,

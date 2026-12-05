@@ -199,7 +199,7 @@ def _collector_summary(engine: Engine, config: budget.BudgetConfig) -> dict[str,
     assert CANARY not in result.text
     assert result.json() == {
         "schema": "cli-consumption/budget-summary",
-        "schema_version": 1,
+        "schema_version": 2,
         "calendar": result.json()["calendar"],
         "quota": result.json()["quota"],
         "notice": (
@@ -1041,9 +1041,8 @@ def test_budget_summary_auth_and_omission(
     monkeypatch.setattr(budget, "datetime", _FixedDateTime)
     _seed(budget_engine, [(NOW.isoformat(), "gpt-5", 150)])
     _quota_sample(budget_engine, "private-quota")
-    config = _quota_config(
-        tmp_path / "budgets.json", CODEX_QUOTA, calendar=(BASE_RULE,)
-    )
+    budget_file = tmp_path / "CANARY_PRIVATE_BUDGET_CONFIG.json"
+    config = _quota_config(budget_file, CODEX_QUOTA, calendar=(BASE_RULE,))
     tokens = {
         scope: f"{scope}-{CANARY}"
         for scope in ("ingest", "export", "metrics", "layout")
@@ -1085,6 +1084,7 @@ def test_budget_summary_auth_and_omission(
             "90.375",
             canonical_timestamp(NOW),
             "primary",
+            budget_file.name,
         ):
             assert private not in response.text
         assert (
@@ -1142,6 +1142,7 @@ def test_budget_summary_auth_and_omission(
                 assert '"calendar":' not in response.text
                 assert '"quota":' not in response.text
                 assert "75.125" not in response.text
+                assert budget_file.name not in response.text
             if profile == "share-safe":
                 assert CANARY not in dashboard.text + export.text
     for path in export_csv(budget_engine, tmp_path / "csv"):
@@ -1149,7 +1150,11 @@ def test_budget_summary_auth_and_omission(
         csv = path.read_text()
         assert "used_percent" not in csv
         assert "75.125" not in csv
+        assert "budget-summary" not in csv
+        assert "Budgets describe recorded usage" not in csv
+        assert budget_file.name not in csv
     assert CANARY not in caplog.text
+    assert budget_file.name not in caplog.text
 
 
 def test_budget_summary_cache_expiration_and_access_order(

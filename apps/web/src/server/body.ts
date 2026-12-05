@@ -46,7 +46,7 @@ export async function readBoundedBytes(
 
 /** Read an untrusted JSON object without ever buffering more than the declared limit. */
 export async function readBoundedJsonObject(
-  request: Request,
+  request: Request | Response,
   limit: number,
 ): Promise<BoundedJsonResult> {
   const contentLength = request.headers.get("content-length");

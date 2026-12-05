@@ -66,8 +66,10 @@ needs is written beside its mark, and each chart has a table or text alternative
   visible with a 0% median.
 - Weekly compaction: a dotted line placed by elapsed UTC weeks, so a week with no
   row leaves a gap rather than a join; `n/a` also breaks the line and is never drawn
-  as zero. The latest value is always written, then the peak's, then the others
-  from latest to earliest, each only when it stays clear of those already written;
+  as zero. The latest value is written first, then the peak's, then the others
+  from latest to earliest, each only when it stays clear of those already written
+  and its plate covers no other point (a value that would cover one on the
+  narrowest plot moves to the other side of its point when that side is clear);
   the choice is made for plots of 280, 440, 640 and 960px and a container query
   writes the set for the plot's actual width, so a wide plot writes more. Labels at
   either end stay inside the plot; a value written 0.0, or a point lower than each

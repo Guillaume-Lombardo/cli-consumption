@@ -6,7 +6,12 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
-import { UsageInsightsPanel, weekLayout, writtenValues } from "../src/react";
+import {
+  coversPoint,
+  UsageInsightsPanel,
+  weekLayout,
+  writtenValues,
+} from "../src/react";
 
 afterEach(cleanup);
 
@@ -372,6 +377,56 @@ describe("usage insights panel", () => {
     expect([...writtenValues(["n/a", "10.0", "10.0"], [0, 1, 2], 3, 1)].sort()).toEqual(
       [0, 1, 2],
     );
+  });
+
+  it("never writes a value whose plate would cover another point", () => {
+    // 52 weeks at 320px: the latest 80.0 sits under its point, between the 60.0
+    // two weeks before and the 100.0 just before, so either side would cover a
+    // point; it waits for a 960px plot, where under its point is clear and the
+    // 60.0 above its own point clears it too.
+    const reported = [
+      { week: "2025-08-04", events: 0, turns: 10, per100Turns: 0 },
+      { week: "2026-07-13", events: 6, turns: 10, per100Turns: 60 },
+      { week: "2026-07-20", events: 10, turns: 10, per100Turns: 100 },
+      { week: "2026-07-27", events: 8, turns: 10, per100Turns: 80 },
+    ];
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          compaction: {
+            ...unavailable.compaction,
+            ...coverage(["claude"], []),
+            events: 24,
+            turns: 40,
+            trend: reported,
+          },
+        },
+      }),
+    );
+    const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
+    expect(line).toHaveStyle({ "--trend-count": "52" });
+    expect(
+      [...line.querySelectorAll(".point-value b")].map((node) => [
+        node.textContent,
+        node.getAttribute("data-tiers"),
+      ]),
+    ).toEqual([
+      ["0.0", "0 1 2 3"],
+      ["60.0", "3"],
+      ["100.0", "0 1 2"],
+      ["80.0", "3"],
+    ]);
+    const labels = ["0.0", "60.0", "100.0", "80.0"];
+    const columns = [0, 49, 50, 51];
+    const heights = [0, 0.6, 1, 0.8];
+    // Under its point, 80.0 covers the 60.0 point; above it, the 100.0 point.
+    expect(coversPoint(3, true, labels, columns, 52, heights)).toBe(true);
+    expect(coversPoint(3, false, labels, columns, 52, heights)).toBe(true);
+    expect(coversPoint(3, true, labels, columns, 52, heights, 960)).toBe(false);
+    // The peak's value above its point covers nothing.
+    expect(coversPoint(2, false, labels, columns, 52, heights)).toBe(false);
+    expect(line).toHaveAccessibleName(/week of 2026-07-27 80\.0/);
   });
 
   it("drops the peak's value when it would collide with the latest one", () => {

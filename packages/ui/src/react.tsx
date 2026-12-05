@@ -1966,9 +1966,73 @@ function labelSpan(
 }
 
 /**
+ * The plot's drawing height, in px: 7.5rem less its 1.6rem top and 1.1rem foot.
+ * A written value's plate is one 16.5px line (1.5 × 11px), 0.15rem wider on each side than its
+ * digits, and sits 0.45rem above its point or 0.4rem under it; an `n/a` sits
+ * 0.2rem above the zero line.
+ */
+const LABEL_PLOT_HEIGHT_PX = 76.8;
+const LABEL_LINE_PX = 16.5;
+const LABEL_PLATE_PX = 2.4;
+const LABEL_ABOVE_PX = 7.2;
+const LABEL_BELOW_PX = 6.4;
+const LABEL_MISSING_PX = 3.2;
+
+/** Each week's point and where its value is written. */
+export interface PointMarks {
+  /** The point's height as a share of the peak; null when the week has no point. */
+  heights: readonly (number | null)[];
+  /** Whether the value is written under its point. */
+  below: readonly boolean[];
+}
+
+/**
+ * Whether the plate of the value at `index`, written above or `below` its point,
+ * would cover another week's point or its halo on a plot `plotPx` wide.
+ */
+export function coversPoint(
+  index: number,
+  below: boolean,
+  labels: readonly string[],
+  columns: readonly number[],
+  count: number,
+  heights: readonly (number | null)[],
+  plotPx: number = LABEL_PLOT_PX,
+): boolean {
+  const week = plotPx / Math.max(1, count);
+  const radius = Math.min(4, 0.3 * week) + Math.min(2, 0.2 * week);
+  const [start, end] = labelSpan(
+    labels[index] ?? "",
+    columns[index] ?? index,
+    count,
+    plotPx,
+  );
+  const own = heights[index];
+  const y = own === null || own === undefined ? 0 : own * LABEL_PLOT_HEIGHT_PX;
+  const [bottom, top] =
+    own === null || own === undefined
+      ? [LABEL_MISSING_PX, LABEL_MISSING_PX + LABEL_LINE_PX]
+      : below
+        ? [y - LABEL_BELOW_PX - LABEL_LINE_PX, y - LABEL_BELOW_PX]
+        : [y + LABEL_ABOVE_PX, y + LABEL_ABOVE_PX + LABEL_LINE_PX];
+  return heights.some((height, other) => {
+    if (other === index || height === null) return false;
+    const x = ((columns[other] ?? other) + 0.5) * week;
+    const pointY = height * LABEL_PLOT_HEIGHT_PX;
+    return (
+      x + radius > start - LABEL_PLATE_PX &&
+      x - radius < end + LABEL_PLATE_PX &&
+      pointY + radius > bottom &&
+      pointY - radius < top
+    );
+  });
+}
+
+/**
  * The values to write on a line of `count` columns, `plotPx` wide: the latest
  * first, then the peak, then the others from latest to earliest, each kept only
- * when it clears every value already kept.
+ * when it clears every value already kept and, given the points, when its plate
+ * covers no other point.
  */
 export function writtenValues(
   labels: readonly string[],
@@ -1976,6 +2040,7 @@ export function writtenValues(
   count: number,
   peak: number,
   plotPx: number = LABEL_PLOT_PX,
+  marks?: PointMarks,
 ): Set<number> {
   const span = (index: number) =>
     labelSpan(labels[index] ?? "", columns[index] ?? index, count, plotPx);
@@ -1989,7 +2054,18 @@ export function writtenValues(
       const [otherStart, otherEnd] = span(other);
       return end + LABEL_GAP_PX <= otherStart || otherEnd + LABEL_GAP_PX <= start;
     });
-    if (clear) kept.add(index);
+    const covers =
+      marks !== undefined &&
+      coversPoint(
+        index,
+        marks.below[index] ?? false,
+        labels,
+        columns,
+        count,
+        marks.heights,
+        plotPx,
+      );
+    if (clear && !covers) kept.add(index);
   }
   return kept;
 }
@@ -2082,13 +2158,9 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
   );
   const labels = trend.map((week) => rate(week.per100Turns));
   const at = trend.map((_week, index) => column(index));
-  // The plot widths at which each value is written; CSS shows the set of the
-  // widest tier the plot reaches.
-  const tiers = LABEL_PLOT_TIERS.map((plotPx) =>
-    writtenValues(labels, at, count, peakIndex, plotPx),
+  const heights = trend.map((week) =>
+    week.per100Turns === null ? null : height(week.per100Turns),
   );
-  const writtenAt = (index: number) =>
-    tiers.flatMap((kept, tier) => (kept.has(index) ? [String(tier)] : [])).join(" ");
   // A value written 0.0, or a point below each measured neighbour, is written
   // under it: it sits on the baseline or the lines rise from it, so a label
   // above would sit on them.
@@ -2101,6 +2173,21 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
       .filter((other): other is number => typeof other === "number");
     return neighbours.length > 0 && neighbours.every((other) => other > value);
   };
+  // A value whose plate would cover another point on the narrowest plot moves to
+  // the other side of its point when that side is clear.
+  const below = trend.map((_week, index) => {
+    const side = writtenBelow(index);
+    const covers = (under: boolean) =>
+      coversPoint(index, under, labels, at, count, heights);
+    return covers(side) && !covers(!side) ? !side : side;
+  });
+  // The plot widths at which each value is written; CSS shows the set of the
+  // widest tier the plot reaches. A value is never written over another point.
+  const tiers = LABEL_PLOT_TIERS.map((plotPx) =>
+    writtenValues(labels, at, count, peakIndex, plotPx, { heights, below }),
+  );
+  const writtenAt = (index: number) =>
+    tiers.flatMap((kept, tier) => (kept.has(index) ? [String(tier)] : [])).join(" ");
   // The axis names the first and last weeks under their own points.
   const axisLabels = dayLabels(columns);
   const firstLabel = axisLabels[0] ?? "";
@@ -2139,7 +2226,7 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
               className="point-value"
               // A zero or a low point is written under its point, clear of the
               // lines rising from it.
-              data-below={writtenBelow(index) ? "true" : undefined}
+              data-below={below[index] ? "true" : undefined}
               data-missing={week.per100Turns === null ? "true" : undefined}
               key={`${week.week}@${column(index)}`}
               style={{

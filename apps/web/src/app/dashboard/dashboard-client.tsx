@@ -932,24 +932,38 @@ function ConversationDetailView({
 
 export function DashboardClient() {
   const [sessionEnding, setSessionEnding] = useState(false);
-  const onSessionExpired = useCallback(() => {
-    setSessionEnding(true);
-    window.location.replace("/login?reason=session");
-  }, []);
   const sessionChannel = useRef<BroadcastChannel>(null);
+  const sessionRedirecting = useRef(false);
+  const leaveDashboard = useCallback(
+    (reason: "signed_out" | "session_expired", notifyPeers = true) => {
+      if (sessionRedirecting.current) return;
+      sessionRedirecting.current = true;
+      setSessionEnding(true);
+      if (notifyPeers) sessionChannel.current?.postMessage(reason);
+      window.location.replace(
+        reason === "signed_out" ? "/login" : "/login?reason=session",
+      );
+    },
+    [],
+  );
+  const onSessionExpired = useCallback(() => {
+    leaveDashboard("session_expired");
+  }, [leaveDashboard]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
     const channel = new BroadcastChannel("cli-consumption-session");
     sessionChannel.current = channel;
     channel.onmessage = (event) => {
-      if (event.data === "signed_out") onSessionExpired();
+      if (event.data === "signed_out" || event.data === "session_expired") {
+        leaveDashboard("session_expired", false);
+      }
     };
     return () => {
       sessionChannel.current = null;
       channel.close();
     };
-  }, [onSessionExpired]);
+  }, [leaveDashboard]);
 
   const [range, setRange] = useState<RangeChoice>("30");
   const [custom, setCustom] = useState({ from: "", to: "" });
@@ -1270,16 +1284,21 @@ export function DashboardClient() {
     setSessionEnding(true);
     try {
       const response = await fetch("/api/session", { method: "DELETE" });
-      if (response.ok || response.status === 401) {
-        sessionChannel.current?.postMessage("signed_out");
-        window.location.replace("/login");
+      if (response.ok) {
+        leaveDashboard("signed_out");
+        return;
+      }
+      if (response.status === 401) {
+        onSessionExpired();
         return;
       }
     } catch {
       // The fixed message below intentionally omits transport details.
     }
-    setSessionEnding(false);
-    setError("Sign-out failed. Check the connection and try again.");
+    if (!sessionRedirecting.current) {
+      setSessionEnding(false);
+      setError("Sign-out failed. Check the connection and try again.");
+    }
   }
 
   function prepareOfflineExport() {

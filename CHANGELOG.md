@@ -11,6 +11,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Report terminal OpenCode 2.x tool outcomes in detailed CLI insights and through
   the authorized reporting API. The failure rate uses calls with a known
   terminal outcome and includes coverage by SQLite projection format.
+- Show the technical tool failure rate and source coverage in the detailed
+  persistent dashboard.
 - Add a local `retry-links` command for qualified Copilot CLI permission-recovery
   episodes, with aggregate counts and coverage.
 

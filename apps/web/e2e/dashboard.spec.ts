@@ -31,6 +31,18 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   await expect(insights).toContainText(
     "not a measure of quality, productivity, or billing",
   );
+  const toolRate = insights.locator(".metric-readout").filter({
+    hasText: "Technical tool failure rate",
+  });
+  const coverage = insights.getByRole("table", { name: "Tool outcome coverage" });
+  await expect(toolRate).toContainText("25.0%");
+  await expect(insights).toContainText(
+    "2 failed / 8 known terminal outcomes · measured subset",
+  );
+  await expect(
+    coverage.getByRole("row", { name: "sqlite-v2-both 6 2 0" }),
+  ).toBeVisible();
+  await expect(coverage.getByRole("row", { name: "unsupported 0 0 3" })).toBeVisible();
   const costMetric = page
     .locator('[data-widget-type="headline-metrics"] .metric-card')
     .filter({ hasText: "Est. cost" });
@@ -207,7 +219,19 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
     expect(eyebrowBox.x).toBeGreaterThan(titleBox.x + titleBox.width);
   }
 
+  const filteredOutcomes = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/api/reporting/tool-outcomes") &&
+      request.postDataJSON().filters.projects.includes("project-a"),
+  );
   await page.getByRole("combobox", { name: "Project" }).selectOption("project-a");
+  expect((await filteredOutcomes).postDataJSON().profile).toBe("detailed");
+  await expect(toolRate).toContainText("n/a");
+  await expect(coverage.getByRole("rowheader", { name: "sqlite-v2-both" })).toHaveCount(
+    0,
+  );
+  await expect(coverage.getByRole("row", { name: "unsupported 0 0 3" })).toBeVisible();
+  await expect(insights.getByText(/measured subset/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/dashboard\?range=30$/);
   expect(page.url()).not.toContain("project-a");
   await expect(page.getByText("Loading the bounded selection…")).toHaveCount(0);
@@ -273,6 +297,9 @@ test("authenticates and renders the bounded persistent dashboard", async ({ page
   expect(exported).toContain('data-widget-count="10"');
   expect(exported).toContain("project-a offline export");
   expect(exported).not.toContain("e2e-export-token");
+  expect(exported).not.toMatch(
+    /tool_outcomes|tool-outcomes|Technical tool failure rate/,
+  );
   expect(exported).not.toMatch(/https?:\/\//);
 
   await page
@@ -438,11 +465,14 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
   );
   const darkTheme = page.getByRole("button", { name: "Dark theme" });
   if (await darkTheme.isVisible()) await darkTheme.click();
+  // Theme toggles can leave a calendar cell hovered when the viewport scrolls.
+  await page.mouse.move(0, 0);
   await expect(activity).toHaveScreenshot("activity-dark.png", {
     animations: "disabled",
     maxDiffPixelRatio: 0.005,
   });
   await page.getByRole("button", { name: "Light theme" }).click();
+  await page.mouse.move(0, 0);
   await expect(activity).toHaveScreenshot("activity-light.png", {
     animations: "disabled",
     maxDiffPixelRatio: 0.005,

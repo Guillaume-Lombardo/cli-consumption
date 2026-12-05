@@ -85,6 +85,13 @@ needs is written beside its mark, and each chart has a table or text alternative
   other, which no four-step single-hue ramp avoids on both themes; the level is read
   from the filled height, the legend, the cell label and the daily table, while the
   outline separates an active day from a zero day at 3:1 or more.
+- Technical tool failure rate: a text readout in the persistent Usage insights
+  widget with completed, failed, and unknown counts in a table of fixed source
+  categories. The denominator is calls with a known terminal outcome. The
+  readout shows `n/a` without any known outcome and marks partial coverage as
+  `measured subset`. The table and rate are available only in the detailed web
+  view via the dedicated read-scoped aggregate. A model filter makes the rate
+  unavailable because the aggregate measures calls by conversation.
 
 Offline, a custom period that does not overlap the export (a lone "from" after it,
 a lone "to" before it, or both bounds outside it) keeps the dates entered and reads

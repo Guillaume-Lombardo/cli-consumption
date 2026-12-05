@@ -6,6 +6,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Collect Antigravity ACP model calls, token counters, turn timings, and tool
+  outcomes from local conversation databases.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added

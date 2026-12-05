@@ -250,7 +250,8 @@ descending order by event count, normalization version, canonical conversation e
 timestamp, model call count, tool call count, iteration count, compaction count, total tokens, input tokens,
 cached input tokens, cache-write input tokens, output tokens, reasoning output tokens,
 the number of terminal turns sharing the latest turn start, the number of those
-turns with a known end, and finally the existing content hash. Turns without a known
+turns with a known end, the number of known tool outcomes for Antigravity, and finally
+the existing content hash. Turns without a known
 start form the latest group only when all starts are unknown.
 A missing end timestamp sorts before a known one.
 A newer observed end can supersede larger counters, while an additional normalized
@@ -300,8 +301,8 @@ Reporting, CSV, and dashboards exclude this operational field.
 
 SQLite and PostgreSQL revision `0017` adds nullable `outcome` and
 `outcome_source` columns to each existing tool call. A known outcome is
-`completed` or `failed`. Provenance is a fixed SQLite projection format
-label. A conflicting observation is stored as `unknown`, so replaying a
+`completed` or `failed`. Provenance is a fixed SQLite format
+label. OpenCode stores conflicting observations as `unknown`, so replaying a
 single copy at the same rank cannot turn a conflict into a known outcome.
 Existing rows get null values. Conversation replacement and
 retention include these columns through the existing tool-call children.

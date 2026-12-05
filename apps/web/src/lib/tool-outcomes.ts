@@ -3,6 +3,7 @@ const SOURCES = [
   "sqlite-v2-inline",
   "sqlite-v2-part",
   "sqlite-v2-both",
+  "sqlite-step-status",
   "unknown",
   "unsupported",
 ] as const;

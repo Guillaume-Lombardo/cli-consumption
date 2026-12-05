@@ -44,10 +44,12 @@ from sqlalchemy.pool import NullPool
 
 from cli_consumption.copy_rank import (
     COPY_EVIDENCE_FIELDS,
+    TERMINAL_TOOL_OUTCOMES,
     TERMINAL_TURN_STATES,
     CopyRank,
     copy_rank,
     latest_turn_rank,
+    terminal_tool_count,
 )
 from cli_consumption.models import (
     Snapshot,
@@ -677,14 +679,19 @@ def ingest_snapshot(
     skipped = 0
     repaired_metadata = False
     turns_by_conversation = _group(snapshot.turns)
+    tools_by_conversation = _group(snapshot.tool_calls)
+    rank_tool_outcomes = snapshot.provider == "antigravity"
 
     def incoming_rank(record: dict[str, Any]) -> CopyRank:
         return copy_rank(
-            record, latest_turn_rank(turns_by_conversation.get(record["id"], ()))
+            record,
+            latest_turn_rank(turns_by_conversation.get(record["id"], ())),
+            terminal_tool_count(tools_by_conversation.get(record["id"], ()))
+            if rank_tool_outcomes
+            else 0,
         )
 
     calls_by_conversation = _group(snapshot.model_calls)
-    tools_by_conversation = _group(snapshot.tool_calls)
     work_by_conversation = _group(snapshot.work_items)
     context_by_conversation = _group(snapshot.context_samples)
     settings_by_conversation = _group(snapshot.turn_settings)
@@ -783,9 +790,26 @@ def ingest_snapshot(
                         counts = session.execute(
                             _latest_turn_counts_for(existing.id)
                         ).one_or_none()
+                        turn_rank = (
+                            (counts[0], counts[1]) if counts is not None else (0, 0)
+                        )
+                        terminal_tools = 0
+                        if rank_tool_outcomes and turn_rank == candidate_rank[1]:
+                            terminal_tools = (
+                                session.scalar(
+                                    select(func.count())
+                                    .select_from(ToolCall)
+                                    .where(
+                                        ToolCall.conversation_id == existing.id,
+                                        ToolCall.outcome.in_(TERMINAL_TOOL_OUTCOMES),
+                                    )
+                                )
+                                or 0
+                            )
                         existing_rank = (
                             existing_rank[0],
-                            (counts[0], counts[1]) if counts is not None else (0, 0),
+                            turn_rank,
+                            terminal_tools,
                             existing.content_hash,
                         )
                 # Equal-count usage updates cannot authorize replacing a whole graph.

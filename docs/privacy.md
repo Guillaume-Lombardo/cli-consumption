@@ -17,12 +17,13 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Model identifiers and token counters emitted by the provider, including the
   provider-reported one-hour subset of a model call's cache-write input tokens
 - Tool names and aggregate call counts
-- Reported terminal tool outcomes and fixed projection-format coverage from
-  qualified OpenCode SQLite input. Normalized databases and snapshot transfers
+- Reported terminal tool outcomes and fixed format coverage from qualified
+  OpenCode and Antigravity SQLite input. Normalized databases and snapshot transfers
   carry only `completed`, `failed` or an unknown value, with bounded format
-  labels. Raw tool call IDs correlate parts within a message and contribute to
-  the existing conversation deduplication hash. No raw ID or per-call digest
-  is stored. Tool arguments, results and error text are discarded. Detailed
+  labels. OpenCode uses raw tool call IDs transiently to correlate parts within
+  a message and for the conversation deduplication hash. Antigravity uses the
+  recorded step index and status, and decodes only the tool name from the tool
+  metadata. Tool arguments, results and error text are discarded. Detailed
   CLI and authorized API output exposes aggregate counts and rates, which
   can reveal operational activity. Share-safe reports, dashboard datasets,
   standalone HTML and CSV omit these fields. Retention deletes the outcome

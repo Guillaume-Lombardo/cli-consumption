@@ -49,6 +49,12 @@ OVERRIDES = [
         else []
     ),
     ("claude", "CLAUDE_CONFIG_DIR", "", "projects/project/session.jsonl"),
+    (
+        "antigravity",
+        "ANTIGRAVITY_HOME",
+        "",
+        "conversations/00000000-0000-0000-0000-000000000001.db",
+    ),
     ("claude", "XDG_CONFIG_HOME", "claude", "projects/project/session.jsonl"),
     ("cline", "CLINE_DATA_DIR", "", "sessions/sessions.db"),
     ("cline", "CLINE_DIR", "data", "sessions/sessions.db"),

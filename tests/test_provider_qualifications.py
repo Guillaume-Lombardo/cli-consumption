@@ -23,6 +23,11 @@ def test_every_provider_has_verifiable_synthetic_qualification_provenance() -> N
         assert qualification.provenance.startswith("https://"), spec.name
         if "github.com" in qualification.provenance:
             assert "/tree/" in qualification.provenance, spec.name
+        elif spec.name == "antigravity":
+            assert (
+                qualification.provenance
+                == "https://antigravity.google/docs/ide/extensions/acp/"
+            )
         else:
             assert spec.name in {"amp", "cursor"}, spec.name
             assert "web.archive.org/web/2026" in qualification.provenance, spec.name
@@ -40,6 +45,7 @@ def test_qualified_usage_signals_match_the_provider_docs() -> None:
         "aider": "Aider",
         "amazon-q": "Amazon Q Developer CLI",
         "amp": "Amp",
+        "antigravity": "Antigravity",
         "claude": "Claude Code",
         "cline": "Cline CLI",
         "codex": "Codex",
@@ -111,7 +117,7 @@ def test_qualification_check_rejects_invalid_future_dates_and_negative_age() -> 
 def test_qualification_command_reports_only_static_registry_metadata(capsys) -> None:
     assert main(["--as-of", "2027-03-03"]) == 0
     output = capsys.readouterr().out
-    assert output == ("All 21 provider qualifications are current as of 2027-03-03.\n")
+    assert output == ("All 22 provider qualifications are current as of 2027-03-03.\n")
 
     assert main(["--as-of", "2027-03-04"]) == 1
     output = capsys.readouterr().out

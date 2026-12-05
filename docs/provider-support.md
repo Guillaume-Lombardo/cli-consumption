@@ -5,6 +5,7 @@
 | Aider | `aider` | — | `supported` | `~/.aider/analytics.jsonl` | `additive` |
 | Amazon Q Developer CLI | `amazon-q` | — | `supported` | `~/.local/share/amazon-q/data.sqlite3` | `unavailable` |
 | Amp | `amp` | — | `supported` | `~/.local/share/amp/threads/` | `additive` |
+| Antigravity | `antigravity` | — | `supported` | `~/.t3/userdata/providers/antigravity/*/antigravity-acp/ and ~/.gemini/antigravity-cli/` | `additive` |
 | Claude Code | `claude` | `claude-code` | `supported` | `~/.config/claude/projects/ and ~/.claude/projects/` | `additive` |
 | Cline CLI | `cline` | — | `supported` | `~/.cline/data/sessions/sessions.db` | `additive` |
 | Codex | `codex` | — | `supported` | `~/.codex/sessions/` | `additive` |
@@ -86,6 +87,7 @@ generation. A shared root may exist before a CLI creates its store.
 | Aider | Use `--source` with a directory containing `analytics.jsonl`. `AIDER_ANALYTICS_LOG` selects a file, outside directory discovery. | [Options reference](https://aider.chat/docs/config/options#analytics) |
 | Amazon Q | `Q_CLI_DATA_DIR`, then `XDG_DATA_HOME/amazon-q` on Linux. | [Data directory and database path](https://github.com/aws/amazon-q-developer-cli/blob/15cc8f3cd18c4272925ce1c7053268eedff1ea0a/crates/agent/src/agent/util/directories.rs#L26-L48) |
 | Amp | `XDG_DATA_HOME/amp` on platforms other than macOS and Windows. | [Amp CLI 0.0.1796328042-g1050db distribution](https://www.npmjs.com/package/@ampcode/cli-linux-x64/v/0.0.1796328042-g1050db) |
+| Antigravity | `ANTIGRAVITY_HOME` replaces default discovery. Use a store containing `conversations/` or the T3 directory containing ACP profiles. | [Antigravity CLI ACP](https://antigravity.google/docs/ide/extensions/acp/) |
 | Claude Code | `CLAUDE_CONFIG_DIR` replaces both defaults and accepts a comma-separated list of config homes. Otherwise read `XDG_CONFIG_HOME/claude` (defaults to `~/.config/claude`) together with `~/.claude`. | [Settings directory](https://code.claude.com/docs/en/settings), [upstream changelog](https://github.com/anthropics/claude-code/blob/82f1e0093d89ad6ab5f999f42b2f9c4d682ccd50/CHANGELOG.md#L12336), [ccusage list and fallback conventions](https://github.com/ccusage/ccusage/blob/main/docs/guide/claude/index.md) |
 | Cline | `CLINE_DATA_DIR`, then `CLINE_DIR/data`. | [SDK storage paths](https://github.com/cline/cline/blob/2a0f0485807a95c181bf8077da5689101f8b3cb1/sdk/packages/shared/src/storage/paths.ts#L158-L192) |
 | Codex | `CODEX_HOME` selects the common root of `sessions/` and `archived_sessions/`. | [Home resolution](https://github.com/openai/codex/blob/2f761ae8210082c21cdd471131fa2118680a6059/codex-rs/core/src/config/mod.rs#L5040-L5050) |
@@ -121,6 +123,7 @@ changed between releases.
 | `aider` | analytics schema (unversioned) | `2026-12-03` | analytics JSONL | [fixture](../tests/test_aider_adapter.py) | [Aider](https://github.com/Aider-AI/aider/tree/5dc9490bb35f9729ef2c95d00a19ccd30c26339c) | Opt-in analytics; no projects, tools, cache, reasoning, or durations. |
 | `amazon-q` | CLI 1.19.7 / conversation state (unversioned) | `2026-12-03` | SQLite conversations and serialized state | [fixture](../tests/test_amazon_q_adapter.py) | [Amazon Q Developer CLI](https://github.com/aws/amazon-q-developer-cli/tree/15cc8f3cd18c4272925ce1c7053268eedff1ea0a) | Persistent conversations only; token counters unavailable; successor Kiro CLI not read. |
 | `amp` | thread mirror (unversioned) | `2026-12-03` | thread JSON | [fixture](../tests/test_amp_adapter.py) | [Amp manual](https://web.archive.org/web/20260825165815id_/https://ampcode.com/manual) | No subthreads, compactions, reasoning split, or latency. |
+| `antigravity` | ACP 1.5.17 | `2026-12-05` | SQLite trajectories with protobuf metadata | [fixture](../tests/test_antigravity_adapter.py) | [Antigravity CLI ACP](https://antigravity.google/docs/ide/extensions/acp/) | Local cascade conversations only; standalone layout unverified; no fork lineage or retries. |
 | `codex` | rollout schema (unversioned) | `2026-12-03` | active and archived session rollout JSONL, plain or Zstandard-compressed | [fixture](../tests/test_codex_adapter.py), [compressed fixtures](../tests/test_codex_zstd_rollouts.py) | [Codex](https://github.com/openai/codex/tree/2f761ae8210082c21cdd471131fa2118680a6059) | Local rollout metadata from plain JSONL or one dictionary-free Zstandard frame. |
 | `copilot` | CLI 1.0.119 / event schema v1 | `2026-12-03` | session event JSONL | [fixture](../tests/test_copilot_adapter.py) | [GitHub Copilot CLI](https://github.com/github/copilot-cli/tree/v1.0.119) | Shutdown aggregates only; no per-turn token attribution; bounded split-journal history. |
 | `continue` | session schema (unversioned) | `2026-12-03` | session JSON | [fixture](../tests/test_continue_adapter.py) | [Continue](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470) | No reliable message timing, context windows, compaction timing, or latency. |
@@ -249,7 +252,7 @@ stored winner could depend on where a batch boundary falls.
 | `kimi` | yes | One legacy `wire.jsonl` session directory, or one Kimi Code `session_*` or imported `ses_*` directory with `state.json` and every `agents/*/wire.jsonl`. |
 | `mistral-vibe` | yes | One legacy session directory (`meta.json`, `messages.jsonl`) or one unified session directory (summary, metadata, `CURRENT`, projection, and journal prefix). |
 | `openhands` | yes | One conversation directory: `base_state.json`, the Agent Canvas `meta.json` when present, and every `events/event-*.json`. |
-| `aider`, `amazon-q`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | Outside the per-session-file scope of this mechanism; they keep one bounded snapshot. |
+| `aider`, `amazon-q`, `antigravity`, `cline`, `crush`, `cursor`, `goose`, `kilo`, `opencode`, `plandex` | no | One bounded snapshot across the selected stores. |
 
 Copilot CLI, Grok Build, Kimi, Mistral Vibe, and OpenHands select duplicate copies
 in memory with the storage rank itself: event count, then the other stored rank
@@ -549,6 +552,48 @@ that single snapshot to the last assistant model call and does not claim it as b
 data. Cache and reasoning splits are unavailable. Child agent sessions, costs,
 attachments, provider-reported latency, and context-window sizes are not collected.
 The SQLite schema is internal and can change without notice.
+
+## Antigravity
+
+**Usage insight signals.** `cache`, `toolOutcomes`.
+
+The qualified ACP 1.5.17 format stores one SQLite trajectory per
+`conversations/<uuid>.db`. The reader requires integer primary keys that alias
+the SQLite row IDs in `steps` and `gen_metadata` and scans the tables directly.
+Copies share the UUID in
+`trajectory_meta.cascade_id`, and collection prefers the most complete copy.
+When usage and turn evidence are equal, the copy with more known tool outcomes
+takes precedence.
+T3's profile directory names are 64-character hexadecimal hashes.
+Google documents `~/.gemini/antigravity-cli/` as CLI app data. Collection looks
+for the same SQLite layout there, but qualification covered T3's ACP store only.
+The desktop app and legacy conversation formats are unqualified.
+
+Each `gen_metadata.data` protobuf is projected onto its chat metadata and step
+indices. The response model comes from `response_model_full` or `response_model`.
+The linked planner step supplies the call's timestamp and associates it with the
+latest preceding user-input step. Rows without a matching planner step or with a
+duplicate planner link are skipped. Usage adds uncached input, cache reads and
+cache writes. The output count includes reasoning, which is subtracted to get
+visible output. Omitted usage counters use the normalized zero default.
+
+Turn starts use user-input timestamps. A turn ending in a done planner response
+uses that step's completion time. Generic tool steps provide the tool name and
+SQLite step status. Done and error map to completed and failed. Other statuses
+leave the outcome unknown. The reader skips non-cascade trajectories and
+trajectories with parent references to avoid counting copied history.
+Projects, context windows, compactions, aborts, work items, delegation and retry
+counts are unavailable.
+
+The reader selects metadata from UUID-named conversation databases. It skips
+conversation summaries, step payload columns, prompts, responses, tool
+arguments and results, `brain/`, logs, and caches, including the credential
+paths `antigravity-oauth-token`, `installation_id`, `settings.json`, and
+`mcp_config.json`. It performs no requests to Antigravity services.
+
+Collectors sending Antigravity snapshots need a server that accepts the
+`sqlite-step-status` outcome source. Upgrade the server and persistent web
+dashboard before syncing Antigravity usage.
 
 ## Claude Code
 

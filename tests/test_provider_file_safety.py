@@ -15,6 +15,7 @@ import pytest
 from test_aider_adapter import analytics
 from test_amazon_q_adapter import _fixture as amazon_q_store
 from test_amp_adapter import thread as amp_thread
+from test_antigravity_adapter import _database as antigravity_database
 from test_claude_adapter import transcript as claude_transcript
 from test_cline_adapter import _fixture as cline_store
 from test_continue_adapter import session as continue_session
@@ -44,6 +45,7 @@ CASES = (
     ("aider", analytics, ""),
     ("amazon-q", amazon_q_store, "data.sqlite3"),
     ("amp", amp_thread, ""),
+    ("antigravity", antigravity_database, ""),
     ("claude", claude_transcript, ""),
     ("cline", cline_store, "sessions/sessions.db"),
     ("codex", None, ""),

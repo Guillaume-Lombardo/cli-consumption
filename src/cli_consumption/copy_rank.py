@@ -24,8 +24,9 @@ COPY_EVIDENCE_FIELDS = (
 
 
 TERMINAL_TURN_STATES = ("aborted", "completed")
+TERMINAL_TOOL_OUTCOMES = ("completed", "failed")
 TurnRank = tuple[int, int]
-CopyRank = tuple[tuple[Any, ...], TurnRank, str]
+CopyRank = tuple[tuple[Any, ...], TurnRank, int, str]
 ReadCandidateRank = tuple[Any, ...]
 
 
@@ -46,7 +47,15 @@ def latest_turn_rank(turns: Iterable[Mapping[str, Any]]) -> TurnRank:
     return (terminal, known_end)
 
 
-def copy_rank(record: Mapping[str, Any], turn_rank: TurnRank = (0, 0)) -> CopyRank:
+def terminal_tool_count(tools: Iterable[Mapping[str, Any]]) -> int:
+    return sum(tool.get("outcome") in TERMINAL_TOOL_OUTCOMES for tool in tools)
+
+
+def copy_rank(
+    record: Mapping[str, Any],
+    turn_rank: TurnRank = (0, 0),
+    terminal_tools: int = 0,
+) -> CopyRank:
     """Prefer more events, then newer normalization, activity, and usage."""
     ended_at = record["ended_at"]
     ranked_values = {
@@ -57,12 +66,18 @@ def copy_rank(record: Mapping[str, Any], turn_rank: TurnRank = (0, 0)) -> CopyRa
         ranked_values[field] if field in ranked_values else record[field]
         for field in COPY_EVIDENCE_FIELDS
     )
-    return (evidence, turn_rank, record["content_hash"])
+    return (evidence, turn_rank, terminal_tools, record["content_hash"])
 
 
 def snapshot_copy_rank(snapshot: Snapshot) -> CopyRank:
     """Rank a normalized snapshot containing one conversation."""
-    return copy_rank(snapshot.conversations[0], latest_turn_rank(snapshot.turns))
+    return copy_rank(
+        snapshot.conversations[0],
+        latest_turn_rank(snapshot.turns),
+        terminal_tool_count(snapshot.tool_calls)
+        if snapshot.provider == "antigravity"
+        else 0,
+    )
 
 
 _NormalizeArgs = ParamSpec("_NormalizeArgs")

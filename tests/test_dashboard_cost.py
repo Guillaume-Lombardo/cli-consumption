@@ -6,6 +6,7 @@ import csv
 import json
 import os
 from collections.abc import Iterator
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from cli_consumption.cli import app
 from cli_consumption.dashboard import build_dashboard_dataset, generate_dashboard
 from cli_consumption.exporting import MODEL_CALL_COST_COLUMNS, export_csv
 from cli_consumption.pricing import bundled_pricing, load_pricing
-from cli_consumption.reporting import ReportFilters
+from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import create_database_engine, ingest_snapshot
 from cli_consumption.usage_report import UsageQuery, aggregate_usage
 
@@ -39,7 +40,9 @@ def engine(tmp_path: Path) -> Iterator[Engine]:
     engine.dispose()
 
 
-def _override(tmp_path: Path, rate: float = 1000) -> Path:
+def _override(
+    tmp_path: Path, rate: float = 1000, *, model: str = UNKNOWN_MODEL
+) -> Path:
     path = tmp_path / "prices.json"
     path.write_text(
         json.dumps(
@@ -48,7 +51,7 @@ def _override(tmp_path: Path, rate: float = 1000) -> Path:
                 "schema_version": 1,
                 "version": "team-1",
                 "currency": "USD",
-                "models": {UNKNOWN_MODEL: {"rates": {"input": rate, "output": rate}}},
+                "models": {model: {"rates": {"input": rate, "output": rate}}},
             }
         ),
         encoding="utf-8",
@@ -144,13 +147,67 @@ def test_routing_rates_preserve_override_precision(
     engine: Engine, tmp_path: Path
 ) -> None:
     rate = "0.055555555555555555555555555564"
-    override = _override(tmp_path)
+    model = "gpt-6.2-sol"
+    override = _override(tmp_path, model=model)
     override.write_text(
         override.read_text(encoding="utf-8").replace("1000", rate),
         encoding="utf-8",
     )
     dataset = build_dashboard_dataset(engine, pricing=load_pricing(override))
-    assert dataset["meta"]["routingPrices"][UNKNOWN_MODEL]["rates"]["input"] == rate
+    assert dataset["meta"]["routingPrices"][model]["rates"]["input"] == rate
+
+
+@pytest.mark.parametrize("share_safe", [False, True])
+def test_offline_routing_omits_overrides_without_calls_in_the_window(
+    engine: Engine, tmp_path: Path, share_safe: bool
+) -> None:
+    override = _override(tmp_path)
+    document = json.loads(override.read_text(encoding="utf-8"))
+    private_rate = 9876.5432101234
+    models = document["models"]
+    models["gpt-5.4-mini"] = {"rates": {"input": private_rate, "output": 1}}
+    models["claude-opus-4-5"] = {
+        "aliases": [PRICED_MODEL],
+        "rates": {
+            "input": 5,
+            "output": 25,
+            "cache_read": 0.5,
+            "cache_write": 6.25,
+            "cache_write_1h": private_rate,
+        },
+    }
+    override.write_text(json.dumps(document), encoding="utf-8")
+    output = tmp_path / "dashboard.html"
+    generate_dashboard(
+        engine,
+        output,
+        share_safe=share_safe,
+        pricing=load_pricing(override),
+        window=ExportWindow(
+            since=datetime.fromisoformat("2026-11-02T09:01:30+00:00"),
+            until=datetime.fromisoformat("2026-11-02T09:03:00+00:00"),
+        ),
+    )
+    html = output.read_text(encoding="utf-8")
+    assert str(private_rate) not in html
+    embedded = _embedded_dataset(html)
+    if share_safe:
+        assert "routingPrices" not in embedded["meta"]
+    else:
+        # The older call is still in the overlapping conversation's row dataset.
+        older_call = next(
+            call for call in embedded["modelCalls"] if call["model"] == PRICED_MODEL
+        )
+        assert older_call["estimatedCost"] == pytest.approx(
+            (31_000 + 1_000 * private_rate) / 1_000_000
+        )
+        assert "routingCacheWrite1h" not in older_call
+        rates = embedded["meta"]["routingPrices"]
+        assert PRICED_MODEL not in rates
+        assert rates[UNKNOWN_MODEL]["rates"]["input"] == "1000"
+        for label in ("gpt-5.4-mini", "claude-opus-4-5"):
+            bundled_rate = bundled_pricing().models[label].rates.input
+            assert rates[label]["rates"]["input"] == str(bundled_rate)
 
 
 @pytest.mark.parametrize("share_safe", [False, True])

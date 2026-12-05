@@ -482,8 +482,9 @@ version, effective date, and override version; it adds no label, identifier, pat
 timestamp, so share-safe output keeps its pseudonymized labels. A `--pricing` override
 file is read locally as untrusted input: bounded to 256 KiB, regular files only,
 strictly validated, and reduced to fixed error codes that never echo its path or
-content. Only its validated `version` string reaches the output. Pricing makes no
-network request.
+content. Terminal reports and CSV expose the validated override version and
+estimates computed with the override. Detailed HTML can also carry override
+rates for routing, as described below. Pricing makes no network request.
 
 Dashboards, the reporting API, and CSV exports carry the same read-time estimate. The
 dashboard dataset adds `meta.pricing` with exactly `currency`, `version`,
@@ -505,9 +506,14 @@ model belongs to; share-safe output remains minimized, not anonymous.
 For routing simulation, the detailed dashboard API and HTML include
 `meta.routingPrices` with rates and long-context thresholds keyed by public pricing
 catalogue names and observed model labels, and `routingCacheWrite1h` with the
-positive one-hour cache-write subset of priced calls. Rate entries contain only
-decimal pricing values and do not expose
-the pricing alias index, source metadata, or override paths. Share-safe dashboards
+positive one-hour cache-write subset of priced calls. Public targets use bundled
+rates by default. Detailed HTML embeds local override rates and tier thresholds
+only for labels with calls in the export selection. When local prices are used in a
+date-bounded export, both the local rates and the one-hour counter require a call
+timestamp inside the window, even when a conversation overlaps it.
+The reporting API uses bundled pricing. Rate entries contain pricing values and
+tier thresholds. The pricing alias index, source metadata, and override paths
+stay local. Share-safe dashboards
 omit both fields to avoid adding a price fingerprint to model pseudonyms.
 Simulation inputs and results stay in page memory. CSV, conversation detail,
 normalized storage, snapshots, and logs receive no routing fields.

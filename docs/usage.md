@@ -371,7 +371,9 @@ pricing exactly the same counters. Model IDs and aliases are lowercase. An overr
 entry replaces the bundled model with the same ID and its bundled aliases; an override
 alias takes precedence over a bundled alias but may not reuse a model ID. The currency must match the bundled
 currency. The JSON `pricing.override_version` and the terminal note show the override
-`version`.
+`version`. Detailed HTML also embeds override rates and tier thresholds for model
+labels with calls in the export selection. A bounded export requires a call timestamp
+inside its window. Public catalogue targets without such calls use bundled rates.
 
 The table fits the terminal width. When it is too narrow, numbers are abbreviated and
 less essential columns are hidden and listed below the table. Colors are used only on
@@ -903,10 +905,12 @@ or share is `invalid_route_model` or `invalid_route_share`.
 
 Open **Routing simulation** in the detailed dashboard's **Usage insights** widget,
 including offline HTML. Pick a source model from the visible calls, a priced target
-from the public catalogue or the report, and a share from 1 to 100%. The result uses the current
-selection and shows how many calls were priced under both models and how many were
-left out. Share-safe dashboards omit the simulation because rates tied to pseudonyms
-could help identify models.
+from the public catalogue or the report, and a share from 1 to 100%. The result uses
+the current dashboard selection and shows how many calls were priced under both
+models and how many were left out. A detailed export with local prices uses bundled
+rates for unobserved public targets, which can differ from a CLI simulation using the
+same override file. Share-safe dashboards omit the simulation because rates tied to
+pseudonyms could help identify models.
 
 With `--share-safe`, labels become the dashboard's `project-N`, `machine-N`, and
 `model-N` aliases (route models included, `model-unmapped` when a model has no alias),

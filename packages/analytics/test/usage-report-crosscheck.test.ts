@@ -1,3 +1,4 @@
+import type { DashboardDatasetV1 } from "@cli-consumption/contracts";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -108,6 +109,53 @@ describe("terminal usage report cross-check", () => {
       }
     },
   );
+
+  it("counts routing calls at exact sub-millisecond export boundaries", () => {
+    const example = caseNamed("priced-all");
+    const data = example.dataset as DashboardDatasetV1;
+    const call = data.modelCalls.find(
+      (row) => row.model === "gpt-5" && row.estimatedCost != null,
+    );
+    if (!call) throw new Error("missing priced call");
+    const calculations = createDashboardCalculations({
+      ...data,
+      meta: {
+        ...data.meta,
+        exportWindow: {
+          since: "2026-08-03T10:00:00.000500+00:00",
+          until: "2026-08-03T10:00:00.000900+00:00",
+        },
+      },
+      modelCalls: ["000100", "000500", "000850", "000900", "001000"].map((offset) => ({
+        ...call,
+        turnKey: null,
+        timestamp: `2026-08-03T10:00:00.${offset}+00:00`,
+      })),
+    });
+    const slice = calculations.selectSlice({
+      ...example.dashboardFilter,
+      range: calculations.rangeFor("all"),
+    });
+    expect(slice.calls.map((row) => row.timestamp)).toEqual([
+      "2026-08-03T10:00:00.000500+00:00",
+      "2026-08-03T10:00:00.000850+00:00",
+    ]);
+    expect(
+      calculations.routingScenario(slice)?.estimate("gpt-5", "gpt-5-mini", 50),
+    ).toMatchObject({ pricedCalls: 2, unpricedCalls: 0, currentCost: 0.0135 });
+  });
+
+  it("ignores a malformed export timestamp before reading its fractional digits", () => {
+    const data = caseNamed("priced-all").dataset as DashboardDatasetV1;
+    const calculations = createDashboardCalculations({
+      ...data,
+      meta: {
+        ...data.meta,
+        exportWindow: { since: { toString: null }, until: { toString: null } },
+      },
+    });
+    expect(calculations.rangeFor("all")?.allHistory).toBe(true);
+  });
 
   it("rounds the sum of repeated fractional amounts at a half-even boundary", () => {
     const { dataset, dashboardFilter } = caseNamed("priced-all");

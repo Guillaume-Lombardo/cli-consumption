@@ -11,6 +11,31 @@ async function collectorAction(action: string): Promise<void> {
   ).toBe(true);
 }
 
+test("aligns short and long technical work bars", async ({ page }) => {
+  await collectorAction("reset");
+  await page.goto("/login");
+  await page.getByLabel("Dashboard password").fill("e2e dashboard password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const panel = page.locator('[data-widget-type="technical-work-items"]');
+  const fills = panel.locator(".bar .fill");
+  await expect(fills).toHaveCount(3);
+  await expect(panel).toContainText("2000.0 min");
+  await expect(panel).toContainText("1 ms");
+  await page.evaluate(() => document.fonts.ready);
+
+  const [long, medium, short] = await fills.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { left, width } = element.getBoundingClientRect();
+      return { left, width };
+    }),
+  );
+  expect(Math.abs(long.left - medium.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(long.left - short.left)).toBeLessThanOrEqual(1);
+  expect(long.width).toBeGreaterThan(medium.width);
+  expect(short.width).toBeGreaterThanOrEqual(2);
+});
+
 test("authenticates and renders the bounded persistent dashboard", async ({ page }) => {
   await collectorAction("reset");
   await page.goto("/dashboard");

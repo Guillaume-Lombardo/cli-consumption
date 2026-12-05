@@ -128,7 +128,18 @@ const dataset = {
   turns: [turn],
   modelCalls: [call],
   toolCalls: [tool],
-  workItems: [],
+  workItems: [
+    { kind: "command", durationMs: 120_000_000 },
+    { kind: "reasoning", durationMs: 3_000_000 },
+    { kind: "file-change", durationMs: 1 },
+  ].map((item) => ({
+    ...item,
+    conversationKey: 1,
+    turnKey: 10,
+    tool: null,
+    startedAtMs: Date.parse(turn.startedAt),
+    status: "completed",
+  })),
   contextSamples: [
     {
       conversationKey: 1,

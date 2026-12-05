@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
@@ -30,6 +31,19 @@ NOTICE = (
     "Token rates count local calls. Observed percentages and projections use "
     "provider quota samples. Heuristic blocks have no known quota."
 )
+
+_Row = TypeVar("_Row")
+
+
+class BlockScanLimitError(RuntimeError):
+    """A bounded consumer could not establish the active windows."""
+
+
+def _bounded_rows(rows: Iterable[_Row], limit: int | None) -> Iterator[_Row]:
+    for index, row in enumerate(rows):
+        if limit is not None and index >= limit:
+            raise BlockScanLimitError("block_scan_limit_exceeded")
+        yield row
 
 
 @dataclass(slots=True)
@@ -78,11 +92,19 @@ def _projection(block: _MeasuredBlock) -> str | None:
     seconds = (100 - latest.percent) * elapsed / (latest.percent - baseline.percent)
     if seconds >= (latest.reset - latest.observed).total_seconds():
         return None
-    return canonical_timestamp(latest.observed + timedelta(seconds=seconds))
+    projected = latest.observed + timedelta(seconds=seconds)
+    return (
+        canonical_timestamp(projected)
+        if latest.observed < projected < latest.reset
+        else None
+    )
 
 
 def _measured_blocks(
-    connection: Connection, filters: ReportFilters, instant: datetime
+    connection: Connection,
+    filters: ReportFilters,
+    instant: datetime,
+    scan_limit: int | None,
 ) -> dict[tuple[str, str, str], _MeasuredBlock]:
     now = canonical_timestamp(instant)
     lower_bound = instant - min(
@@ -106,32 +128,38 @@ def _measured_blocks(
             sample.c.conversation_id.desc(),
             sample.c.sequence.desc(),
         )
+        .limit(None if scan_limit is None else scan_limit + 1)
     )
     blocks: dict[tuple[str, str, str], _MeasuredBlock] = {}
     expired: set[tuple[str, str, str]] = set()
-    for row in connection.execute(query.execution_options(yield_per=1000)).mappings():
-        key = (row["provider"], row["source_machine"], row["window"])
-        if key in expired:
-            continue
-        if row["resets_at"] <= now:
-            if key not in blocks:
-                # A newer expired observation supersedes older reset predictions.
-                expired.add(key)
-            continue
-        observation = _Observation(
-            conversation=row["conversation_id"],
-            window_minutes=row["window_minutes"],
-            observed=datetime.fromisoformat(row["timestamp"]),
-            reset=datetime.fromisoformat(row["resets_at"]),
-            percent=row["used_percent"],
-            reason=row["rate_limit_reached_type"],
-            spend_control=row["spend_control_reached"],
-        )
-        if block := blocks.get(key):
-            block.consider(observation)
-        else:
-            start = observation.reset - timedelta(minutes=observation.window_minutes)
-            blocks[key] = _MeasuredBlock(_Block(start, observation.reset), observation)
+    with connection.execute(query.execution_options(yield_per=1000)) as result:
+        for row in _bounded_rows(result.mappings(), scan_limit):
+            key = (row["provider"], row["source_machine"], row["window"])
+            if key in expired:
+                continue
+            if row["resets_at"] <= now:
+                if key not in blocks:
+                    # A newer expired observation supersedes older reset predictions.
+                    expired.add(key)
+                continue
+            observation = _Observation(
+                conversation=row["conversation_id"],
+                window_minutes=row["window_minutes"],
+                observed=datetime.fromisoformat(row["timestamp"]),
+                reset=datetime.fromisoformat(row["resets_at"]),
+                percent=row["used_percent"],
+                reason=row["rate_limit_reached_type"],
+                spend_control=row["spend_control_reached"],
+            )
+            if block := blocks.get(key):
+                block.consider(observation)
+            else:
+                start = observation.reset - timedelta(
+                    minutes=observation.window_minutes
+                )
+                blocks[key] = _MeasuredBlock(
+                    _Block(start, observation.reset), observation
+                )
     return blocks
 
 
@@ -195,6 +223,7 @@ def _count_activity(
     filters: ReportFilters,
     instant: datetime,
     measured: dict[tuple[str, str, str], _MeasuredBlock],
+    scan_limit: int | None,
 ) -> dict[tuple[str, str], _Block]:
     additive = {spec.name for spec in ADAPTER_SPECS if spec.token_semantics == ADDITIVE}
     activity_by_scope: dict[tuple[str, str], list[_Block]] = {}
@@ -222,27 +251,27 @@ def _count_activity(
             calls.c.timestamp <= canonical_timestamp(instant),
         )
         .order_by(calls.c.timestamp)
+        .limit(None if scan_limit is None else scan_limit + 1)
     )
     heuristic: dict[tuple[str, str], _Block] = {}
-    for provider, machine, timestamp, tokens in connection.execute(
-        query.execution_options(yield_per=1000)
-    ):
-        when = datetime.fromisoformat(timestamp)
-        scope = (provider, machine)
-        scoped_measurements = activity_by_scope.get(scope, ())
-        for measured_activity in scoped_measurements:
-            if measured_activity.start <= when:
-                measured_activity.tokens += tokens
-        if provider == "codex" or scoped_measurements:
-            continue
-        block = heuristic.get(scope)
-        if block is None or when >= block.end:
-            end = when + min(
-                timedelta(minutes=HEURISTIC_MINUTES),
-                datetime.max.replace(tzinfo=UTC) - when,
-            )
-            block = heuristic[scope] = _Block(when, end)
-        block.tokens += tokens
+    with connection.execute(query.execution_options(yield_per=1000)) as result:
+        for provider, machine, timestamp, tokens in _bounded_rows(result, scan_limit):
+            when = datetime.fromisoformat(timestamp)
+            scope = (provider, machine)
+            scoped_measurements = activity_by_scope.get(scope, ())
+            for measured_activity in scoped_measurements:
+                if measured_activity.start <= when:
+                    measured_activity.tokens += tokens
+            if provider == "codex" or scoped_measurements:
+                continue
+            block = heuristic.get(scope)
+            if block is None or when >= block.end:
+                end = when + min(
+                    timedelta(minutes=HEURISTIC_MINUTES),
+                    datetime.max.replace(tzinfo=UTC) - when,
+                )
+                block = heuristic[scope] = _Block(when, end)
+            block.tokens += tokens
     return {scope: block for scope, block in heuristic.items() if instant < block.end}
 
 
@@ -266,9 +295,26 @@ def aggregate_blocks(
     instant = as_of if as_of is not None else datetime.now(UTC)
     initialize_database(engine)
     with _read_snapshot(engine) as connection:
-        measured = _measured_blocks(connection, filters, instant)
-        heuristic = _count_activity(connection, filters, instant, measured)
-        local_quotas = _local_quota_rows(connection, filters, instant)
+        rows = active_blocks_on(connection, filters, instant)
+    return {
+        "schema": REPORT_SCHEMA,
+        "schema_version": 1,
+        "as_of": canonical_timestamp(instant),
+        "blocks": rows,
+        "notice": NOTICE,
+    }
+
+
+def active_blocks_on(
+    connection: Connection,
+    filters: ReportFilters,
+    instant: datetime,
+    *,
+    scan_limit: int | None = None,
+) -> list[dict[str, Any]]:
+    measured = _measured_blocks(connection, filters, instant, scan_limit)
+    heuristic = _count_activity(connection, filters, instant, measured, scan_limit)
+    local_quotas = _local_quota_rows(connection, filters, instant)
     rows = []
     for (provider, machine, window), block in sorted(measured.items()):
         latest = block.latest
@@ -292,13 +338,7 @@ def aggregate_blocks(
                 "window_minutes": HEURISTIC_MINUTES,
             }
         )
-    return {
-        "schema": REPORT_SCHEMA,
-        "schema_version": 1,
-        "as_of": canonical_timestamp(instant),
-        "blocks": rows,
-        "notice": NOTICE,
-    }
+    return rows
 
 
 def render_blocks(report: dict[str, Any], zone: tzinfo) -> str:

@@ -1,0 +1,30 @@
+{
+  "asOf": "2026-08-24T12:00:00.000000+00:00",
+  "truncated": false,
+  "rows": [
+    {
+      "provider": "codex",
+      "machine": "demo-laptop",
+      "kind": "observed",
+      "window": "primary",
+      "windowMinutes": 300,
+      "startedAt": "2026-08-24T10:00:00.000000+00:00",
+      "endsAt": "2026-08-24T15:00:00.000000+00:00",
+      "usedPercent": 72.5,
+      "tokensPerMinute": 4120.25,
+      "projectedExhaustionAt": "2026-08-24T13:20:00.000000+00:00"
+    },
+    {
+      "provider": "claude",
+      "machine": "demo-runner",
+      "kind": "heuristic",
+      "window": null,
+      "windowMinutes": 300,
+      "startedAt": "2026-08-24T09:00:00.000000+00:00",
+      "endsAt": "2026-08-24T14:00:00.000000+00:00",
+      "usedPercent": null,
+      "tokensPerMinute": 81.34,
+      "projectedExhaustionAt": null
+    }
+  ]
+}

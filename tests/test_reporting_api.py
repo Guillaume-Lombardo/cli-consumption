@@ -328,7 +328,9 @@ def test_export_envelope_freezes_validated_layout_theme_and_query(
     request_body = _export_request(theme="light")
     request_body["query"] = _query(projects=["project-a"])
     layout = DEFAULT_DASHBOARD_LAYOUT_V1.model_copy(deep=True)
-    layout.widgets = [layout.widgets[-1]]
+    layout.widgets = [
+        widget for widget in layout.widgets if widget.type == "conversation-explorer"
+    ]
     request_body["layout"] = layout.model_dump(mode="json")
     request = DashboardExportRequest.model_validate(request_body)
 

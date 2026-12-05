@@ -33,8 +33,16 @@ pseudonymize or coarsen those fields and is the appropriate controlled-sharing m
 - Provider-reported quota window slot, duration, percentage used, observation and
   reset timestamps, and coarse limit reason and spend-control state. These samples
   travel in signed snapshots and sync requests. The detailed terminal block report
-  displays quota details with the provider and source-machine label. Dashboard and
-  CSV output omit the quota samples. The collection path discards account, plan,
+  displays quota details with the provider and source-machine label. The detailed
+  dashboard dataset and offline HTML can expose a bounded snapshot of active
+  time-based windows and heuristic activity blocks. It includes the report time,
+  provider and machine labels, window slot and duration, start/end timestamps,
+  percentage used, local tokens per minute and projected exhaustion when available.
+  Active windows can begin before the selected period. These figures can disclose
+  usage outside the collector and precise work patterns. Raw samples, individual
+  observation timestamps, limit reasons and spend-control states are excluded.
+  Share-safe dashboard datasets and HTML omit the entire snapshot, including
+  heuristic blocks. CSV continues to omit quota data. The collection path discards account, plan,
   limit name and ID, model alias, credit balance, and individual spend details.
 - Metadata-only subagent relationships, normalized roles and status, timing, and token
   counters; provider nicknames are not retained

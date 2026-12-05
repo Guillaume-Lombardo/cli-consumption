@@ -10,6 +10,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import quotaFixture from "../../../../../tests/fixtures/dashboard_quota_snapshot.json";
 import {
   type DashboardDatasetResponse,
   type DashboardQueryV1,
@@ -156,6 +157,29 @@ afterEach(() => {
 });
 
 describe("persistent dashboard", () => {
+  it("shows a quota snapshot when the selected period has no conversations", async () => {
+    const data = {
+      ...dataset(),
+      conversations: [],
+      meta: { shareSafe: false, quotaSnapshot: quotaFixture },
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/api/layout")) {
+        return Response.json(DEFAULT_DASHBOARD_LAYOUT_V1, { headers: { ETag: ETAG } });
+      }
+      if (String(input).endsWith("/dashboard")) {
+        return Response.json({ ...data, window: requested(init).window });
+      }
+      throw new Error("unexpected_test_request");
+    });
+    render(<DashboardClient />);
+    expect(await screen.findByText("72.5%")).toBeVisible();
+    expect(screen.getByText("Heuristic · 5-hour activity block")).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "No activity in this selection" }),
+    ).toBeVisible();
+  });
+
   it("blocks editing until the initial layout baseline and ETag resolve", async () => {
     let resolveLayout: (response: Response) => void = () => undefined;
     const pendingLayout = new Promise<Response>((resolve) => {
@@ -232,7 +256,9 @@ describe("persistent dashboard", () => {
     expect(
       await screen.findByRole("heading", { name: "Activity" }),
     ).toBeInTheDocument();
-    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(13);
+    expect(container.querySelectorAll("[data-widget-type]")).toHaveLength(
+      DEFAULT_DASHBOARD_LAYOUT_V1.widgets.length,
+    );
     expect(document.body).not.toHaveTextContent(canary);
     expect(screen.getByRole("button", { name: "Reload saved layout" })).toBeEnabled();
 
@@ -1093,7 +1119,9 @@ describe("persistent dashboard", () => {
     const dialog = screen.getByRole("dialog", { name: "Review offline snapshot" });
     expect(dialog).toHaveTextContent("Share-safe");
     expect(dialog).toHaveTextContent("dark");
-    expect(dialog).toHaveTextContent("12 visible widgets");
+    expect(dialog).toHaveTextContent(
+      `${DEFAULT_DASHBOARD_LAYOUT_V1.widgets.length - 1} visible widgets`,
+    );
     expect(dialog).toHaveTextContent("1 active filters");
     expect(dialog).not.toHaveTextContent(PROJECT);
     await user.click(screen.getByRole("button", { name: "Download snapshot" }));

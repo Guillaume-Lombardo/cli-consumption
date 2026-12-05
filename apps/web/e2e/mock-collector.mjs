@@ -4,6 +4,17 @@ import { createServer } from "node:http";
 // `MOCK_COLLECTOR_DATASET=demo` serves the synthetic public demo (docs/demo) for
 // screenshots; the default single-conversation fixture backs the e2e assertions.
 const demoMode = process.env.MOCK_COLLECTOR_DATASET === "demo";
+const quotaDemo = demoMode
+  ? JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../tests/fixtures/dashboard_quota_snapshot.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    )
+  : undefined;
 const port = Number(process.env.MOCK_COLLECTOR_PORT ?? 4311);
 
 // Screenshots show the product's default layout; e2e assertions use a custom one.
@@ -212,9 +223,26 @@ function demoSelection(query) {
       .map((item) => item.key),
   );
   const related = (rows) => rows.filter((row) => kept.has(row.conversationKey));
+  const quotaAt = Date.parse(quotaDemo?.asOf);
+  const window = query?.window ?? served.window;
+  const quotaRows = quotaDemo?.rows.filter(
+    (row) =>
+      wanted(query?.filters?.providers, row.provider) &&
+      wanted(query?.filters?.machines, row.machine),
+  );
+  const quotaSnapshot =
+    query?.profile !== "share-safe" &&
+    !query?.filters?.models?.length &&
+    !query?.filters?.projects?.length &&
+    (!window.since || quotaAt >= Date.parse(window.since)) &&
+    (!window.until || quotaAt < Date.parse(window.until)) &&
+    quotaRows?.length
+      ? { ...quotaDemo, rows: quotaRows }
+      : undefined;
   return {
     ...served,
-    window: query?.window ?? served.window,
+    meta: { ...served.meta, quotaSnapshot },
+    window,
     conversations: scaleTokens(
       served.conversations.filter((item) => kept.has(item.key)),
     ),

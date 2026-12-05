@@ -94,6 +94,8 @@ const PAIRS = [
   ["Control border inside a raised field", "--control-border", "--raised", MARK],
   ["Focus ring", "--focus", "--bg", MARK],
   ["Trend columns, bars, calendar peak", "--accent", "--bg", MARK],
+  ["Observed quota marker", "--accent", "--bg", MARK],
+  ["Heuristic activity marker", "--control-border", "--bg", MARK],
   ["Peak column", "--ink", "--bg", MARK],
   // The token ring and the turn outcome gauge share four tones; the ring adds a
   // hatch for unattributed tokens.

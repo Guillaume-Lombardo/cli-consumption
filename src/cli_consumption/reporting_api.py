@@ -868,9 +868,16 @@ def _conversation_list_fingerprint(request: ConversationListRequest) -> str:
 
 def _filter_options_from_payload(payload: dict[str, Any]) -> dict[str, list[str]]:
     conversations = payload["conversations"]
+    quota_rows = payload["meta"].get("quotaSnapshot", {}).get("rows", [])
     return {
-        "providers": sorted({str(row["provider"]) for row in conversations}),
-        "machines": sorted({str(row["machine"]) for row in conversations}),
+        "providers": sorted(
+            {str(row["provider"]) for row in conversations}
+            | {row["provider"] for row in quota_rows}
+        ),
+        "machines": sorted(
+            {str(row["machine"]) for row in conversations}
+            | {row["machine"] for row in quota_rows if row["machine"]}
+        ),
         "projects": sorted({str(row["project"]) for row in conversations}),
         "models": sorted(
             {str(model) for row in conversations for model in row.get("models", [])}

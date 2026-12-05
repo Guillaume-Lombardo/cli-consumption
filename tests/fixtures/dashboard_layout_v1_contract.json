@@ -21,7 +21,8 @@
     "cohorts": { "minWidth": 6, "maxWidth": 12, "minHeight": 1, "maxHeight": 6 },
     "data-quality": { "minWidth": 3, "maxWidth": 12, "minHeight": 1, "maxHeight": 4 },
     "usage-insights": { "minWidth": 6, "maxWidth": 12, "minHeight": 1, "maxHeight": 6 },
-    "conversation-explorer": { "minWidth": 12, "maxWidth": 12, "minHeight": 2, "maxHeight": 8 }
+    "conversation-explorer": { "minWidth": 12, "maxWidth": 12, "minHeight": 2, "maxHeight": 8 },
+    "quota-windows": { "minWidth": 6, "maxWidth": 12, "minHeight": 1, "maxHeight": 4 }
   },
   "default": {
     "version": 1,
@@ -39,7 +40,8 @@
       { "id": "cohorts", "type": "cohorts", "position": { "x": 0, "y": 6 }, "size": { "width": 12, "height": 1 }, "config": {} },
       { "id": "data-quality", "type": "data-quality", "position": { "x": 0, "y": 7 }, "size": { "width": 12, "height": 1 }, "config": {} },
       { "id": "usage-insights", "type": "usage-insights", "position": { "x": 0, "y": 8 }, "size": { "width": 12, "height": 2 }, "config": {} },
-      { "id": "conversation-explorer", "type": "conversation-explorer", "position": { "x": 0, "y": 10 }, "size": { "width": 12, "height": 2 }, "config": {} }
+      { "id": "conversation-explorer", "type": "conversation-explorer", "position": { "x": 0, "y": 10 }, "size": { "width": 12, "height": 2 }, "config": {} },
+      { "id": "quota-windows", "type": "quota-windows", "position": { "x": 0, "y": 12 }, "size": { "width": 12, "height": 1 }, "config": {} }
     ]
   }
 }

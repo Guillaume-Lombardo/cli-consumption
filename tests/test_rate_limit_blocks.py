@@ -19,10 +19,14 @@ from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.api import create_app
 from cli_consumption.block_report import aggregate_blocks
 from cli_consumption.cli import app
-from cli_consumption.dashboard import build_dashboard_dataset
+from cli_consumption.dashboard import (
+    _quota_snapshot,
+    build_dashboard_dataset,
+    generate_dashboard,
+)
 from cli_consumption.exporting import export_csv
 from cli_consumption.models import Snapshot, SnapshotValidationError
-from cli_consumption.reporting import ReportFilters
+from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.schema import downgrade_database, verify_current_database_schema
 from cli_consumption.snapshot_extraction import extract_snapshots
 from cli_consumption.snapshot_files import read_snapshot_file, write_snapshot_file
@@ -450,6 +454,16 @@ def test_blocks_cli_distinguishes_heuristic_from_measurement(
     try:
         ingest_snapshot(engine, codex)
         ingest_snapshot(engine, claude)
+        dataset = build_dashboard_dataset(
+            engine,
+            window=ExportWindow(until=datetime.fromisoformat(AS_OF)),
+            filters=ReportFilters(providers=("claude",), machines=("dev",)),
+        )
+        [block] = dataset["meta"]["quotaSnapshot"]["rows"]
+        assert block["kind"] == "heuristic"
+        assert block["windowMinutes"] == 300
+        assert block["usedPercent"] is block["projectedExhaustionAt"] is None
+        assert block["tokensPerMinute"] == 1
     finally:
         engine.dispose()
 
@@ -469,3 +483,137 @@ def test_blocks_cli_distinguishes_heuristic_from_measurement(
     assert "heuristic 5-hour activity block" in result.output
     assert "+02:00" in result.output
     assert CANARY not in result.output
+
+
+def test_dashboard_quota_snapshot_contract_and_privacy(
+    tmp_path: Path, quota_rollout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rollout = next((quota_rollout / "sessions").glob("*.jsonl"))
+    saturated_at = "2026-08-25T12:00:00.123456"
+    _append(rollout, _event(AS_OF, 99), _event(saturated_at + "Z", 100))
+    snapshot = CodexAdapter().collect([("dev", quota_rollout)])
+    window = ExportWindow(until=datetime.fromisoformat(AS_OF))
+    engine = create_database_engine(tmp_path / "dashboard.sqlite")
+    try:
+        ingest_snapshot(engine, snapshot)
+        credential = "synthetic-reporting-value"
+        application = create_app(engine, read_token=credential)
+        query = {
+            "version": 1,
+            "window": window.metadata(),
+            "filters": {},
+            "profile": "detailed",
+        }
+        endpoint = "/api/v1/reporting/dashboard"
+        headers = {"Authorization": f"Bearer {credential}"}
+        with TestClient(application) as client:
+            assert client.post(endpoint, json=query).status_code == 401
+            response = client.post(endpoint, json=query, headers=headers)
+            assert response.status_code == 200
+            assert CANARY not in response.text
+            meta = response.json()["meta"]
+            private = client.post(
+                endpoint, json={**query, "profile": "share-safe"}, headers=headers
+            )
+            assert private.status_code == 200
+            assert "quotaSnapshot" not in private.json()["meta"]
+            assert RESET.removesuffix("Z") not in private.text
+            assert CANARY not in private.text
+            late_query = {
+                **query,
+                "window": {
+                    "since": "2026-08-25T13:00:00Z",
+                    "until": "2026-08-25T14:00:00Z",
+                },
+            }
+            late_response = client.post(endpoint, json=late_query, headers=headers)
+            assert late_response.status_code == 200
+            late = late_response.json()
+            assert late["conversations"] == []
+            assert late["filters"]["providers"] == ["codex"]
+            assert late["filters"]["machines"] == ["dev"]
+            reached = late["meta"]["quotaSnapshot"]["rows"][0]
+            assert reached["usedPercent"] == 100
+            assert reached["projectedExhaustionAt"] is None
+            assert saturated_at not in late_response.text
+
+        assert meta["quotaSnapshot"] == {
+            "asOf": "2026-08-25T11:59:59.999999+00:00",
+            "truncated": False,
+            "rows": [
+                {
+                    "provider": "codex",
+                    "machine": "dev",
+                    "kind": "observed",
+                    "window": "primary",
+                    "windowMinutes": 300,
+                    "startedAt": "2026-08-25T10:00:00.000000+00:00",
+                    "endsAt": "2026-08-25T15:00:00.000000+00:00",
+                    "usedPercent": 60,
+                    "tokensPerMinute": 1.0,
+                    "projectedExhaustionAt": "2026-08-25T12:00:00.000000+00:00",
+                },
+                {
+                    "provider": "codex",
+                    "machine": "dev",
+                    "kind": "observed",
+                    "window": "secondary",
+                    "windowMinutes": 10080,
+                    "startedAt": "2026-08-18T15:00:00.000000+00:00",
+                    "endsAt": "2026-08-25T15:00:00.000000+00:00",
+                    "usedPercent": 13.5,
+                    "tokensPerMinute": 0.01,
+                    "projectedExhaustionAt": None,
+                },
+            ],
+        }
+        for filters in (
+            ReportFilters(machines=("another-machine",)),
+            ReportFilters(models=("model-a",)),
+            ReportFilters(projects=("project-a",)),
+        ):
+            payload = build_dashboard_dataset(engine, window=window, filters=filters)
+            assert "quotaSnapshot" not in payload["meta"]
+
+        output = tmp_path / "dashboard.html"
+        marker = "globalThis.__CLI_CONSUMPTION_DATASET__="
+        for share_safe in (False, True):
+            generate_dashboard(engine, output, window=window, share_safe=share_safe)
+            html = output.read_text(encoding="utf-8")
+            embedded = json.loads(html.split(marker, 1)[1].split(";", 1)[0])
+            assert CANARY not in html
+            if share_safe:
+                assert "quotaSnapshot" not in embedded["meta"]
+                assert RESET.removesuffix("Z") not in html
+            else:
+                assert embedded["meta"]["quotaSnapshot"] == meta["quotaSnapshot"]
+
+        # A scan cut short cannot produce a quota estimate.
+        monkeypatch.setattr("cli_consumption.dashboard.MAX_DASHBOARD_RECORDS", 0)
+        with engine.connect() as report_connection:
+            assert _quota_snapshot(report_connection, window, ReportFilters()) is None
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("used_percent", [60, 75], ids=["reset", "observation"])
+def test_dashboard_projection_rounded_to_an_endpoint_is_unavailable(
+    tmp_path: Path, quota_rollout: Path, used_percent: int
+) -> None:
+    rollout = next((quota_rollout / "sessions").glob("*.jsonl"))
+    _append(
+        rollout,
+        _event("2026-08-25T14:59:59.999998Z", 0, window_minutes=60),
+        _event("2026-08-25T14:59:59.999999Z", used_percent, window_minutes=60),
+    )
+    engine = create_database_engine(tmp_path / "rounding.sqlite")
+    try:
+        ingest_snapshot(engine, CodexAdapter().collect([("dev", quota_rollout)]))
+        window = ExportWindow(until=datetime.fromisoformat(RESET))
+        dataset = build_dashboard_dataset(engine, window=window)
+        row = dataset["meta"]["quotaSnapshot"]["rows"][0]
+        assert row["windowMinutes"] == 60
+        assert row["usedPercent"] == used_percent
+        assert row["projectedExhaustionAt"] is None
+    finally:
+        engine.dispose()

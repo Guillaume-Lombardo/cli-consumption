@@ -80,6 +80,7 @@ import {
   WidgetEditorControls,
   WidgetPalette,
 } from "./layout-editor-view";
+import { ToolOutcomesReadout } from "./tool-outcomes";
 
 type FilterDimension = keyof DashboardQueryV1["filters"];
 type CohortDimension =
@@ -315,6 +316,7 @@ function MetricsView({
   onWidgetRemove,
   previous,
   query,
+  request,
   slice,
 }: {
   /** The previous period is still being fetched for this selection. */
@@ -330,6 +332,7 @@ function MetricsView({
   ) => void;
   onWidgetRemove: (id: string) => void;
   query: DashboardQueryV1;
+  request: number;
   slice: DashboardSlice;
 }) {
   const calculations = useMemo(() => createDashboardCalculations(data), [data]);
@@ -580,6 +583,11 @@ function MetricsView({
     "usage-insights": (
       <Section title="Usage insights">
         <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
+        {query.profile === "detailed" &&
+        data.profile === "detailed" &&
+        !data.meta.shareSafe ? (
+          <ToolOutcomesReadout key={request} query={query} />
+        ) : null}
       </Section>
     ),
     "conversation-explorer": (
@@ -1615,6 +1623,7 @@ export function DashboardClient() {
             comparing={comparing}
             previous={comparison}
             query={current.query}
+            request={current.request}
             slice={current.slice}
           />
         ) : (

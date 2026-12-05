@@ -412,6 +412,38 @@ createServer((request, response) => {
             ? { ...served, window: query.window ?? served.window }
             : served,
       );
+    } else if (request.url === "/api/v1/reporting/tool-outcomes") {
+      const { filters, profile } = JSON.parse(body);
+      // Invented aggregate for the synthetic dashboards. An explicit project
+      // narrows the fixture to calls whose outcome could not be measured.
+      const measured = filters.projects.length === 0;
+      send(
+        response,
+        200,
+        profile === "share-safe"
+          ? {}
+          : {
+              tool_outcomes: {
+                known: measured ? 8 : 0,
+                failed: measured ? 2 : 0,
+                unknown: 3,
+                rate: measured ? 0.25 : null,
+                coverage: [
+                  ...(measured
+                    ? [
+                        {
+                          source: "sqlite-v2-both",
+                          completed: 6,
+                          failed: 2,
+                          unknown: 0,
+                        },
+                      ]
+                    : []),
+                  { source: "unsupported", completed: 0, failed: 0, unknown: 3 },
+                ],
+              },
+            },
+      );
     } else if (demoMode && request.url === "/api/v1/reporting/conversations") {
       send(response, 200, {
         contractVersion: 1,

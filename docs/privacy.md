@@ -517,7 +517,10 @@ the two model names supplied on the command line, call counts, and estimated amo
 Detailed terminal insights and the read-scoped tool outcomes API derive aggregate
 counts, projection coverage, and a failure rate from `tool_calls.outcome` and
 `tool_calls.outcome_source`, added by migration 0017 as described in
-[Allowed data](#allowed-data). Share-safe reports, dashboard datasets, standalone
+[Allowed data](#allowed-data). The detailed persistent dashboard receives only the
+rate, counts, and fixed projection categories from that route. These aggregates
+can reveal patterns of tool activity in the selected window and filters.
+Share-safe reports, dashboard datasets, standalone
 HTML, and CSV omit these outcomes and coverage. Dashboard datasets carry
 `meta.insightSignals`, that lists, per signal, which providers already present in the
 selection record it anywhere in the database; it carries provider names only, never

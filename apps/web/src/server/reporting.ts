@@ -1,6 +1,7 @@
 import "server-only";
 
 import { isBudgetStatus } from "../lib/budget-summary";
+import { projectToolOutcomes } from "../lib/tool-outcomes";
 import { dashboardServerConfig, type DashboardServerConfig } from "./config";
 import { readBoundedBytes, readBoundedJsonObject } from "./body";
 import { sameOrigin, verifySessionToken } from "./session";
@@ -13,6 +14,7 @@ const ROUTES = {
   conversations: { path: "conversations", responseBytes: 4 * 1024 * 1024 },
   dashboard: { path: "dashboard", responseBytes: 32 * 1024 * 1024 },
   filters: { path: "filters", responseBytes: 2 * 1024 * 1024 },
+  "tool-outcomes": { path: "tool-outcomes", responseBytes: 4096 },
 } as const;
 
 export type ReportingResource = keyof typeof ROUTES;
@@ -171,6 +173,21 @@ export async function proxyReportingRequest(
   }
   if (!upstream.headers.get("content-type")?.startsWith("application/json")) {
     return json("reporting_unavailable", 502);
+  }
+  if (resource === "tool-outcomes") {
+    try {
+      const payload =
+        parsed.body.profile === "share-safe"
+          ? {}
+          : {
+              tool_outcomes: projectToolOutcomes(
+                JSON.parse(Buffer.from(responseBody).toString("utf8")),
+              ),
+            };
+      return Response.json(payload, { headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return json("reporting_unavailable", 502);
+    }
   }
   return new Response(responseBody, {
     headers: { "Cache-Control": "no-store", "Content-Type": "application/json" },

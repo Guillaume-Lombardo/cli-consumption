@@ -830,7 +830,7 @@ describe("persistent dashboard", () => {
     expect(within(explorer).queryByText("$0.00")).toBeNull();
   });
 
-  it("narrows calls to the selected model like the terminal report", async () => {
+  it("narrows calls to the selected model and hides conversation-level tool outcomes", async () => {
     const priced = dataset();
     priced.meta.pricing = {
       currency: "USD",
@@ -840,14 +840,35 @@ describe("persistent dashboard", () => {
     };
     priced.filters.models = ["model-a", "model-b"];
     const [call] = priced.modelCalls;
-    if (!call) throw new Error("missing_fixture_call");
+    const [turn] = priced.turns;
+    const [tool] = priced.toolCalls;
+    if (!call || !turn || !tool) throw new Error("missing_fixture_call");
     priced.modelCalls = [
       { ...call, estimatedCost: 0.5 },
-      { ...call, estimatedCost: 0.25, model: "model-b" },
+      { ...call, estimatedCost: 0.25, model: "model-b", turnKey: 11 },
     ];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    priced.turns.push({ ...turn, key: 11 });
+    priced.toolCalls.push({ ...tool, turnKey: 11, sequence: 2 });
+    const outcomeQueries: DashboardQueryV1[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/dashboard")) return Response.json(priced);
+      if (url.endsWith("/tool-outcomes")) {
+        outcomeQueries.push(requested(init));
+        // The collector reports both calls: the model-a turn succeeded and
+        // the model-b turn failed in the same conversation.
+        return Response.json({
+          tool_outcomes: {
+            known: 2,
+            failed: 1,
+            unknown: 0,
+            rate: 0.5,
+            coverage: [
+              { source: "sqlite-v2-both", completed: 1, failed: 1, unknown: 0 },
+            ],
+          },
+        });
+      }
       return Response.json({ contractVersion: 1, items: [], nextCursor: null });
     });
     const user = userEvent.setup();
@@ -858,11 +879,22 @@ describe("persistent dashboard", () => {
         .find(Boolean);
 
     expect(await headline()).toHaveTextContent("$0.75");
-    await user.selectOptions(
-      await screen.findByRole("combobox", { name: "Model" }),
-      "model-a",
-    );
+    expect(
+      await screen.findByText("50.0%", { selector: ".tool-outcomes strong" }),
+    ).toBeVisible();
+    const model = await screen.findByRole("combobox", { name: "Model" });
+    await user.selectOptions(model, "model-a");
     await waitFor(async () => expect(await headline()).toHaveTextContent("$0.50"));
+    expect(
+      await screen.findByText("n/a", { selector: ".tool-outcomes strong" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Clear the model filter to see conversation-level tool outcomes.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Tool outcome coverage" })).toBeNull();
+    expect(outcomeQueries.map((query) => query.filters.models)).toEqual([[]]);
   });
 
   it("keeps an undoable draft across filters and saves it with its baseline ETag", async () => {

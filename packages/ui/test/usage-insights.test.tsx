@@ -292,6 +292,9 @@ describe("usage insights panel", () => {
       { week: "2026-06-15", events: 3, turns: 10, per100Turns: 30 },
       { week: "2026-06-22", events: 0, turns: 10, per100Turns: 0 },
       { week: "2026-06-29", events: 2, turns: 10, per100Turns: 20 },
+      // Written 0.0 beside a lower neighbour: still under its point.
+      { week: "2026-07-06", events: 1, turns: 2500, per100Turns: 0.04 },
+      { week: "2026-07-13", events: 0, turns: 10, per100Turns: 0 },
     ];
     render(
       createElement(UsageInsightsPanel, {
@@ -300,8 +303,8 @@ describe("usage insights panel", () => {
           compaction: {
             ...unavailable.compaction,
             ...coverage(["claude"], []),
-            events: 9,
-            turns: 2540,
+            events: 10,
+            turns: 5050,
             trend: reported,
           },
         },
@@ -312,7 +315,7 @@ describe("usage insights panel", () => {
       [...line.querySelectorAll(".point-value")].map((node) =>
         node.hasAttribute("data-below"),
       ),
-    ).toEqual([false, true, false, true, false]);
+    ).toEqual([false, true, false, true, false, true, true]);
   });
 
   it("writes only the highest and latest values once weeks lack room", () => {

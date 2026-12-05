@@ -2254,6 +2254,26 @@ footer p {
     white-space: nowrap;
   }
 
+  /* A key figure's change and its period stay on one line, condensed; a period
+     too long for the card ("vs prior 365 d" after "+99999%") is cut, never the
+     change, so the line reserved for it is enough. */
+  .metric-key > .metric-delta {
+    flex-wrap: nowrap;
+    font-stretch: 75%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .metric-key > .metric-delta b {
+    flex-shrink: 0;
+  }
+
+  .metric-key > .metric-delta span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .filter-panel {
     gap: 0.45rem 0.5rem;
     margin-bottom: 1.25rem;
@@ -2310,6 +2330,10 @@ footer p {
   /* Only the narrowest phones put a key figure's change on two lines, the change
      then its period, so its reserved room is two lines high there; above, both
      stay on one line. */
+  .metric-key > .metric-delta {
+    flex-wrap: wrap;
+  }
+
   .metric-key > .metric-delta span {
     flex-basis: 100%;
   }

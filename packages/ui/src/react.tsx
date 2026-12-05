@@ -2086,12 +2086,13 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
   );
   const writtenAt = (index: number) =>
     tiers.flatMap((kept, tier) => (kept.has(index) ? [String(tier)] : [])).join(" ");
-  // A zero, or a point below each measured neighbour (0.04 among 30s), is written
-  // under it: the lines rise from it, so a label above would sit on them.
+  // A value written 0.0, or a point below each measured neighbour, is written
+  // under it: it sits on the baseline or the lines rise from it, so a label
+  // above would sit on them.
   const writtenBelow = (index: number) => {
     const value = trend[index]?.per100Turns;
     if (value === null || value === undefined) return false;
-    if (value === 0) return true;
+    if (rate(value) === "0.0") return true;
     const neighbours = [trend[index - 1], trend[index + 1]]
       .map((week) => week?.per100Turns)
       .filter((other): other is number => typeof other === "number");

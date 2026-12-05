@@ -5,6 +5,7 @@ import {
   fetchDashboardLayout,
   fetchOfflineExport,
   initialWindow,
+  postReporting,
   queryForRange,
   saveDashboardLayout,
 } from "./reporting";
@@ -98,6 +99,45 @@ describe("dashboard query construction", () => {
       saveDashboardLayout(DEFAULT_DASHBOARD_LAYOUT_V1, ETAG),
     ).rejects.toThrow();
   });
+
+  it.each([
+    ["report", () => postReporting("dashboard", {})],
+    ["layout", fetchDashboardLayout],
+    [
+      "export",
+      () =>
+        fetchOfflineExport({
+          layout: DEFAULT_DASHBOARD_LAYOUT_V1,
+          query: queryForRange(
+            "all",
+            { machines: [], models: [], projects: [], providers: [] },
+            { from: "", to: "" },
+            NOW,
+          ),
+          theme: "dark",
+          version: 1,
+        }),
+    ],
+  ] as const)(
+    "distinguishes browser session loss from a collector error for %s",
+    async (_resource, load) => {
+      const fetchMock = vi.spyOn(globalThis, "fetch");
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ detail: "reporting_unavailable" }, { status: 401 }),
+      );
+      await expect(load()).rejects.toThrow("reporting_unavailable");
+
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ detail: "session_expired" }, { status: 502 }),
+      );
+      await expect(load()).rejects.toThrow("reporting_unavailable");
+
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ detail: "session_expired" }, { status: 401 }),
+      );
+      await expect(load()).rejects.toThrow("session_expired");
+    },
+  );
 
   it("revalidates the layout before sending an offline snapshot envelope", async () => {
     const unsafe = structuredClone(DEFAULT_DASHBOARD_LAYOUT_V1);

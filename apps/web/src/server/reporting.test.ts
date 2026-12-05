@@ -134,6 +134,34 @@ describe("reporting BFF", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("returns a fixed busy response for a bounded collector 503", async () => {
+    configure();
+    const session = createSessionToken(SESSION_SECRET);
+    const incoming = new Request(`${ORIGIN}/api/reporting/budgets`, {
+      headers: { Origin: ORIGIN },
+      method: "POST",
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ detail: "reporting_busy", extra: CANARY }, { status: 503 }),
+      );
+    const busy = await proxyBudgetSummary(incoming, session);
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Cache-Control")).toBe("no-store");
+    expect(await busy.json()).toStrictEqual({ detail: "reporting_busy" });
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        { detail: "reporting_busy", extra: CANARY.repeat(100) },
+        { status: 503 },
+      ),
+    );
+    const oversized = await proxyBudgetSummary(incoming, session);
+    expect(oversized.status).toBe(502);
+    expect(await oversized.json()).toStrictEqual({ detail: "reporting_unavailable" });
+  });
+
   it("requires a syntactically bounded If-Match before layout mutation", async () => {
     configure();
     const fetchMock = vi.spyOn(globalThis, "fetch");

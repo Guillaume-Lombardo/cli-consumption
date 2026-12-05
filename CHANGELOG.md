@@ -6,6 +6,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Align horizontal bars to a common left edge within each live and offline
+  dashboard ranking, including bars at the minimum visible width.
+
 ## [0.6.1] - 2026-12-05
 
 ### Added

@@ -34,6 +34,49 @@ function scaledDemo(): string {
   return pathToFileURL(path).href;
 }
 
+/**
+ * The offline demo with 20,000 provider-reported tokens left unattributed on one
+ * synthetic conversation (its model call, turn and conversation alike), so the token
+ * mix shows the fifth sector and its total still equals the headline's.
+ */
+function unattributedDemo(): string {
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const patched = html.replaceAll(
+    '"unattributed_tokens":0,"total_tokens":47100',
+    '"unattributed_tokens":20000,"total_tokens":67100',
+  );
+  if (patched === html) throw new Error("demo conversation 2 token row not found");
+  const path = resolve(output, "unattributed-demo.html");
+  writeFileSync(path, patched);
+  return pathToFileURL(path).href;
+}
+
+/** The offline demo labelled as a bounded export of 1–30 Aug 2026. */
+function boundedDemo(): string {
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const patched = html.replace(
+    '"meta":{"shareSafe":false,',
+    '"meta":{"shareSafe":false,"exportWindow":{"since":"2026-08-01T00:00:00Z","until":"2026-08-31T00:00:00Z"},',
+  );
+  if (patched === html) throw new Error("demo metadata not found");
+  const path = resolve(output, "bounded-demo.html");
+  writeFileSync(path, patched);
+  return pathToFileURL(path).href;
+}
+
+/** The offline demo with a 32k context window: a median near 88% and a p95 above 100%. */
+function pressureDemo(): string {
+  const html = readFileSync(resolve(root, "docs/demo/dashboard.html"), "utf8");
+  const patched = html.replaceAll(
+    '"contextWindowTokens":64000',
+    '"contextWindowTokens":32000',
+  );
+  if (patched === html) throw new Error("demo context samples not found");
+  const path = resolve(output, "pressure-demo.html");
+  writeFileSync(path, patched);
+  return pathToFileURL(path).href;
+}
+
 const devices = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
   mobile: {
@@ -388,5 +431,128 @@ test("persistent states desktop", async ({ browser }) => {
       path: resolve(output, `persistent-desktop-${theme}-detail.png`),
     });
     await context.close();
+  }
+});
+
+test("round five states", async ({ browser }) => {
+  // Unattributed tokens: the ring's fifth, hatched sector keeps its total equal to
+  // the headline's. The two totals are written to totals.tsv as evidence.
+  const unattributed = unattributedDemo();
+  for (const device of ["desktop", "narrow"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(unattributed);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      const shot = `offline-${device}-${theme}-unattributed`;
+      await recordOverflow(page, shot);
+      const hero = await page.locator(".headline-main strong").first().textContent();
+      const ring = await page.locator(".token-ring").first().getAttribute("aria-label");
+      appendFileSync(resolve(output, "totals.tsv"), `${shot}\t${hero}\t${ring}\n`);
+      await page
+        .locator(".token-composition")
+        .first()
+        .screenshot({
+          path: resolve(output, `${shot}.png`),
+        });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: resolve(output, `${shot}-fold.png`) });
+      await context.close();
+    }
+  }
+  // One offline bound past either end of the export (1–30 Aug): the entered date,
+  // an explicit "outside the export" and no invented length. The unbounded demo
+  // has no window to name, so it reads "outside the exported data".
+  const bounded = boundedDemo();
+  for (const device of ["desktop", "narrow"] as const) {
+    for (const theme of themes) {
+      for (const [bound, value, source, suffix] of [
+        ["From", "2026-09-10", bounded, ""],
+        ["To", "2026-07-10", bounded, ""],
+        ["From", "2026-09-10", demo, "-unbounded"],
+      ] as const) {
+        const context = await open(browser, device, theme);
+        const page = await context.newPage();
+        await page.goto(source);
+        await page.locator("[data-widget-type]").first().waitFor();
+        await page.locator("#period").selectOption("custom");
+        await page.locator("#customDates").getByLabel(bound).fill(value);
+        await settle(page);
+        const shot = `offline-${device}-${theme}-outside-${bound.toLowerCase()}${suffix}`;
+        await recordOverflow(page, shot);
+        await page.screenshot({ path: resolve(output, `${shot}.png`) });
+        await context.close();
+      }
+    }
+  }
+  // The key cards on phones, offline and persistent: the estimate's caveat sits under
+  // its number, before the comparison line.
+  for (const device of ["mobile", "narrow"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(demo);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      await page
+        .locator(".headline")
+        .first()
+        .screenshot({
+          path: resolve(output, `offline-${device}-${theme}-keys.png`),
+        });
+      await signIn(page);
+      await page
+        .locator(".headline")
+        .first()
+        .screenshot({
+          path: resolve(output, `persistent-${device}-${theme}-keys.png`),
+        });
+      await context.close();
+    }
+  }
+  // Context pressure near and past the end of its track: the median label stays
+  // inside it at 320px and the p95 above 100% ends the track with a chevron.
+  const pressure = pressureDemo();
+  for (const device of ["desktop", "narrow"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(pressure);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      const shot = `offline-${device}-${theme}-pressure`;
+      await recordOverflow(page, shot);
+      await page
+        .locator(".pressure-gauge")
+        .first()
+        .screenshot({
+          path: resolve(output, `${shot}.png`),
+        });
+      await context.close();
+    }
+  }
+  // The compaction trend on a wide and the narrowest plot.
+  for (const device of ["desktop", "narrow"] as const) {
+    for (const theme of themes) {
+      const context = await open(browser, device, theme);
+      const page = await context.newPage();
+      await page.goto(demo);
+      await page.locator("[data-widget-type]").first().waitFor();
+      await settle(page);
+      await page
+        .locator(".compaction-trend")
+        .first()
+        .screenshot({
+          path: resolve(output, `offline-${device}-${theme}-compaction.png`),
+        });
+      await page
+        .locator(".usage-insights")
+        .first()
+        .screenshot({
+          path: resolve(output, `offline-${device}-${theme}-insights.png`),
+        });
+      await context.close();
+    }
   }
 });

@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -601,12 +602,16 @@ function ringSector(from: number, to: number, outer = 48, inner = 31): string {
   ].join(" ");
 }
 
+/** The tone of the unattributed part: a neutral hatch with its own outline. */
+const UNATTRIBUTED_TONE = 4;
+
 /**
- * One whole split into its four mutually exclusive token counters (ADR 0006):
- * input, cache reads, visible output and reasoning output never overlap, so the
- * ring adds up to the total printed at its centre. A legend carries every exact
- * count and its share. The shares add up to 100%; a share under 1% reads "<1%"
- * and its neighbour ">99%" rather than 0% and 100%.
+ * One whole split into its mutually exclusive token counters (ADR 0006): input,
+ * cache reads, visible output, reasoning output and, when a provider reports
+ * tokens without a category, unattributed tokens. They never overlap, so the ring
+ * adds up to the headline total printed at its centre. A legend carries every
+ * exact count and its share. The shares add up to 100%; a share under 1% reads
+ * "<1%" and its neighbour ">99%" rather than 0% and 100%.
  */
 function TokenComposition({
   rows,
@@ -627,6 +632,19 @@ function TokenComposition({
   const drawn = rows.filter(([, value]) => value > 0).length;
   // A gap between sectors, never wider than a small sector itself.
   const gap = drawn > 1 ? 1.6 : 0;
+  // One hatch per ring, shared by its sector and its legend swatch.
+  const hatch = `token-hatch-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const tone = (label: string, index: number) =>
+    label === "Unattributed" ? UNATTRIBUTED_TONE : index;
+  const swatch = (label: string, index: number) => (
+    <i aria-hidden="true" className={`token-segment-${tone(label, index)}`}>
+      {tone(label, index) === UNATTRIBUTED_TONE ? (
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 9 11">
+          <rect fill={`url(#${hatch})`} height="11" width="9" />
+        </svg>
+      ) : null}
+    </i>
+  );
   let angle = 0;
   const sectors = rows.map(([label, value], index) => {
     const sweep = sum > 0 ? (360 * Math.max(value, 0)) / sum : 0;
@@ -637,8 +655,9 @@ function TokenComposition({
     const to = from + Math.min(visible, 359.99);
     return (
       <path
-        className={`mix-sector token-segment-${index}`}
+        className={`mix-sector token-segment-${tone(label, index)}`}
         d={ringSector(from + (sweep - (to - from)) / 2, to + (sweep - (to - from)) / 2)}
+        fill={tone(label, index) === UNATTRIBUTED_TONE ? `url(#${hatch})` : undefined}
         key={label}
       >
         <title>{`${label}: ${value.toLocaleString("en")} (${percent(value, index)})`}</title>
@@ -657,6 +676,18 @@ function TokenComposition({
             aria-label={`Provider-reported token composition, ${sum.toLocaleString("en")} tokens`}
           >
             <svg aria-hidden="true" focusable="false" viewBox="0 0 100 100">
+              <defs>
+                <pattern
+                  height="3"
+                  id={hatch}
+                  patternTransform="rotate(45)"
+                  patternUnits="userSpaceOnUse"
+                  width="3"
+                >
+                  <rect className="mix-hatch-ground" height="3" width="3" />
+                  <line className="mix-hatch-line" x1="0.6" x2="0.6" y1="0" y2="3" />
+                </pattern>
+              </defs>
               {sectors}
             </svg>
             <p aria-hidden="true" title={`${sum.toLocaleString("en")} tokens`}>
@@ -667,7 +698,7 @@ function TokenComposition({
           <ul className="activity-legend token-legend">
             {rows.map(([label, value], index) => (
               <li key={label}>
-                <i className={`token-segment-${index}`} aria-hidden="true" />
+                {swatch(label, index)}
                 <span className="token-label">{label}</span>
                 <b>
                   <TokenCount value={value} />
@@ -683,7 +714,7 @@ function TokenComposition({
           <ul className="activity-legend token-legend">
             {rows.map(([label, value], index) => (
               <li key={label}>
-                <i className={`token-segment-${index}`} aria-hidden="true" />
+                {swatch(label, index)}
                 <span className="token-label">{label}</span>
                 <b>
                   <TokenCount value={value} />
@@ -899,6 +930,9 @@ export function Metric({
     >
       <span>{label}</span>
       <strong>{exact ? <ExactValue exact={exact} value={value} /> : value}</strong>
+      {/* A key figure's caveat ("partial · 1 unpriced") stays under its figure;
+          the change, or the room kept for it, comes after. */}
+      {variant === "key" && help ? <p>{help}</p> : null}
       {delta ? (
         <Delta change={delta} label={deltaLabel} />
       ) : reserveDelta ? (
@@ -906,18 +940,22 @@ export function Metric({
           &nbsp;
         </small>
       ) : null}
-      {help ? <p>{help}</p> : null}
+      {variant !== "key" && help ? <p>{help}</p> : null}
     </article>
   );
 }
 
-/** Keep a trailing " · 11 d" length on the line of the date it qualifies. */
+/**
+ * Keep a " · 11 d" length on the line of the date it qualifies; any note after it
+ * ("…, outside the export (…)") wraps freely.
+ */
 function keepLength(text: string): ReactNode {
-  const cut = text.lastIndexOf(" · ");
-  if (cut < 0) return text;
+  const match = /^(.*) (· \d+ d)(.*)$/.exec(text);
+  if (!match) return text;
   return (
     <>
-      {text.slice(0, cut)} <span className="period-length">{text.slice(cut + 1)}</span>
+      {match[1]} <span className="period-length">{match[2]}</span>
+      {match[3]}
     </>
   );
 }
@@ -1372,6 +1410,8 @@ function TrendLine({
           <span
             className="trend-dot"
             data-peak={index === peakIndex ? "true" : undefined}
+            // A day without tokens keeps a small hollow point, so active days stand out.
+            data-zero={bucket.value > 0 ? undefined : "true"}
             key={bucket.date}
             style={{
               bottom: `${100 * height(bucket.value)}%`,
@@ -1634,10 +1674,56 @@ export function Bars({
 
 const statusLabel = (status: string) => status.replaceAll("_", " ");
 
+/** The smallest share of a gauge track a non-zero status keeps, so it stays visible. */
+const GAUGE_MIN_SHARE = 1.5;
+
+/**
+ * Gauge segment widths in percent of the track: proportional to their counts, with
+ * a non-zero count kept at GAUGE_MIN_SHARE at least and the rest scaled to fit.
+ */
+export function gaugeShares(values: readonly number[]): number[] {
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (!(total > 0)) return values.map(() => 0);
+  const exact = values.map((value) => (100 * value) / total);
+  const small = exact.map((share) => share > 0 && share < GAUGE_MIN_SHARE);
+  const reserved = small.filter(Boolean).length * GAUGE_MIN_SHARE;
+  const rest = exact.reduce((sum, share, index) => sum + (small[index] ? 0 : share), 0);
+  return exact.map((share, index) =>
+    small[index] ? GAUGE_MIN_SHARE : rest > 0 ? (share * (100 - reserved)) / rest : 0,
+  );
+}
+
+/**
+ * A gauge rectangle's box: the percentage attributes place it without CSS, and the
+ * CSS geometry properties take 1px off each side shared with a neighbour (a 2px
+ * gap) plus half the stroke for an outlined tone, so its stroke stays inside.
+ */
+function gaugeBox(
+  start: number,
+  width: number,
+  neighbours: { before: boolean; after: boolean },
+  inset: number,
+) {
+  const left = (neighbours.before ? 1 : 0) + inset;
+  const right = (neighbours.after ? 1 : 0) + inset;
+  return {
+    height: "100%",
+    style: {
+      height: `calc(100% - ${2 * inset}px)`,
+      width: `calc(${width}% - ${left + right}px)`,
+      x: `calc(${start}% + ${left}px)`,
+      y: `${inset}px`,
+    } as CSSProperties,
+    width: `${width}%`,
+    x: `${start}%`,
+  };
+}
+
 /**
  * Turn outcomes as one segmented gauge: the completed share leads ("6 / 8
  * completed"), every other status follows as a labelled segment, and each count
- * is printed under the track. A technical status, never a quality score.
+ * is printed under the track. The track is inline SVG; the numbers stay HTML. A
+ * technical status, never a quality score.
  */
 export function CompletionGauge({
   rows,
@@ -1657,6 +1743,10 @@ export function CompletionGauge({
         ([status, value], index) => [status, value, Math.min(3, index + 1)] as const,
       ),
   ];
+  const shares = gaugeShares(ordered.map(([, value]) => value));
+  const starts = shares.map((_, index) =>
+    shares.slice(0, index).reduce((sum, share) => sum + share, 0),
+  );
   const share = formatPercent((100 * completed) / total);
   const summary = `${completed.toLocaleString("en")} / ${total.toLocaleString("en")} completed`;
   return (
@@ -1664,8 +1754,8 @@ export function CompletionGauge({
       <p className="gauge-figure">
         <b>{summary}</b> <span>{share}</span>
       </p>
-      <div
-        className="gauge-track"
+      <svg
+        className="gauge-track gauge-svg"
         role="img"
         aria-label={`Turn outcomes: ${summary} (${share}); ${ordered
           .map(
@@ -1673,15 +1763,22 @@ export function CompletionGauge({
           )
           .join(", ")}.`}
       >
-        {ordered.map(([status, value, tone]) => (
-          <span
+        {ordered.map(([status, value, tone], index) => (
+          <rect
             className={`gauge-segment status-${tone}`}
             key={status}
-            style={{ flexGrow: value }}
-            title={`${statusLabel(status)}: ${value.toLocaleString("en")}`}
-          />
+            rx="2"
+            {...gaugeBox(
+              starts[index] ?? 0,
+              shares[index] ?? 0,
+              { after: index < ordered.length - 1, before: index > 0 },
+              tone >= 2 ? 0.5 : 0,
+            )}
+          >
+            <title>{`${statusLabel(status)}: ${value.toLocaleString("en")}`}</title>
+          </rect>
         ))}
-      </div>
+      </svg>
       <ul className="activity-legend gauge-legend">
         {ordered.map(([status, value, tone]) => (
           <li key={status}>
@@ -1694,15 +1791,22 @@ export function CompletionGauge({
   );
 }
 
-/** A marker label kept inside its track near either end. */
-function markerEdge(position: number): "start" | "end" | undefined {
-  return position < 12 ? "start" : position > 88 ? "end" : undefined;
-}
+/**
+ * A label's position on a 0–100% track: its own `position`% point sits on the
+ * mark, so it starts at the mark near 0%, centres at 50% and ends at it near 100%,
+ * and never leaves the track whatever its width.
+ */
+const trackAnchor = (position: number): CSSProperties => ({
+  left: `${position}%`,
+  transform: `translateX(-${position}%)`,
+});
 
 /**
- * Context pressure on one 0–100% track: the median fills it, the p95 is a tick,
- * and both values are written at their marks. Pressures are percentages of the
- * context window; an unmeasured value draws no mark.
+ * Context pressure on one 0–100% track drawn as inline SVG: the median fills it,
+ * the p95 is a tick, and both values are written at their marks in HTML.
+ * Pressures are percentages of the context window; a value above 100% is drawn at
+ * the end of the track, which then carries a saturation mark, and an unmeasured
+ * value draws no mark.
  */
 export function PressureGauge({
   median,
@@ -1711,44 +1815,75 @@ export function PressureGauge({
   median: number | null;
   p95: number | null;
 }) {
+  const measured = (value: number | null): value is number =>
+    value !== null && Number.isFinite(value);
   const clamp = (value: number | null) =>
-    value === null || !Number.isFinite(value)
-      ? null
-      : Math.min(100, Math.max(0, value));
+    measured(value) ? Math.min(100, Math.max(0, value)) : null;
   const middle = clamp(median);
   const high = clamp(p95);
   if (middle === null && high === null)
     return <p className="empty">No context samples in this selection.</p>;
+  const beyond = [median, p95].some((value) => measured(value) && value > 100);
   return (
     <div className="gauge pressure-gauge">
       <div
         className="pressure-plot"
         role="img"
-        aria-label={`Context pressure: median ${formatPercent(median)}, p95 ${formatPercent(p95)} of the context window.`}
+        aria-label={`Context pressure: median ${formatPercent(median)}, p95 ${formatPercent(p95)} of the context window${beyond ? "; values above 100% end the track" : ""}.`}
       >
         {high !== null ? (
-          <span
-            className="pressure-mark pressure-p95"
-            data-edge={markerEdge(high)}
-            style={{ left: `${high}%` }}
-          >
+          <span className="pressure-mark pressure-p95" style={trackAnchor(high)}>
             p95 <b>{formatPercent(p95)}</b>
           </span>
         ) : null}
-        <span className="gauge-track pressure-track">
+        <svg className="pressure-track gauge-svg" aria-hidden="true">
+          <rect
+            className="pressure-frame"
+            height="14"
+            style={{ width: "calc(100% - 1px)" } as CSSProperties}
+            width="100%"
+            x="0.5"
+            y="5.5"
+          />
           {middle !== null ? (
-            <span className="gauge-segment status-0" style={{ width: `${middle}%` }} />
+            <rect
+              className="gauge-segment status-0 pressure-fill"
+              height="15"
+              width={`${middle}%`}
+              y="5"
+            />
+          ) : null}
+          {beyond ? (
+            <svg
+              aria-hidden="true"
+              className="pressure-saturated"
+              overflow="visible"
+              x="100%"
+            >
+              <path d="M-12 6.5 L-5 12.5 L-12 18.5 Z" />
+            </svg>
           ) : null}
           {high !== null ? (
-            <span className="pressure-tick" style={{ left: `${high}%` }} />
+            <g className="pressure-tick" data-position={high}>
+              <line
+                className="pressure-tick-halo"
+                x1={`${high}%`}
+                x2={`${high}%`}
+                y1="0"
+                y2="25"
+              />
+              <line
+                className="pressure-tick-mark"
+                x1={`${high}%`}
+                x2={`${high}%`}
+                y1="2"
+                y2="23"
+              />
+            </g>
           ) : null}
-        </span>
+        </svg>
         {middle !== null ? (
-          <span
-            className="pressure-mark pressure-median"
-            data-edge={markerEdge(middle)}
-            style={{ left: `${middle}%` }}
-          >
+          <span className="pressure-mark pressure-median" style={trackAnchor(middle)}>
             median <b>{formatPercent(median)}</b>
           </span>
         ) : null}
@@ -1767,38 +1902,74 @@ export function PressureGauge({
 type CompactionWeek = UsageInsights["compaction"]["trend"][number];
 
 /**
- * Written values are placed for the narrowest plot, 280px on a 320px screen, where
- * a digit of the 0.6875rem label font is 7px wide: two values are both written only
- * when they stay 4px apart there, so they never overlap on a wider screen.
+ * Written values are chosen for a plot width, in px, where a digit of the
+ * 0.6875rem label font is 7px wide: two values are both written only when they
+ * stay 4px apart there, so they never overlap on a wider plot. The narrowest plot
+ * is 280px, on a 320px screen; wider plots, measured by a container query, write
+ * the values that clear each other at their own width.
  */
-const LABEL_PLOT_PX = 280;
+export const LABEL_PLOT_TIERS = [280, 440, 640, 960] as const;
+const LABEL_PLOT_PX = LABEL_PLOT_TIERS[0];
 const LABEL_CHAR_PX = 7;
 const LABEL_GAP_PX = 4;
+/** How far an edge value may reach past its point: the plot's side inset. */
+const LABEL_EDGE_PX = 4;
 
 /**
- * The values to write on a line of `count` columns: the latest first, then the
- * peak, then the others from latest to earliest, each kept only when it clears
- * every value already kept.
+ * A value too wide to centre on its point within the narrowest plot is anchored
+ * to the plot's edge instead: it starts, or ends, just past its point.
+ */
+export function labelEdge(
+  label: string,
+  column: number,
+  count: number,
+): "start" | "end" | undefined {
+  const centre = ((column + 0.5) * LABEL_PLOT_PX) / Math.max(1, count);
+  const half = (label.length * LABEL_CHAR_PX) / 2;
+  if (centre < half) return "start";
+  if (LABEL_PLOT_PX - centre < half) return "end";
+  return undefined;
+}
+
+/** Where a written value sits, in px, on a plot `plotPx` wide. */
+function labelSpan(
+  label: string,
+  column: number,
+  count: number,
+  plotPx: number,
+): [number, number] {
+  const centre = ((column + 0.5) * plotPx) / Math.max(1, count);
+  const width = label.length * LABEL_CHAR_PX;
+  const edge = labelEdge(label, column, count);
+  if (edge === "start") return [centre - LABEL_EDGE_PX, centre - LABEL_EDGE_PX + width];
+  if (edge === "end") return [centre + LABEL_EDGE_PX - width, centre + LABEL_EDGE_PX];
+  return [centre - width / 2, centre + width / 2];
+}
+
+/**
+ * The values to write on a line of `count` columns, `plotPx` wide: the latest
+ * first, then the peak, then the others from latest to earliest, each kept only
+ * when it clears every value already kept.
  */
 export function writtenValues(
   labels: readonly string[],
   columns: readonly number[],
   count: number,
   peak: number,
+  plotPx: number = LABEL_PLOT_PX,
 ): Set<number> {
-  const width = LABEL_PLOT_PX / Math.max(1, count);
-  const centre = (index: number) => ((columns[index] ?? index) + 0.5) * width;
-  const half = (index: number) => ((labels[index]?.length ?? 0) * LABEL_CHAR_PX) / 2;
+  const span = (index: number) =>
+    labelSpan(labels[index] ?? "", columns[index] ?? index, count, plotPx);
   const last = labels.length - 1;
   const order = [last, peak, ...labels.map((_label, index) => last - index)];
   const kept = new Set<number>();
   for (const index of order) {
     if (index < 0 || kept.has(index)) continue;
-    const clear = [...kept].every(
-      (other) =>
-        Math.abs(centre(index) - centre(other)) >=
-        half(index) + half(other) + LABEL_GAP_PX,
-    );
+    const [start, end] = span(index);
+    const clear = [...kept].every((other) => {
+      const [otherStart, otherEnd] = span(other);
+      return end + LABEL_GAP_PX <= otherStart || otherEnd + LABEL_GAP_PX <= start;
+    });
     if (clear) kept.add(index);
   }
   return kept;
@@ -1890,13 +2061,21 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
       (week.per100Turns ?? -1) > (trend[best]?.per100Turns ?? -1) ? index : best,
     0,
   );
-  const kept = writtenValues(
-    trend.map((week) => rate(week.per100Turns)),
-    trend.map((_week, index) => column(index)),
-    count,
-    peakIndex,
+  const labels = trend.map((week) => rate(week.per100Turns));
+  const at = trend.map((_week, index) => column(index));
+  // The plot widths at which each value is written; CSS shows the set of the
+  // widest tier the plot reaches.
+  const tiers = LABEL_PLOT_TIERS.map((plotPx) =>
+    writtenValues(labels, at, count, peakIndex, plotPx),
   );
-  const written = (index: number) => kept.has(index);
+  const writtenAt = (index: number) =>
+    tiers.flatMap((kept, tier) => (kept.has(index) ? [String(tier)] : [])).join(" ");
+  // The axis names the first and last weeks under their own points.
+  const axisLabels = dayLabels(columns);
+  const firstLabel = axisLabels[0] ?? "";
+  const lastLabel = axisLabels.at(-1) ?? "";
+  const axisAt = (label: string, fromEdge: number) =>
+    `max(0px, calc(0.25rem + ${fromEdge} * (100% - 0.5rem) - ${label.length / 2}ch))`;
   return (
     <figure className="point-trend">
       <figcaption>Weekly compaction trend · per 100 turns</figcaption>
@@ -1927,6 +2106,8 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
           {trend.map((week, index) => (
             <span
               className="point-value"
+              // A value at zero is written under its point, clear of the line.
+              data-floor={week.per100Turns === 0 ? "true" : undefined}
               data-missing={week.per100Turns === null ? "true" : undefined}
               key={`${week.week}@${column(index)}`}
               style={{
@@ -1936,12 +2117,24 @@ function CompactionTrend({ trend }: { trend: UsageInsights["compaction"]["trend"
               title={`Week of ${week.week}: ${week.events.toLocaleString("en")} compactions over ${week.turns.toLocaleString("en")} turns`}
             >
               {week.per100Turns === null ? null : <i className="trend-dot" />}
-              {written(index) ? <b>{rate(week.per100Turns)}</b> : null}
+              {writtenAt(index) ? (
+                <b
+                  data-edge={labelEdge(labels[index] ?? "", column(index), count)}
+                  data-tiers={writtenAt(index)}
+                >
+                  {labels[index]}
+                </b>
+              ) : null}
             </span>
           ))}
         </span>
       </div>
-      <ColumnAxis labels={dayLabels(columns)} />
+      <div className="trend-axis point-axis" aria-hidden="true">
+        <span style={{ left: axisAt(firstLabel, 0.5 / count) }}>{firstLabel}</span>
+        {count > 1 ? (
+          <span style={{ right: axisAt(lastLabel, 0.5 / count) }}>{lastLabel}</span>
+        ) : null}
+      </div>
     </figure>
   );
 }

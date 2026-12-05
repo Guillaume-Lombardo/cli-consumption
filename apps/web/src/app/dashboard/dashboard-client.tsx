@@ -394,8 +394,10 @@ function MetricsView({
           title: COMPARISON_TITLE,
         }
       : null;
-  // While the previous period loads, its span is already known from the query.
-  const pendingWindow = comparing ? previousWindow(query) : null;
+  // While the previous period loads, its span is already known from the query. The
+  // room stays for this selection when the comparison comes back empty or fails,
+  // so nothing below moves once it is settled.
+  const pendingWindow = comparing || comparison === null ? previousWindow(query) : null;
   const pendingBounds = pendingWindow ? windowBounds(pendingWindow.window) : null;
   const pendingComparison =
     pendingBounds?.since && pendingBounds.until

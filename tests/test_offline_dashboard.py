@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.dashboard_layouts import DashboardLayoutV1
 from cli_consumption.models import Snapshot, empty_tokens
+from cli_consumption.reporting import ExportWindow
 from cli_consumption.storage import (
     create_database_engine,
     ingest_snapshot,
@@ -285,3 +287,79 @@ def test_generated_dashboard_opens_and_interacts_without_network(
     assert network_requests == []
     assert web_sockets == []
     assert browser_errors == []
+
+
+def test_offline_period_outside_the_export_names_the_dates_entered(
+    tmp_path: Path,
+) -> None:
+    engine = create_database_engine(tmp_path / "usage.sqlite")
+    ingest_snapshot(
+        engine,
+        Snapshot(
+            provider="gemini",
+            malformed_records=0,
+            conversations=[
+                {
+                    "id": "gemini:outside-conversation",
+                    "provider": "gemini",
+                    "external_id": "outside-conversation",
+                    "source_machine": "offline-machine",
+                    "project": "offline-project",
+                    "project_source": "none",
+                    "started_at": "2026-08-25T11:00:00Z",
+                    "ended_at": "2026-08-25T11:01:00Z",
+                    "duration_seconds": 60.0,
+                    "source": "synthetic",
+                    "models": [],
+                    "iterations": 0,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "compactions": 0,
+                    "event_count": 1,
+                    "content_hash": "2" * 64,
+                    **empty_tokens(),
+                }
+            ],
+        ),
+    )
+    output = tmp_path / "bounded.html"
+    generate_dashboard(
+        engine,
+        output,
+        window=ExportWindow(
+            since=datetime(2026, 8, 1, tzinfo=UTC),
+            until=datetime(2026, 8, 31, tzinfo=UTC),
+        ),
+    )
+    engine.dispose()
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto(output.resolve().as_uri(), wait_until="load")
+        page.wait_for_function("document.querySelectorAll('#cards .card').length >= 8")
+        page.locator("#period").select_option("custom")
+        period_label = page.locator(".headline-period b")
+        custom_from = page.locator("#customDates input[type=date]").nth(0)
+        custom_to = page.locator("#customDates input[type=date]").nth(1)
+        export_span = "outside the export (1 Aug \u2013 30 Aug 2026)"
+        # After the export: the start entered is kept, never an invented last day.
+        custom_from.fill("2026-09-10")
+        assert period_label.text_content() == f"from 10 Sep 2026, {export_span}"
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        assert page.locator(".metric-delta").count() == 0
+        # Before the export: the end entered is kept, never a one-day period.
+        custom_from.fill("")
+        custom_to.fill("2026-07-10")
+        assert period_label.text_content() == f"until 10 Jul 2026, {export_span}"
+        assert page.locator("#conversationCount").text_content() == "0 conversations"
+        # Both bounds outside the export keep both dates.
+        custom_from.fill("2026-07-01")
+        assert period_label.text_content() == (
+            f"1 Jul \u2013 10 Jul 2026 · 10 d, {export_span}"
+        )
+        # A period that overlaps the export is clipped to it as before.
+        custom_to.fill("2026-08-25")
+        assert period_label.text_content() == "1 Aug \u2013 25 Aug 2026 · 25 d"
+        assert page.locator("#conversationCount").text_content() == "1 conversations"
+        browser.close()

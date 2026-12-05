@@ -292,6 +292,43 @@ export function formatBounds(since: Date | null, until: Date | null): string {
   return "All history";
 }
 
+/** A span of UTC days without its length: "1 Aug – 30 Aug 2026". */
+function formatSpan(start: Date, end: Date): string {
+  const year = end.getUTCFullYear();
+  const startLabel =
+    start.getUTCFullYear() === year
+      ? utcDay(start)
+      : `${utcDay(start)} ${start.getUTCFullYear()}`;
+  return `${startLabel} – ${utcDay(end)} ${year}`;
+}
+
+/**
+ * Name a chosen period that does not overlap the exported data: the bounds as
+ * entered, then the export's own span ("from 10 Sep 2026, outside the export
+ * (1 Aug – 30 Aug 2026)"). It is never shrunk to an invented day. `exportUntil`
+ * is the export's exclusive end.
+ */
+export function formatOutsideExport(
+  entered: { from: string | null | undefined; to: string | null | undefined },
+  { exportSince, exportUntil }: { exportSince: Date | null; exportUntil: Date | null },
+): string {
+  const day = (value: string | null | undefined) => {
+    const parsed = value ? new Date(`${value}T00:00:00Z`) : null;
+    return parsed && Number.isFinite(parsed.getTime()) ? parsed : null;
+  };
+  const bounds = formatBounds(day(entered.from), day(entered.to));
+  const last =
+    exportUntil && Number.isFinite(exportUntil.getTime())
+      ? new Date(exportUntil.getTime() - 1)
+      : null;
+  return exportSince &&
+    Number.isFinite(exportSince.getTime()) &&
+    last &&
+    exportSince <= last
+    ? `${bounds}, outside the export (${formatSpan(exportSince, last)})`
+    : `${bounds}, outside the exported data`;
+}
+
 /**
  * The bounds an offline selection applies, for `formatBounds`. A selection with no
  * chosen end ("all", or a custom range without "To") ends at the export's own end

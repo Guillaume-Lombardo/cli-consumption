@@ -17,6 +17,7 @@ import {
   formatDuration,
   formatPercent,
   formatBounds,
+  formatOutsideExport,
   selectionBounds,
   formatPeriod,
   formatTimestamp,
@@ -245,7 +246,13 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
   // The bounds that apply: a rolling period, a chosen date or the export window.
   // Without a chosen end, the end is the export's own, else none.
   const bounds = selectionBounds(range, { openEnd, exportUntil: coverage.until });
-  const periodLabel = formatBounds(bounds.since, bounds.until);
+  // A chosen period with no overlap keeps the dates entered and names the export.
+  const periodLabel = range?.outside
+    ? formatOutsideExport(custom, {
+        exportSince: coverage.since,
+        exportUntil: coverage.until,
+      })
+    : formatBounds(bounds.since, bounds.until);
   const outcomes = group(slice.turns, (turn) => turn.status);
   const work = group(
     slice.work,

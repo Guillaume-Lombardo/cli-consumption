@@ -23,7 +23,7 @@ const catalog: DashboardChartCatalog = {
   tokenComposition: [
     ["Input", 10],
     ["Cache", 2],
-    ["Output", 4],
+    ["Visible output", 4],
     ["Reasoning", 1],
   ] as Array<[string, number]>,
   tokenSeries: [

@@ -49,6 +49,11 @@ export interface DashboardRange {
   end: Date;
   previous: { start: Date; end: Date } | null;
   allHistory?: boolean;
+  /**
+   * The chosen period does not overlap the exported data: `start` is after `end`,
+   * so the range selects nothing and has no previous period.
+   */
+  outside?: boolean;
 }
 
 export interface DashboardFilters {
@@ -141,6 +146,20 @@ export function createDashboardCalculations(input: unknown) {
     );
   const ratio = (numerator: number, denominator: number) =>
     denominator ? (100 * numerator) / denominator : 0;
+  /** Split token counters into the ring's mutually exclusive parts (ADR 0006). */
+  const tokenParts = (rows: readonly object[]): Array<[string, number]> => {
+    const parts: Array<[string, number]> = [
+      [
+        "Input",
+        total(rows, "uncached_input_tokens") + total(rows, "cache_write_input_tokens"),
+      ],
+      ["Cache", total(rows, "cached_input_tokens")],
+      ["Visible output", total(rows, "visible_output_tokens")],
+      ["Reasoning", total(rows, "reasoning_output_tokens")],
+    ];
+    const unattributed = total(rows, "unattributed_tokens");
+    return unattributed > 0 ? [...parts, ["Unattributed", unattributed]] : parts;
+  };
   const pricing: DashboardPricing | null = data.meta.pricing ?? null;
 
   /** Return one call's estimate, or null when it is unpriced or has no pricing. */
@@ -319,6 +338,9 @@ export function createDashboardCalculations(input: unknown) {
       };
     }
 
+    // A chosen period wholly outside the export clamps to an inverted range: it
+    // selects nothing, and is never shown as a one-day period.
+    if (start > end) return { start, end, previous: null, outside: true };
     const width = end.getTime() - start.getTime();
     const previous = {
       start: new Date(start.getTime() - width - 1),
@@ -823,16 +845,10 @@ export function createDashboardCalculations(input: unknown) {
       dailyPeakTokens: timedTokenCalls.length
         ? Math.max(...[...byDate.values()].map((row) => row.values.tokens ?? 0))
         : null,
-      tokenComposition: [
-        [
-          "Input",
-          total(tokenCalls, "uncached_input_tokens") +
-            total(tokenCalls, "cache_write_input_tokens"),
-        ],
-        ["Cache", total(tokenCalls, "cached_input_tokens")],
-        ["Output", total(tokenCalls, "visible_output_tokens")],
-        ["Reasoning", total(tokenCalls, "reasoning_output_tokens")],
-      ],
+      // The parts partition `total_tokens` (input + output + unattributed), so the
+      // ring adds up to the headline total; tokens a provider reports without a
+      // category get their own part, and only when there are any.
+      tokenComposition: tokenParts(tokenCalls),
       tokenSeries,
       availableBreakdowns,
       rankings: {

@@ -33,6 +33,8 @@
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
   --mix-ring-2: var(--accent);
   --mix-ring-3: var(--ink);
+  /* Unattributed tokens: a hatch in the label ink of either theme. */
+  --mix-4: var(--muted);
   /* Calendar: every active day is darker than a zero day and carries an edge at
      3:1 or more against the page and a zero day. */
   --heat-0: var(--sunken);
@@ -1264,6 +1266,34 @@ label {
   stroke: var(--mix-ring-3);
 }
 
+/* Unattributed tokens: a neutral hatch with its own outline, in the ring and in
+   its legend swatch. */
+.mix-sector.token-segment-4 {
+  stroke: var(--mix-4);
+}
+
+.mix-hatch-ground {
+  fill: var(--bg);
+}
+
+.mix-hatch-line {
+  stroke: var(--mix-4);
+  stroke-width: 1.2;
+}
+
+.token-legend .token-segment-4 {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--mix-4);
+  overflow: hidden;
+}
+
+/* The legend's hatched swatch fills its box. */
+.token-segment-4 > svg {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
 .token-composition {
   display: grid;
   gap: 0.75rem;
@@ -1373,15 +1403,35 @@ label {
   letter-spacing: -0.01em;
 }
 
+/* Gauge marks are inline SVG (ADR 0006); their numbers stay HTML. Each segment's
+   box comes from CSS geometry, 2px apart, an outlined tone's stroke inside it. */
+.gauge-svg {
+  display: block;
+  width: 100%;
+}
+
 .gauge-track {
-  display: flex;
-  gap: 2px;
   height: 0.875rem;
 }
 
-.gauge-segment {
-  border-radius: 2px;
-  min-width: 2px;
+.gauge-svg .status-0 {
+  fill: var(--mix-0);
+}
+
+.gauge-svg .status-1 {
+  fill: var(--mix-1);
+}
+
+.gauge-svg .status-2 {
+  fill: var(--mix-2);
+  stroke: var(--mix-ring-2);
+  stroke-width: 1px;
+}
+
+.gauge-svg .status-3 {
+  fill: none;
+  stroke: var(--mix-ring-3);
+  stroke-width: 1px;
 }
 
 .gauge-legend li {
@@ -1397,41 +1447,48 @@ label {
 }
 
 /* Context pressure: 0–100% track, the median filled, the p95 ticked; the p95
-   value sits above the track and the median below, so they never collide. */
+   value sits above the track and the median below, so they never collide. Each
+   label puts its own N% point on its N% mark, so it never leaves the track. */
 .pressure-plot {
-  padding: 1.35rem 0;
+  padding: 1.05rem 0;
   position: relative;
 }
 
+/* 25px: the 15px track from y 5 to 20, the tick 3px past each edge. */
 .pressure-track {
-  box-shadow: inset 0 0 0 1px var(--rule);
-  display: block;
-  position: relative;
+  height: 25px;
+  overflow: visible;
 }
 
-/* The fill is exactly the median: a 0% median paints nothing. */
-.pressure-track .gauge-segment {
-  display: block;
-  height: 100%;
-  min-width: 0;
+.pressure-frame {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1px;
 }
 
 /* A page-coloured halo keeps the tick apart from the fill it may sit on. */
-.pressure-tick {
-  background: var(--ink);
-  bottom: -0.3rem;
-  box-shadow: 0 0 0 2px var(--bg);
-  position: absolute;
-  top: -0.3rem;
-  transform: translateX(-50%);
-  width: 2px;
+.pressure-tick-halo {
+  stroke: var(--bg);
+  stroke-width: 6px;
+}
+
+.pressure-tick-mark {
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+
+/* A value above 100% ends the track: an ink chevron there says it goes further. */
+.pressure-saturated path {
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
 }
 
 .pressure-mark {
   color: var(--muted);
   font-size: 0.6875rem;
   position: absolute;
-  transform: translateX(-50%);
   white-space: nowrap;
 }
 
@@ -1447,14 +1504,6 @@ label {
 
 .pressure-median {
   bottom: 0;
-}
-
-.pressure-mark[data-edge="start"] {
-  transform: none;
-}
-
-.pressure-mark[data-edge="end"] {
-  transform: translateX(-100%);
 }
 
 /* A line on the trend's own buckets: the polyline spans the plot under the peak
@@ -1495,6 +1544,13 @@ label {
   background: var(--ink);
 }
 
+.trend-dot[data-zero] {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  height: 5px;
+  width: 5px;
+}
+
 /* Weekly compaction: a point per week with its rate written above it. */
 .point-trend {
   display: grid;
@@ -1511,15 +1567,26 @@ label {
   text-transform: uppercase;
 }
 
+/* The zero line sits above the plot's foot, so a value at zero is written under
+   its point, clear of the line leaving it. */
 .point-plot {
-  border-bottom: 1px solid var(--rule);
-  height: 6.5rem;
+  height: 7.5rem;
+  isolation: isolate;
   position: relative;
+}
+
+.point-plot::after {
+  border-bottom: 1px solid var(--rule);
+  bottom: 1.1rem;
+  content: "";
+  inset-inline: 0;
+  position: absolute;
+  z-index: -1;
 }
 
 .point-plot .trend-area {
   container-type: inline-size;
-  inset: 1.6rem 0.25rem 0;
+  inset: 1.6rem 0.25rem 1.1rem;
 }
 
 .point-value {
@@ -1542,6 +1609,7 @@ label {
 
 .point-value b {
   bottom: 0.45rem;
+  display: none;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
@@ -1551,16 +1619,78 @@ label {
   white-space: nowrap;
 }
 
+/* A value too wide to centre near an edge starts, or ends, just past its point. */
+.point-value b[data-edge="start"] {
+  transform: translateX(-0.25rem);
+}
+
+.point-value b[data-edge="end"] {
+  transform: translateX(calc(-100% + 0.25rem));
+}
+
+.point-value[data-floor] b {
+  bottom: auto;
+  top: 0.4rem;
+}
+
 .point-value[data-missing] b {
   bottom: 0.2rem;
   color: var(--muted);
   font-weight: 400;
 }
 
+/* Each plot width writes the values that clear each other at that width
+   (LABEL_PLOT_TIERS): 280, 440, 640 and 960px. */
+.point-value b[data-tiers~="0"] {
+  display: block;
+}
+
+@container (min-width: 440px) {
+  .point-value b:not([data-tiers~="1"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="1"] {
+    display: block;
+  }
+}
+
+@container (min-width: 640px) {
+  .point-value b:not([data-tiers~="2"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="2"] {
+    display: block;
+  }
+}
+
+@container (min-width: 960px) {
+  .point-value b:not([data-tiers~="3"]) {
+    display: none;
+  }
+
+  .point-value b[data-tiers~="3"] {
+    display: block;
+  }
+}
+
+/* The first and last weeks are named under their own points. */
+.point-axis > span {
+  position: absolute;
+  top: 0;
+}
+
 .compaction-trend {
   display: grid;
   gap: 0.6rem;
   min-width: 0;
+}
+
+/* The weekly line takes the whole row under the cache tables, never one cell of
+   two beside an empty one. */
+.usage-insights .compaction-trend {
+  grid-column: 1 / -1;
 }
 
 .catalog-rankings {
@@ -2110,16 +2240,6 @@ footer p {
     visibility: hidden;
   }
 
-  /* A key figure's change takes two lines, the change then its period, so its
-     reserved room is two lines high too. */
-  .metric-key > .metric-delta span {
-    flex-basis: 100%;
-  }
-
-  .metric-key > .metric-reserve {
-    min-height: calc(2lh + 0.3rem);
-  }
-
   .theme-word {
     display: none;
   }
@@ -2185,6 +2305,17 @@ footer p {
     font-stretch: 75%;
     letter-spacing: 0;
   }
+
+  /* Only the narrowest phones put a key figure's change on two lines, the change
+     then its period, so its reserved room is two lines high there; above, both
+     stay on one line. */
+  .metric-key > .metric-delta span {
+    flex-basis: 100%;
+  }
+
+  .metric-key > .metric-reserve {
+    min-height: calc(2lh + 0.3rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2205,22 +2336,29 @@ footer p {
   .trend-col,
   .trend-dot,
   .fill,
-  .gauge-segment,
+  .gauge-svg,
   .activity-cell,
   .activity-legend i {
     forced-color-adjust: none;
   }
 
-  /* Forced colours drop box shadows and repaint backgrounds: the pressure track
-     keeps a system-coloured edge and its p95 tick a system-coloured mark, so both
+  /* Forced colours drop box shadows: the pressure track keeps a system-coloured
+     edge and its p95 tick and saturation chevron system-coloured marks, so all
      stay visible with a 0% median. */
-  .pressure-track {
-    outline: 1px solid CanvasText;
+  .pressure-frame {
+    stroke: CanvasText;
   }
 
-  .pressure-tick {
-    background: CanvasText;
-    box-shadow: 0 0 0 2px Canvas;
-    forced-color-adjust: none;
+  .pressure-tick-halo {
+    stroke: Canvas;
+  }
+
+  .pressure-tick-mark {
+    stroke: CanvasText;
+  }
+
+  .pressure-saturated path {
+    fill: CanvasText;
+    stroke: Canvas;
   }
 }

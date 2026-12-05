@@ -95,16 +95,20 @@ const PAIRS = [
   ["Focus ring", "--focus", "--bg", MARK],
   ["Trend columns, bars, calendar peak", "--accent", "--bg", MARK],
   ["Peak column", "--ink", "--bg", MARK],
-  // The token ring and the turn outcome gauge share four tones.
+  // The token ring and the turn outcome gauge share four tones; the ring adds a
+  // hatch for unattributed tokens.
   ["Token ring and outcome tone 0", "--mix-0", "--bg", MARK],
   ["Token ring and outcome tone 1", "--mix-1", "--bg", MARK],
   ["Token ring and outcome tone 2 outline", "--mix-ring-2", "--bg", MARK],
   ["Token ring and outcome tone 3 outline", "--mix-ring-3", "--bg", MARK],
+  ["Token ring unattributed hatch and outline", "--mix-4", "--bg", MARK],
   ["Token line, compaction line and their points", "--accent", "--bg", MARK],
   ["Peak point", "--ink", "--bg", MARK],
   ["Context pressure median fill", "--accent", "--bg", MARK],
   ["Context pressure p95 tick", "--ink", "--bg", MARK],
   ["Context pressure p95 tick halo on the median fill", "--bg", "--mix-0", MARK],
+  ["Context pressure saturation chevron", "--ink", "--bg", MARK],
+  ["Context pressure chevron halo on the median fill", "--bg", "--mix-0", MARK],
   ["Context pressure track edge (scale; values written)", "--rule", "--bg", INFO],
   ["Token series colour 0", "--series-0", "--bg", MARK],
   ["Token series colour 1", "--series-1", "--bg", MARK],

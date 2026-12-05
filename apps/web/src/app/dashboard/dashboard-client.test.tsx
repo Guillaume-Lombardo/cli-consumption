@@ -372,12 +372,16 @@ describe("persistent dashboard", () => {
     await screen.findByRole("heading", { name: "Activity" });
     await waitFor(() => expect(dashboardRequests).toBe(2));
     expect(container.querySelector(".metric-delta")).toBeNull();
-    expect(screen.queryByText(/^compared with/)).toBeNull();
+    // No comparison line is shown; at most its hidden room remains.
+    expect(
+      container.querySelector(".headline-period > span:not(.period-reserve)"),
+    ).toBeNull();
     expect(container.textContent).not.toContain("new");
-    // An answered comparison without a baseline keeps no empty room either.
-    await waitFor(() =>
-      expect(container.querySelectorAll(".metric-reserve")).toHaveLength(0),
-    );
+    // An answered comparison without a baseline keeps the room it reserved, so
+    // nothing below moves when it settles.
+    await waitFor(() => expect(container.querySelector(".metric-delta")).toBeNull());
+    expect(container.querySelectorAll(".metric-reserve")).toHaveLength(5);
+    expect(container.querySelector(".headline-period .period-reserve")).not.toBeNull();
   });
 
   it.each([
@@ -496,7 +500,10 @@ describe("persistent dashboard", () => {
     expect(screen.getByRole("heading", { name: "Activity" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(container.querySelector(".metric-delta")).toBeNull();
-    expect(screen.queryByText(/^compared with/)).toBeNull();
+    // No comparison line is shown; at most its hidden room remains.
+    expect(
+      container.querySelector(".headline-period > span:not(.period-reserve)"),
+    ).toBeNull();
   });
 
   it("never shows, explores or exports a selection the filters no longer match", async () => {
@@ -603,7 +610,10 @@ describe("persistent dashboard", () => {
     await waitFor(() => expect(order).toEqual(["current", "current", "previous"]));
     await act(async () => undefined);
     expect(container.querySelector(".metric-delta")).toBeNull();
-    expect(screen.queryByText(/^compared with/)).toBeNull();
+    // No comparison line is shown; at most its hidden room remains.
+    expect(
+      container.querySelector(".headline-period > span:not(.period-reserve)"),
+    ).toBeNull();
   });
 
   it("disables Inspect while the next conversation page loads", async () => {

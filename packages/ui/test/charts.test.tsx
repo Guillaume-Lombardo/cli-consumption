@@ -9,6 +9,7 @@ import {
   ActivityCatalog,
   CompletionGauge,
   ConversationCards,
+  gaugeShares,
   PressureGauge,
   wholePercentages,
 } from "../src/react";
@@ -33,7 +34,7 @@ const catalog: DashboardChartCatalog = {
   tokenComposition: [
     ["Input", 47_000],
     ["Cache", 93_000],
-    ["Output", 17_300],
+    ["Visible output", 17_300],
     ["Reasoning", 4_900],
   ],
   tokenSeries: ["2026-08-24", "2026-08-25", "2026-08-26"].map((date, index) => ({
@@ -79,7 +80,7 @@ describe("token mix ring", () => {
     ).toEqual([
       "Input 47.0k 29%",
       "Cache 93.0k 57%",
-      "Output 17.3k 11%",
+      "Visible output 17.3k 11%",
       "Reasoning 4.90k 3%",
     ]);
     expect(legend[1]?.querySelector("b [aria-hidden]")).toHaveAttribute(
@@ -87,6 +88,42 @@ describe("token mix ring", () => {
       "93,000 tokens",
     );
     expect(legend[1]?.querySelector("b .sr-only")).toHaveTextContent("93,000 tokens");
+  });
+
+  it("adds unattributed tokens as a hatched part so the ring adds up to the headline", () => {
+    const { container } = render(
+      createElement(ActivityCatalog, {
+        catalog: {
+          ...catalog,
+          tokenComposition: [...catalog.tokenComposition, ["Unattributed", 20_000]],
+        },
+      }),
+    );
+    const ring = screen.getByRole("img", {
+      name: /Provider-reported token composition/,
+    });
+    // 162,200 attributed + 20,000 unattributed: the hero's total_tokens.
+    expect(ring).toHaveAccessibleName(
+      "Provider-reported token composition, 182,200 tokens",
+    );
+    expect(ring.querySelector("p")).toHaveTextContent("182ktokens");
+    const sectors = [...ring.querySelectorAll<SVGPathElement>("path.mix-sector")];
+    expect(sectors).toHaveLength(5);
+    const hatch = ring.querySelector("pattern")?.getAttribute("id");
+    expect(hatch).toMatch(/^token-hatch-/);
+    expect(sectors[4]).toHaveClass("token-segment-4");
+    expect(sectors[4]).toHaveAttribute("fill", `url(#${hatch})`);
+    const legend = [...container.querySelectorAll(".token-legend li")];
+    expect(legend.at(-1)).toHaveTextContent("Unattributed");
+    expect(legend.at(-1)?.querySelector("i rect")).toHaveAttribute(
+      "fill",
+      `url(#${hatch})`,
+    );
+    expect(legend.at(-1)?.querySelector(".token-share")).toHaveTextContent("11%");
+    const shares = [...container.querySelectorAll(".token-legend .token-share")].map(
+      (node) => Number.parseInt(node.textContent ?? "", 10),
+    );
+    expect(shares.reduce((sum, value) => sum + value, 0)).toBe(100);
   });
 
   it("draws no sector for an empty part and keeps every count in the legend", () => {
@@ -97,7 +134,7 @@ describe("token mix ring", () => {
           tokenComposition: [
             ["Input", 10],
             ["Cache", 0],
-            ["Output", 0],
+            ["Visible output", 0],
             ["Reasoning", 0],
           ],
         },
@@ -115,7 +152,7 @@ describe("token mix ring", () => {
           tokenComposition: [
             ["Input", 999],
             ["Cache", 1],
-            ["Output", 0],
+            ["Visible output", 0],
             ["Reasoning", 0],
           ],
         },
@@ -271,13 +308,26 @@ describe("turn outcomes gauge", () => {
         name: "Turn outcomes: 6 / 8 completed (75.0%); completed 6, aborted 1, in progress 1.",
       }),
     ).toBeInTheDocument();
-    const segments = container.querySelectorAll<HTMLElement>(".gauge-segment");
-    expect([...segments].map((node) => node.className)).toEqual([
+    const track = container.querySelector("svg.gauge-track");
+    expect(track).toHaveAttribute("role", "img");
+    const segments = container.querySelectorAll("svg.gauge-track rect.gauge-segment");
+    expect([...segments].map((node) => node.getAttribute("class"))).toEqual([
       "gauge-segment status-0",
       "gauge-segment status-1",
       "gauge-segment status-2",
     ]);
-    expect(segments[0]?.style.flexGrow).toBe("6");
+    // 6 / 8, 1 / 8, 1 / 8 of the track, each 1px off a side it shares (a 2px gap),
+    // the outlined tone half its stroke more so the stroke stays inside.
+    expect(segments[0]).toHaveAttribute("x", "0%");
+    expect(segments[0]).toHaveAttribute("width", "75%");
+    expect(segments[1]).toHaveAttribute("x", "75%");
+    expect(segments[2]).toHaveAttribute("x", "87.5%");
+    expect(segments[0]?.getAttribute("style")).toContain("width: calc(75% - 1px)");
+    expect(segments[1]?.getAttribute("style")).toContain("x: calc(75% + 1px)");
+    expect(segments[1]?.getAttribute("style")).toContain("width: calc(12.5% - 2px)");
+    expect(segments[2]?.getAttribute("style")).toContain("x: calc(87.5% + 1.5px)");
+    expect(segments[2]?.getAttribute("style")).toContain("width: calc(12.5% - 2px)");
+    expect(segments[2]?.querySelector("title")).toHaveTextContent("in progress: 1");
     expect(
       [...container.querySelectorAll(".gauge-legend li")].map(
         (node) => node.textContent,
@@ -293,6 +343,15 @@ describe("turn outcomes gauge", () => {
       "0 / 2 completed 0.0%",
     );
     expect(container.querySelector(".gauge-segment")).toHaveClass("status-1");
+    expect(container.querySelector(".gauge-segment")).toHaveAttribute("width", "100%");
+  });
+
+  it("keeps a rare status visible and the track full", () => {
+    expect(gaugeShares([997, 2, 1]).map((share) => Number(share.toFixed(6)))).toEqual([
+      97, 1.5, 1.5,
+    ]);
+    expect(gaugeShares([3, 1]).reduce((sum, share) => sum + share, 0)).toBe(100);
+    expect(gaugeShares([0, 0])).toEqual([0, 0]);
   });
 
   it("states an empty selection", () => {
@@ -311,31 +370,56 @@ describe("context pressure gauge", () => {
         name: "Context pressure: median 43.8%, p95 61.3% of the context window.",
       }),
     ).toBeInTheDocument();
-    expect(container.querySelector(".pressure-median")).toHaveTextContent(
-      "median 43.8%",
-    );
-    expect(container.querySelector(".pressure-median")).toHaveStyle({ left: "43.75%" });
+    const median = container.querySelector(".pressure-median");
+    expect(median).toHaveTextContent("median 43.8%");
+    // Each label puts its own N% point on the N% mark, so it never leaves the track.
+    expect(median).toHaveStyle({ left: "43.75%", transform: "translateX(-43.75%)" });
     expect(container.querySelector(".pressure-p95")).toHaveTextContent("p95 61.3%");
-    expect(container.querySelector(".pressure-tick")).toHaveStyle({ left: "61.25%" });
-    expect(container.querySelector(".pressure-track .gauge-segment")).toHaveStyle({
-      width: "43.75%",
-    });
+    expect(container.querySelector("svg.pressure-track")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(container.querySelector(".pressure-tick-mark")).toHaveAttribute(
+      "x1",
+      "61.25%",
+    );
+    expect(container.querySelector(".pressure-fill")).toHaveAttribute(
+      "width",
+      "43.75%",
+    );
+    expect(container.querySelector(".pressure-saturated")).toBeNull();
     expect(container.querySelector(".pressure-axis")).toHaveTextContent("0%50%100%");
   });
 
-  it("keeps a mark inside the track and draws nothing unmeasured", () => {
+  it("anchors a label near the end by its width and marks saturation", () => {
     const { container, rerender } = render(
-      createElement(PressureGauge, { median: 4, p95: 140 }),
+      createElement(PressureGauge, { median: 87.9, p95: 140 }),
     );
-    expect(container.querySelector(".pressure-median")).toHaveAttribute(
-      "data-edge",
-      "start",
+    expect(container.querySelector(".pressure-median")).toHaveStyle({
+      left: "87.9%",
+      transform: "translateX(-87.9%)",
+    });
+    expect(container.querySelector(".pressure-p95")).toHaveTextContent("p95 140.0%");
+    expect(container.querySelector(".pressure-p95")).toHaveStyle({
+      left: "100%",
+      transform: "translateX(-100%)",
+    });
+    expect(container.querySelector(".pressure-tick-mark")).toHaveAttribute(
+      "x1",
+      "100%",
     );
-    expect(container.querySelector(".pressure-p95")).toHaveAttribute(
-      "data-edge",
-      "end",
-    );
-    expect(container.querySelector(".pressure-tick")).toHaveStyle({ left: "100%" });
+    expect(container.querySelector(".pressure-saturated")).not.toBeNull();
+    expect(
+      screen.getByRole("img", {
+        name: "Context pressure: median 87.9%, p95 140.0% of the context window; values above 100% end the track.",
+      }),
+    ).toBeInTheDocument();
+    rerender(createElement(PressureGauge, { median: 0, p95: null }));
+    expect(container.querySelector(".pressure-median")).toHaveStyle({
+      left: "0%",
+      transform: "translateX(-0%)",
+    });
+    expect(container.querySelector(".pressure-tick")).toBeNull();
     rerender(createElement(PressureGauge, { median: null, p95: null }));
     expect(
       screen.getByText("No context samples in this selection."),

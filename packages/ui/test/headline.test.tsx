@@ -10,6 +10,7 @@ import {
   comparableWindow,
   formatDay,
   formatBounds,
+  formatOutsideExport,
   selectionBounds,
   formatPeriod,
   formatTimestamp,
@@ -144,6 +145,26 @@ describe("period and day labels", () => {
       "until 16 Aug 2026",
     );
     expect(formatBounds(null, null)).toBe("All history");
+    // A chosen period outside the export keeps the dates entered.
+    const exported = {
+      exportSince: new Date("2026-08-01T00:00:00Z"),
+      exportUntil: new Date("2026-08-31T00:00:00Z"),
+    };
+    expect(formatOutsideExport({ from: "2026-09-10", to: "" }, exported)).toBe(
+      "from 10 Sep 2026, outside the export (1 Aug – 30 Aug 2026)",
+    );
+    expect(formatOutsideExport({ from: "", to: "2026-07-10" }, exported)).toBe(
+      "until 10 Jul 2026, outside the export (1 Aug – 30 Aug 2026)",
+    );
+    expect(
+      formatOutsideExport({ from: "2025-12-20", to: "2025-12-31" }, exported),
+    ).toBe("20 Dec – 31 Dec 2025 · 12 d, outside the export (1 Aug – 30 Aug 2026)");
+    expect(
+      formatOutsideExport(
+        { from: "2026-09-10", to: null },
+        { exportSince: null, exportUntil: null },
+      ),
+    ).toBe("from 10 Sep 2026, outside the exported data");
     expect(formatBounds(new Date("invalid"), new Date("invalid"))).toBe("All history");
     expect(
       formatBounds(new Date("2026-08-03T00:00:00Z"), new Date("2026-08-23T12:00:00Z")),
@@ -204,6 +225,31 @@ describe("period and day labels", () => {
 });
 
 describe("headline metrics", () => {
+  it("keeps only the period length together when a note follows it", () => {
+    render(
+      createElement(HeadlineMetrics, {
+        comparison: null,
+        currency: "USD",
+        period: "1 Jul – 10 Jul 2026 · 10 d, outside the export (1 Aug – 30 Aug 2026)",
+        previous: null,
+        tokensHelp: "Local provider counters · not billing data",
+        trend: [],
+        values,
+      }),
+    );
+    const period = screen
+      .getByRole("region", { name: "Headline metrics" })
+      .querySelector(".headline-period b");
+    expect(period).toHaveTextContent(
+      "1 Jul – 10 Jul 2026 · 10 d, outside the export (1 Aug – 30 Aug 2026)",
+    );
+    expect(
+      [...(period?.querySelectorAll(".period-length") ?? [])].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["· 10 d"]);
+  });
+
   it("leads with total tokens and labels every change with its comparison", () => {
     const { container } = render(
       createElement(HeadlineMetrics, {

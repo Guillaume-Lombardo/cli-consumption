@@ -131,9 +131,15 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   series and the weekly compaction trend dotted lines with their values written,
   and the activity calendar fills each level to its own height. A period with a
   single bound reads "from 3 Aug 2026" or "until 16 Aug 2026" rather than "All
-  history"; offline, an open end stops at the export's end and shows no comparison.
+  history"; offline, an open end stops at the export's end and shows no comparison,
+  and a period that misses the export entirely keeps the dates entered and reads
+  "outside the export" with the export's dates, never an invented day. The token
+  mix adds a hatched "Unattributed" sector when a provider reports tokens it does
+  not split, so the ring's total equals the headline total.
   Long row labels wrap instead of widening tables. The context pressure gauge keeps
-  its track and p95 tick in forced colours, and a token share is never written as
+  its track and p95 tick in forced colours, marks a value above 100% at the end of
+  its track, and keeps its labels inside the track at any width; both gauges are
+  drawn as inline SVG with their numbers in HTML. A token share is never written as
   0% or 100% while another counter is non-zero. Token counts outside the detail
   tables read compactly in three significant digits ("4.56M", "124k"), with the
   exact count in their title and accessible text. Activity and Cohorts span the full width by default, and

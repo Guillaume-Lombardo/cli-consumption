@@ -308,9 +308,17 @@ describe("usage insights panel", () => {
     const line = screen.getByRole("img", { name: /^Compactions per 100 turns/ });
     expect(line.querySelectorAll(".point-value")).toHaveLength(3);
     expect(line.querySelectorAll(".trend-dot")).toHaveLength(3);
+    // At 280px only the peak and the latest are written; the 10.0 between them
+    // waits for a plot of 640px or more.
     expect(
-      [...line.querySelectorAll(".point-value b")].map((node) => node.textContent),
+      [...line.querySelectorAll('.point-value b[data-tiers~="0"]')].map(
+        (node) => node.textContent,
+      ),
     ).toEqual(["90.0", "20.0"]);
+    expect(line.querySelector('.point-value b:not([data-tiers~="0"])')).toHaveAttribute(
+      "data-tiers",
+      "2 3",
+    );
     // Every value stays in the accessible name and the table.
     expect(line).toHaveAccessibleName(/week of 2026-06-08 10\.0/);
   });

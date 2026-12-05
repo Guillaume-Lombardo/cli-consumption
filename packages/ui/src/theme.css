@@ -1404,7 +1404,8 @@ label {
 }
 
 /* Gauge marks are inline SVG (ADR 0006); their numbers stay HTML. Each segment's
-   box comes from CSS geometry, 2px apart, an outlined tone's stroke inside it. */
+   box comes from CSS geometry: the 2px gaps leave the track first, the shares
+   split the rest, and an outlined tone's stroke stays inside its box. */
 .gauge-svg {
   display: block;
   width: 100%;
@@ -1607,9 +1608,14 @@ label {
   width: min(8px, calc(var(--week-width) * 0.6));
 }
 
+/* A value sits on a page-coloured plate, so a segment passing under it never
+   crosses its digits. */
 .point-value b {
+  background: var(--bg);
+  border-radius: 2px;
   bottom: 0.45rem;
   display: none;
+  padding: 0 0.15rem;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   font-weight: 650;

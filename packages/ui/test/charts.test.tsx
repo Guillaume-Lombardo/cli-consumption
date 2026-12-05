@@ -316,17 +316,19 @@ describe("turn outcomes gauge", () => {
       "gauge-segment status-1",
       "gauge-segment status-2",
     ]);
-    // 6 / 8, 1 / 8, 1 / 8 of the track, each 1px off a side it shares (a 2px gap),
-    // the outlined tone half its stroke more so the stroke stays inside.
+    // 6 / 8, 1 / 8, 1 / 8 of the track, the outlined tone inset by half its
+    // stroke so the stroke stays inside.
     expect(segments[0]).toHaveAttribute("x", "0%");
     expect(segments[0]).toHaveAttribute("width", "75%");
     expect(segments[1]).toHaveAttribute("x", "75%");
     expect(segments[2]).toHaveAttribute("x", "87.5%");
-    expect(segments[0]?.getAttribute("style")).toContain("width: calc(75% - 1px)");
-    expect(segments[1]?.getAttribute("style")).toContain("x: calc(75% + 1px)");
-    expect(segments[1]?.getAttribute("style")).toContain("width: calc(12.5% - 2px)");
-    expect(segments[2]?.getAttribute("style")).toContain("x: calc(87.5% + 1.5px)");
-    expect(segments[2]?.getAttribute("style")).toContain("width: calc(12.5% - 2px)");
+    // The two 2px gaps come out of the track first; the shares split the rest.
+    const box = (index: number) => segments[index]?.getAttribute("style") ?? "";
+    expect(box(0)).toContain("width: calc(-0px + 0.75 * (100% - 4px))");
+    expect(box(1)).toContain("x: calc(2px + 0.75 * (100% - 4px))");
+    expect(box(1)).toContain("width: calc(-0px + 0.125 * (100% - 4px))");
+    expect(box(2)).toContain("x: calc(4.5px + 0.875 * (100% - 4px))");
+    expect(box(2)).toContain("width: calc(-1px + 0.125 * (100% - 4px))");
     expect(segments[2]?.querySelector("title")).toHaveTextContent("in progress: 1");
     expect(
       [...container.querySelectorAll(".gauge-legend li")].map(

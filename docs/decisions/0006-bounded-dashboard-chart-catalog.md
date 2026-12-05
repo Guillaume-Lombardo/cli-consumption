@@ -55,7 +55,7 @@ needs is written beside its mark, and each chart has a table or text alternative
   0 reads "<1%" and the one that rounds to 100 beside it reads ">99%".
 - Turn outcomes: a completion gauge led by "completed / total"; every other status
   keeps its written count. Segments are SVG rectangles 2px apart, a non-zero status
-  keeps 1.5% of the track at least, and an outlined tone's stroke stays inside its
+  keeps 1.5% of the width left after those gaps at least, and an outlined tone's stroke stays inside its
   segment. It is a technical status, not a quality measure.
 - Context pressure: one 0–100% SVG track carrying the median as a fill and the p95 as
   a tick, both labelled; the panel's other measures stay as readouts. Each label
@@ -70,9 +70,11 @@ needs is written beside its mark, and each chart has a table or text alternative
   from latest to earliest, each only when it stays clear of those already written;
   the choice is made for plots of 280, 440, 640 and 960px and a container query
   writes the set for the plot's actual width, so a wide plot writes more. Labels at
-  either end stay inside the plot, a zero, or a point lower than each measured
-  neighbour, is written under its point, clear of the lines rising from it, the axis dates sit under the first and last points, and the rest are in
-  the table. A point and its halo
+  either end stay inside the plot; a value written 0.0, or a point lower than each
+  measured neighbour, is written under its point, clear of the lines rising from
+  it; each written value sits on a page-coloured plate, so no segment crosses its
+  digits; the axis dates sit under the first and last points; the rest are in the
+  table. A point and its halo
   never grow wider than their week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.

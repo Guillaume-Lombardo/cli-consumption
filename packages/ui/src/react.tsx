@@ -1711,23 +1711,25 @@ export function gaugeShares(values: readonly number[]): number[] {
 
 /**
  * A gauge rectangle's box: the percentage attributes place it without CSS, and the
- * CSS geometry properties take 1px off each side shared with a neighbour (a 2px
- * gap) plus half the stroke for an outlined tone, so its stroke stays inside.
+ * CSS geometry properties first take the 2px gaps out of the track, then share
+ * what remains, so a status at the 1.5% floor keeps that share of the usable
+ * width. An outlined tone is inset by half its stroke, so the stroke stays inside.
  */
 function gaugeBox(
   start: number,
   width: number,
-  neighbours: { before: boolean; after: boolean },
+  index: number,
+  count: number,
   inset: number,
 ) {
-  const left = (neighbours.before ? 1 : 0) + inset;
-  const right = (neighbours.after ? 1 : 0) + inset;
+  const gaps = 2 * (count - 1);
+  const fraction = (share: number) => Number((share / 100).toFixed(6));
   return {
     height: "100%",
     style: {
       height: `calc(100% - ${2 * inset}px)`,
-      width: `calc(${width}% - ${left + right}px)`,
-      x: `calc(${start}% + ${left}px)`,
+      width: `calc((100% - ${gaps}px) * ${fraction(width)} - ${2 * inset}px)`,
+      x: `calc((100% - ${gaps}px) * ${fraction(start)} + ${2 * index + inset}px)`,
       y: `${inset}px`,
     } as CSSProperties,
     width: `${width}%`,
@@ -1787,7 +1789,8 @@ export function CompletionGauge({
             {...gaugeBox(
               starts[index] ?? 0,
               shares[index] ?? 0,
-              { after: index < ordered.length - 1, before: index > 0 },
+              index,
+              ordered.length,
               tone >= 2 ? 0.5 : 0,
             )}
           >

@@ -899,8 +899,14 @@ when no call could be priced. It is an estimate under [ADR
 0008](decisions/0008-estimated-cost.md), not an invoice, a recommendation, or a
 guaranteed saving: another model would produce different token counts. Route options
 are refused outside `insights` with `unsupported_route_options`; an invalid model name
-or share is `invalid_route_model` or `invalid_route_share`. The dashboard widget has
-no routing what-if because the offline dataset carries no price table.
+or share is `invalid_route_model` or `invalid_route_share`.
+
+Open **Routing simulation** in the detailed dashboard's **Usage insights** widget,
+including offline HTML. Pick a source model from the visible calls, a priced target
+from the public catalogue or the report, and a share from 1 to 100%. The result uses the current
+selection and shows how many calls were priced under both models and how many were
+left out. Share-safe dashboards omit the simulation because rates tied to pseudonyms
+could help identify models.
 
 With `--share-safe`, labels become the dashboard's `project-N`, `machine-N`, and
 `model-N` aliases (route models included, `model-unmapped` when a model has no alias),

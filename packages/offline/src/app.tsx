@@ -34,6 +34,7 @@ import {
   HeadlineMetrics,
   Metric,
   PressureGauge,
+  RoutingSimulation,
   ScrollRegion,
   Section,
   ThemeGlyph,
@@ -470,7 +471,12 @@ function Dashboard({ data }: { data: DashboardDatasetV1 }) {
     ),
     "usage-insights": (
       <Section title="Usage insights">
-        <UsageInsightsPanel insights={calculations.usageInsights(slice)} />
+        <UsageInsightsPanel insights={calculations.usageInsights(slice)}>
+          <RoutingSimulation
+            scenario={calculations.routingScenario(slice)}
+            shareSafe={data.meta.shareSafe}
+          />
+        </UsageInsightsPanel>
       </Section>
     ),
     "conversation-explorer": (

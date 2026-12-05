@@ -497,11 +497,19 @@ dashboard opens on the model it was exported for. `model_calls.csv` adds `estima
 `pricing_version`, and `pricing_override_version`. An unpriced call is `null` in JSON
 and an empty CSV cell, never `0`. Each call is priced from its raw model name before
 share-safe pseudonymization, so a share-safe dashboard shows the same amounts with the
-same `model-N`, `project-N`, and `machine-N` aliases. Pricing reads the stored one-hour
-cache-write counter, which remains unpublished in every export. Because an estimate is
+same `model-N`, `project-N`, and `machine-N` aliases. Because an estimate is
 a public price applied to visible token counters, a recipient can compare the ratio
 with public price lists and may narrow down which vendor model family a pseudonymized
 model belongs to; share-safe output remains minimized, not anonymous.
+
+For routing simulation, the detailed dashboard API and HTML include
+`meta.routingPrices` with rates and long-context thresholds keyed by public pricing
+catalogue names and observed model labels, and `routingCacheWrite1h` with the positive one-hour cache-write subset of
+priced calls. Rate entries contain only decimal pricing values and do not expose
+the pricing alias index, source metadata, or override paths. Share-safe dashboards
+omit both fields to avoid adding a price fingerprint to model pseudonyms.
+Simulation inputs and results stay in page memory. CSV, conversation detail,
+normalized storage, snapshots, and logs receive no routing fields.
 
 `report git` adds the same notices plus a correlation notice: commits and usage are
 matched by project label and local day, are not attributed to agents, and are not a

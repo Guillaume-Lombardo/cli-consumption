@@ -14,6 +14,11 @@ from sqlalchemy import delete, update
 from sqlalchemy.engine import Engine
 
 from cli_consumption.dashboard import build_dashboard_dataset
+from cli_consumption.insights_report import (
+    InsightsQuery,
+    RoutingQuery,
+    aggregate_insights,
+)
 from cli_consumption.models import Snapshot
 from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import (
@@ -975,8 +980,47 @@ def crosscheck_case(
     totals = report.totals
     assert totals.tokens is not None
     rate = totals.cache_rate
+    routing = []
+    routing_labels = set()
+    if name in {"priced-all", "priced-window-provider", "priced-model-filter"}:
+        pairs = (
+            ("gpt-5", "gpt-5-2025-08-07"),
+            ("gpt-5", "gpt-5-mini"),
+            ("gpt-5", "gpt-5.4-mini"),
+            ("claude-opus-4-5", "anthropic/claude-haiku-4-5"),
+            ("claude-opus-4-5", "gpt-5"),
+            ("claude-sonnet-4-5", "claude-opus-4-5"),
+            ("gemini-3.1-pro-preview", "claude-sonnet-4-5"),
+        )
+        for source, target in pairs:
+            if target not in dataset["meta"]["routingPrices"]:
+                continue
+            if filters.models and source not in filters.models:
+                continue
+            if not any(row["model"] == source for row in dataset["modelCalls"]):
+                continue
+            result = aggregate_insights(
+                engine,
+                InsightsQuery(
+                    window=window,
+                    filters=filters,
+                    routing=RoutingQuery(source, target, Decimal("0.37")),
+                ),
+            ).routing
+            assert result is not None
+            routing.append(result)
+            routing_labels.update((source, target))
+    if "routingPrices" in dataset["meta"]:
+        # Only the routing cross-checks need rates. Keep the public catalogue out
+        # of the other fixture cases and retain just the exercised price rows.
+        dataset["meta"]["routingPrices"] = {
+            label: price
+            for label, price in dataset["meta"]["routingPrices"].items()
+            if label in routing_labels
+        }
     return {
         "name": name,
+        **({"routing": routing} if routing else {}),
         "dashboardFilter": {
             "provider": dashboard_filter.get("provider", ""),
             "machine": dashboard_filter.get("machine", ""),

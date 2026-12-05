@@ -5,7 +5,7 @@ import json
 import math
 import os
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -13,6 +13,7 @@ from decimal import Decimal
 from functools import cache
 from html import escape
 from importlib.resources import files
+from itertools import chain
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
@@ -25,7 +26,14 @@ from cli_consumption.dashboard_layouts import (
     DashboardLayoutV1,
     revalidate_dashboard_layout,
 )
-from cli_consumption.pricing import PriceTable, bundled_pricing, estimate_stored_call
+from cli_consumption.pricing import (
+    RATE_NAMES,
+    ModelPrice,
+    PriceTable,
+    Rates,
+    bundled_pricing,
+    estimate_stored_call,
+)
 from cli_consumption.reporting import (
     ExportWindow,
     ReportEstimate,
@@ -72,6 +80,7 @@ PY_SET_ENTRY_BYTES = 128
 PY_SORTED_REFERENCE_BYTES = 16
 PY_CONTEXT_BASE_BYTES = 1_024
 PY_CONVERSATION_COST_BYTES = 256
+PY_ROUTING_PRICE_BYTES = 2_048
 DASHBOARD_SECTIONS = (
     ("conversations", "conversations"),
     ("turns", "turns"),
@@ -325,6 +334,7 @@ class _DashboardContext:
     conversation_costs: dict[int, _ConversationCost] = field(default_factory=dict)
     # Selected providers that record each usage-insight signal anywhere in storage.
     insight_signals: dict[str, list[str]] = field(default_factory=dict)
+    routing_prices: dict[str, dict[str, Any]] | None = None
 
 
 @dataclass(slots=True)
@@ -393,6 +403,10 @@ class _IndexBudget:
             PY_MAPPING_ENTRY_BYTES + PY_INTEGER_BYTES + PY_CONVERSATION_COST_BYTES
         )
 
+    def charge_routing_price(self, label: str, encoded_bytes: int) -> None:
+        # Account for the nested objects and repeated rate text under observed aliases.
+        self._add(PY_ROUTING_PRICE_BYTES + _python_string_size(label) + encoded_bytes)
+
 
 def _python_string_size(value: str) -> int:
     raw = PY_STRING_BASE_BYTES + len(value.encode("utf-8"))
@@ -456,6 +470,15 @@ def _dashboard_context(
         ):
             _add_bounded_model(model_names, model, budget)
     prices = pricing or bundled_pricing()
+    routing_prices = None
+    if insight_signals and not share_safe:
+        routing_prices = _routing_prices(
+            prices,
+            _distinct_report_values(
+                connection, "model_calls", "model", window, filters
+            ),
+            budget,
+        )
     conversation_costs = _conversation_costs(
         connection,
         window,
@@ -515,6 +538,7 @@ def _dashboard_context(
         ),
         token_semantics=token_semantics,
         pricing=prices,
+        routing_prices=routing_prices,
         conversation_semantics=conversation_semantics,
         conversation_costs=conversation_costs,
         insight_signals=(
@@ -813,7 +837,7 @@ def _stream_dashboard(
             table_name,
             context.window,
             filters=context.filters,
-            # The one-hour cache-write split prices a call; it is never published.
+            # Pricing uses the one-hour cache-write split before transformation.
             include_unreported=table_name == "model_calls",
         ):
             encoded = _encode_json(_transform_row(table_name, row, context))
@@ -870,6 +894,8 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
         metadata["exportWindow"] = context.window.metadata(
             day_precision=context.share_safe
         )
+    if context.routing_prices is not None:
+        metadata["routingPrices"] = context.routing_prices
     if context.insight_signals:
         # Version 1 consumers also read the combined coverage under insightSignals.
         metadata["insightSignals"] = context.insight_signals
@@ -889,6 +915,52 @@ def _dashboard_metadata(context: _DashboardContext) -> dict[str, Any]:
             }
         )
     return metadata
+
+
+def _routing_prices(
+    prices: PriceTable, observed: Iterable[str], budget: _IndexBudget
+) -> dict[str, dict[str, Any]]:
+    entries: dict[str, dict[str, Any]] = {}
+    encoded: dict[str, tuple[dict[str, Any], int]] = {}
+    published = (label for label in bundled_pricing().models if label in prices.models)
+    for label in chain(published, observed):
+        if label in entries:
+            continue
+        price = prices.resolve(label)
+        if price is None:
+            continue
+        if price.id not in encoded:
+            entry = _routing_price(price)
+            encoded[price.id] = (entry, len(_encode_json(entry)))
+        entry, size = encoded[price.id]
+        budget.charge_routing_price(label, size)
+        entries[label] = entry
+    return entries
+
+
+def _routing_price(price: ModelPrice) -> dict[str, Any]:
+    # Keep only numeric rates and the tier boundary, without the canonical ID,
+    # provider alias index, source metadata or override file path.
+    def rates(value: Rates) -> dict[str, str | None]:
+        result: dict[str, str | None] = {}
+        for name in RATE_NAMES:
+            rate: Decimal | None = getattr(value, name)
+            if rate is None:
+                result[name] = None
+            else:
+                result[name] = str(rate or Decimal(0))
+        return result
+
+    tier = price.long_context
+    return {
+        "rates": rates(price.rates),
+        "longContext": None
+        if tier is None
+        else {
+            "aboveInputTokens": tier.above_input_tokens,
+            "rates": None if tier.rates is None else rates(tier.rates),
+        },
+    }
 
 
 def _transform_row(
@@ -966,6 +1038,8 @@ def _transform_row(
             if conversation_key is None
             else context.conversation_semantics[conversation_key]
         )
+        cost = estimate_stored_call(context.pricing, semantics, row)
+        one_hour = row.get("cache_write_1h_input_tokens")
         return {
             "conversationKey": conversation_key,
             "turnKey": turn_key,
@@ -973,8 +1047,11 @@ def _transform_row(
             "model": alias(context.models, row["model"], "model"),
             **tokens(),
             # Priced from the real model name before share-safe pseudonymization.
-            "estimatedCost": _cost_value(
-                estimate_stored_call(context.pricing, semantics, row)
+            "estimatedCost": _cost_value(cost),
+            **(
+                {"routingCacheWrite1h": one_hour}
+                if context.routing_prices is not None and cost is not None and one_hour
+                else {}
             ),
         }
     if table_name == "tool_calls":

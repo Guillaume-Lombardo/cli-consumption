@@ -37,6 +37,11 @@ presented as an invoice, a bill, or the amount actually paid.
   API-equivalent value, with an explicit label.
 - Share-safe output may include estimates because they derive only from already
   shared aggregate counters; pseudonymization rules for labels are unchanged.
+- Detailed dashboards carry the rates and long-context thresholds for public
+  targets and observed model labels, plus the positive one-hour cache-write
+  subset of priced calls. The
+  browser uses them for offline routing estimates. Share-safe datasets omit both
+  inputs because rate schedules can fingerprint pseudonymized labels.
 
 ## Consequences
 

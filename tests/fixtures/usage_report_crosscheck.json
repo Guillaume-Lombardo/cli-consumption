@@ -296,6 +296,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -857,6 +858,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -1184,6 +1186,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -1595,6 +1598,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -1918,6 +1922,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -2313,6 +2318,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "selectedModels": [
             "gpt-y"
           ],
@@ -2636,6 +2642,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [],
@@ -3928,6 +3935,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -4143,6 +4151,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [],
@@ -4655,6 +4664,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -4891,6 +4901,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "selectedModels": [
             "copilot-m"
           ],
@@ -5047,6 +5058,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -5489,6 +5501,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -5715,6 +5728,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -5931,6 +5945,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -6147,6 +6162,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -6345,6 +6361,7 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {},
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -6730,6 +6747,109 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {
+            "anthropic/claude-haiku-4-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.1",
+                "cache_write": "1.25",
+                "cache_write_1h": "2",
+                "input": "1",
+                "output": "5",
+                "reasoning": null
+              }
+            },
+            "claude-opus-4-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.5",
+                "cache_write": "6.25",
+                "cache_write_1h": "10",
+                "input": "5",
+                "output": "25",
+                "reasoning": null
+              }
+            },
+            "claude-sonnet-4-5": {
+              "longContext": {
+                "aboveInputTokens": 200000,
+                "rates": null
+              },
+              "rates": {
+                "cache_read": "0.3",
+                "cache_write": "3.75",
+                "cache_write_1h": "6",
+                "input": "3",
+                "output": "15",
+                "reasoning": null
+              }
+            },
+            "gemini-3.1-pro-preview": {
+              "longContext": {
+                "aboveInputTokens": 200000,
+                "rates": {
+                  "cache_read": "0.4",
+                  "cache_write": null,
+                  "cache_write_1h": null,
+                  "input": "4",
+                  "output": "18",
+                  "reasoning": null
+                }
+              },
+              "rates": {
+                "cache_read": "0.2",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "2",
+                "output": "12",
+                "reasoning": null
+              }
+            },
+            "gpt-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.125",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "1.25",
+                "output": "10",
+                "reasoning": null
+              }
+            },
+            "gpt-5-2025-08-07": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.125",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "1.25",
+                "output": "10",
+                "reasoning": null
+              }
+            },
+            "gpt-5-mini": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.025",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "0.25",
+                "output": "2",
+                "reasoning": null
+              }
+            },
+            "gpt-5.4-mini": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.075",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "0.75",
+                "output": "4.5",
+                "reasoning": null
+              }
+            }
+          },
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -6767,6 +6887,7 @@
             "model": "claude-opus-4-5",
             "output_tokens": 800,
             "reasoning_output_tokens": 0,
+            "routingCacheWrite1h": 1000,
             "timestamp": "2026-08-04T12:00:00.000000+00:00",
             "total_tokens": 24300,
             "turnKey": 0,
@@ -7100,7 +7221,93 @@
         "totalTokens": 545825,
         "turns": 1
       },
-      "name": "priced-all"
+      "name": "priced-all",
+      "routing": [
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": 0.0,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.00675,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5-2025-08-07",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": -0.001998,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.004752,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5-mini",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": -0.001276,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.005474,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5.4-mini",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 3,
+          "current_cost": 0.055,
+          "estimated_difference": -0.01628,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.03872,
+          "source_model": "claude-opus-4-5",
+          "target_model": "anthropic/claude-haiku-4-5",
+          "unpriced_calls": 2
+        },
+        {
+          "calls": 3,
+          "current_cost": null,
+          "estimated_difference": null,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 0,
+          "share": 0.37,
+          "simulated_cost": null,
+          "source_model": "claude-opus-4-5",
+          "target_model": "gpt-5",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 1,
+          "current_cost": null,
+          "estimated_difference": null,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 0,
+          "share": 0.37,
+          "simulated_cost": null,
+          "source_model": "claude-sonnet-4-5",
+          "target_model": "claude-opus-4-5",
+          "unpriced_calls": 1
+        },
+        {
+          "calls": 1,
+          "current_cost": null,
+          "estimated_difference": null,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 0,
+          "share": 0.37,
+          "simulated_cost": null,
+          "source_model": "gemini-3.1-pro-preview",
+          "target_model": "claude-sonnet-4-5",
+          "unpriced_calls": 1
+        }
+      ]
     },
     {
       "dashboardFilter": {
@@ -7789,6 +7996,55 @@
             "overrideVersion": null,
             "version": "2026.12.04"
           },
+          "routingPrices": {
+            "anthropic/claude-haiku-4-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.1",
+                "cache_write": "1.25",
+                "cache_write_1h": "2",
+                "input": "1",
+                "output": "5",
+                "reasoning": null
+              }
+            },
+            "claude-opus-4-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.5",
+                "cache_write": "6.25",
+                "cache_write_1h": "10",
+                "input": "5",
+                "output": "25",
+                "reasoning": null
+              }
+            },
+            "claude-sonnet-4-5": {
+              "longContext": {
+                "aboveInputTokens": 200000,
+                "rates": null
+              },
+              "rates": {
+                "cache_read": "0.3",
+                "cache_write": "3.75",
+                "cache_write_1h": "6",
+                "input": "3",
+                "output": "15",
+                "reasoning": null
+              }
+            },
+            "gpt-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.125",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "1.25",
+                "output": "10",
+                "reasoning": null
+              }
+            }
+          },
           "shareSafe": false,
           "usageSignalCapabilities": {
             "aborts": [
@@ -7816,6 +8072,7 @@
             "model": "claude-opus-4-5",
             "output_tokens": 800,
             "reasoning_output_tokens": 0,
+            "routingCacheWrite1h": 1000,
             "timestamp": "2026-08-04T12:00:00.000000+00:00",
             "total_tokens": 24300,
             "turnKey": 0,
@@ -7961,7 +8218,45 @@
         "totalTokens": 24450,
         "turns": 1
       },
-      "name": "priced-window-provider"
+      "name": "priced-window-provider",
+      "routing": [
+        {
+          "calls": 1,
+          "current_cost": 0.055,
+          "estimated_difference": -0.01628,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.03872,
+          "source_model": "claude-opus-4-5",
+          "target_model": "anthropic/claude-haiku-4-5",
+          "unpriced_calls": 0
+        },
+        {
+          "calls": 1,
+          "current_cost": null,
+          "estimated_difference": null,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 0,
+          "share": 0.37,
+          "simulated_cost": null,
+          "source_model": "claude-opus-4-5",
+          "target_model": "gpt-5",
+          "unpriced_calls": 1
+        },
+        {
+          "calls": 0,
+          "current_cost": null,
+          "estimated_difference": null,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 0,
+          "share": 0.37,
+          "simulated_cost": null,
+          "source_model": "claude-sonnet-4-5",
+          "target_model": "claude-opus-4-5",
+          "unpriced_calls": 0
+        }
+      ]
     },
     {
       "dashboardFilter": {
@@ -8109,6 +8404,52 @@
             "effectiveDate": "2026-12-04",
             "overrideVersion": null,
             "version": "2026.12.04"
+          },
+          "routingPrices": {
+            "gpt-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.125",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "1.25",
+                "output": "10",
+                "reasoning": null
+              }
+            },
+            "gpt-5-2025-08-07": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.125",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "1.25",
+                "output": "10",
+                "reasoning": null
+              }
+            },
+            "gpt-5-mini": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.025",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "0.25",
+                "output": "2",
+                "reasoning": null
+              }
+            },
+            "gpt-5.4-mini": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.075",
+                "cache_write": null,
+                "cache_write_1h": null,
+                "input": "0.75",
+                "output": "4.5",
+                "reasoning": null
+              }
+            }
           },
           "selectedModels": [
             "gpt-5"
@@ -8289,7 +8630,45 @@
         "totalTokens": 15065,
         "turns": 0
       },
-      "name": "priced-model-filter"
+      "name": "priced-model-filter",
+      "routing": [
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": 0.0,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.00675,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5-2025-08-07",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": -0.001998,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.004752,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5-mini",
+          "unpriced_calls": 3
+        },
+        {
+          "calls": 4,
+          "current_cost": 0.00675,
+          "estimated_difference": -0.001276,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 1,
+          "share": 0.37,
+          "simulated_cost": 0.005474,
+          "source_model": "gpt-5",
+          "target_model": "gpt-5.4-mini",
+          "unpriced_calls": 3
+        }
+      ]
     }
   ],
   "description": "Generated by tests/report_fixtures.py from synthetic records. The analytics tests check that dashboard calculations over each dataset equal the terminal report totals, estimated costs included."

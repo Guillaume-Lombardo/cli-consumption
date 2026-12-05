@@ -417,6 +417,33 @@ export interface DashboardPricing {
   overrideVersion: string | null;
 }
 
+const ROUTING_RATE_NAMES = [
+  "input",
+  "output",
+  "cache_read",
+  "cache_write",
+  "cache_write_1h",
+  "reasoning",
+] as const;
+
+type RoutingRates = Record<(typeof ROUTING_RATE_NAMES)[number], string | null>;
+
+export interface DashboardRoutingPrice {
+  rates: RoutingRates;
+  longContext: {
+    aboveInputTokens: number;
+    rates: RoutingRates | null;
+  } | null;
+}
+
+export interface RoutingEstimate {
+  pricedCalls: number;
+  unpricedCalls: number;
+  currentCost: number | null;
+  simulatedCost: number | null;
+  estimatedDifference: number | null;
+}
+
 /**
  * Optional, additive cost fields of contract version 1. A `null` or absent estimate
  * means "unavailable" and is never a zero cost.
@@ -464,6 +491,8 @@ export interface DashboardModelCall extends TokenComposition {
   model: string;
   /** Estimate at public API list prices in `meta.pricing.currency`; null = unpriced. */
   estimatedCost?: number | null;
+  /** One-hour portion of cache writes, present only for detailed repricing. */
+  routingCacheWrite1h?: number;
 }
 
 export interface DashboardToolCall {
@@ -557,6 +586,8 @@ export interface DashboardDatasetV1 {
     shareSafe: boolean;
     exportWindow?: { since: NullableTimestamp; until: NullableTimestamp };
     pricing?: DashboardPricing;
+    /** Rates per million tokens for public targets and observed detailed labels. */
+    routingPrices?: Record<string, DashboardRoutingPrice>;
     /** Model filter of the query that produced the dataset (aliases if share-safe). */
     selectedModels?: string[];
     /** Coverage for older v1 consumers. Pressure and tool runs use stored evidence. */
@@ -599,6 +630,9 @@ const DATASET_SECTIONS = [
 
 const PRICING_KEYS = ["currency", "version", "effectiveDate", "overrideVersion"];
 const PRICING_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+// Local overrides are limited to 256 KiB before parsing. Scientific notation can
+// add an exponent and decimal point when Python serializes an individual rate.
+const MAX_ROUTING_RATE_LENGTH = 256 * 1024 + 32;
 
 function validCost(value: unknown): boolean {
   return (
@@ -651,6 +685,50 @@ function validPricing(value: unknown): boolean {
   );
 }
 
+function validRoutingRates(value: unknown): boolean {
+  return (
+    object(value) &&
+    exactKeys(value, ROUTING_RATE_NAMES) &&
+    ROUTING_RATE_NAMES.every((key) => {
+      const rate = value[key];
+      return (
+        (rate === null && key !== "input" && key !== "output") || validRoutingRate(rate)
+      );
+    })
+  );
+}
+
+function validRoutingRate(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > MAX_ROUTING_RATE_LENGTH) return false;
+  const match = /^(\d{1,6})(?:\.(\d+))?(?:E([+-]?\d{1,19}))?$/.exec(value);
+  if (!match) return false;
+  const [, whole = "", fraction = "", exponent = "0"] = match;
+  const digits = (whole + fraction).replace(/^0+/, "");
+  const magnitude = digits.length - fraction.length + Number(exponent);
+  return !digits || magnitude < 6 || (magnitude === 6 && /^10*$/.test(digits));
+}
+
+function validRoutingPrices(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (object(value) &&
+      Object.values(value).every(
+        (price) =>
+          object(price) &&
+          exactKeys(price, ["rates", "longContext"]) &&
+          validRoutingRates(price.rates) &&
+          (price.longContext === null ||
+            (object(price.longContext) &&
+              exactKeys(price.longContext, ["aboveInputTokens", "rates"]) &&
+              Number.isInteger(price.longContext.aboveInputTokens) &&
+              Number(price.longContext.aboveInputTokens) > 0 &&
+              Number(price.longContext.aboveInputTokens) <= 1_000_000_000 &&
+              (price.longContext.rates === null ||
+                validRoutingRates(price.longContext.rates)))),
+      ))
+  );
+}
+
 /** Fail closed before analytics consume an unknown or incomplete contract. */
 export function assertDashboardDatasetV1(
   value: unknown,
@@ -662,25 +740,28 @@ export function assertDashboardDatasetV1(
   const meta = candidate.meta;
   if (
     candidate.contractVersion !== DASHBOARD_DATASET_VERSION ||
-    typeof meta !== "object" ||
-    meta === null ||
-    typeof (meta as Record<string, unknown>).shareSafe !== "boolean" ||
-    !validPricing((meta as Record<string, unknown>).pricing) ||
-    !validSelectedModels((meta as Record<string, unknown>).selectedModels) ||
-    !validInsightSignals(
-      (meta as Record<string, unknown>).insightSignals,
-      INSIGHT_SIGNAL_NAMES,
-    ) ||
-    !validInsightSignals(
-      (meta as Record<string, unknown>).usageSignalCapabilities,
-      USAGE_SIGNAL_NAMES,
-    ) ||
+    !object(meta) ||
+    typeof meta.shareSafe !== "boolean" ||
+    !validRoutingPrices(meta.routingPrices) ||
+    (meta.shareSafe && meta.routingPrices !== undefined) ||
+    !validPricing(meta.pricing) ||
+    !validSelectedModels(meta.selectedModels) ||
+    !validInsightSignals(meta.insightSignals, INSIGHT_SIGNAL_NAMES) ||
+    !validInsightSignals(meta.usageSignalCapabilities, USAGE_SIGNAL_NAMES) ||
     DATASET_SECTIONS.some((section) => !Array.isArray(candidate[section]))
   ) {
     throw new TypeError("invalid_dashboard_dataset");
   }
   const invalidCall = (candidate.modelCalls as unknown[]).some(
-    (call) => !object(call) || !validCost(call.estimatedCost),
+    (call) =>
+      !object(call) ||
+      !validCost(call.estimatedCost) ||
+      (call.routingCacheWrite1h !== undefined &&
+        (meta.routingPrices === undefined ||
+          !Number.isInteger(call.routingCacheWrite1h) ||
+          Number(call.routingCacheWrite1h) < 0 ||
+          typeof call.cache_write_input_tokens !== "number" ||
+          Number(call.routingCacheWrite1h) > call.cache_write_input_tokens)),
   );
   const invalidConversation = (candidate.conversations as unknown[]).some(
     (conversation) =>

@@ -25,6 +25,7 @@ describe("shared presentation formatters", () => {
     expect(formatCost(0, "USD")).toBe("$0.00");
     expect(formatCost(0.004, "USD")).toBe("<$0.01");
     expect(formatCost(1234.567, "USD")).toBe("$1,234.57");
+    expect(formatCost(0.025, "USD", "halfEven")).toBe("$0.02");
     expect(formatCost(2, "ZZZ")).toContain("2.00");
   });
 

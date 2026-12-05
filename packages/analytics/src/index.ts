@@ -30,6 +30,7 @@ import {
   USAGE_SIGNAL_NAMES,
   type UsageInsights,
 } from "@cli-consumption/contracts";
+import { simulateRouting } from "./routing";
 
 export {
   type CacheInsightRow,
@@ -161,6 +162,27 @@ export function createDashboardCalculations(input: unknown) {
     return unattributed > 0 ? [...parts, ["Unattributed", unattributed]] : parts;
   };
   const pricing: DashboardPricing | null = data.meta.pricing ?? null;
+  const routingPrices = data.meta.routingPrices;
+
+  function routingScenario(slice: DashboardSlice) {
+    if (!routingPrices || !pricing) return null;
+    return {
+      currency: pricing.currency,
+      sourceModels: [...new Set(slice.calls.map((call) => call.model))].sort(
+        compareCodeUnits,
+      ),
+      targetModels: Object.keys(routingPrices).sort(compareCodeUnits),
+      estimate(source: string, target: string, percentage: number) {
+        return simulateRouting(
+          slice.calls,
+          source,
+          Object.hasOwn(routingPrices, source) ? routingPrices[source] : undefined,
+          Object.hasOwn(routingPrices, target) ? routingPrices[target] : undefined,
+          percentage,
+        );
+      },
+    };
+  }
 
   /** Return one call's estimate, or null when it is unpriced or has no pricing. */
   function callCost(call: DashboardModelCall): number | null {
@@ -1415,6 +1437,7 @@ export function createDashboardCalculations(input: unknown) {
     pricing,
     rangeFor,
     ratio,
+    routingScenario,
     selectSlice,
     semanticTokenCalls,
     total,

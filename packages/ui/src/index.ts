@@ -21,6 +21,7 @@ export const COST_UNAVAILABLE = "n/a";
 export function formatCost(
   amount: number | null | undefined,
   currency: string | null | undefined,
+  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "halfExpand",
 ): string {
   if (
     amount === null ||
@@ -37,6 +38,7 @@ export function formatCost(
       currency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
+      roundingMode,
     });
     format = (value) => formatter.format(value);
   } catch {

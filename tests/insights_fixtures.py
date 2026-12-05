@@ -388,6 +388,10 @@ def insights_crosscheck_case(
     dataset = build_dashboard_dataset(
         engine, share_safe=share_safe, window=window, filters=filters
     )
+    # Routing has its own cross-check in report_fixtures.py.
+    dataset["meta"].pop("routingPrices", None)
+    for call in dataset["modelCalls"]:
+        call.pop("routingCacheWrite1h", None)
     # Ingestion runs are ordered by random identifiers; their order is irrelevant.
     dataset["ingestionRuns"].sort(key=lambda run: json.dumps(run, sort_keys=True))
     return {"name": name, "dataset": dataset, "expected": compute_insights(dataset)}

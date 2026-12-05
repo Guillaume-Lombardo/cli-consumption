@@ -721,7 +721,7 @@ def install_reporting_routes(
         return _bounded_json(
             {
                 "schema": "cli-consumption/budget-summary",
-                "schema_version": 1,
+                "schema_version": 2,
                 "calendar": calendar.name.lower()
                 if calendar is not None
                 else "disabled",

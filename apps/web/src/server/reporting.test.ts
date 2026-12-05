@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSessionToken } from "./session";
 import {
+  proxyBudgetSummary,
   proxyLayoutRequest,
   proxyReportingRequest,
   safeUpstreamCode,
@@ -44,6 +45,95 @@ afterEach(() => {
 });
 
 describe("reporting BFF", () => {
+  it("authenticates budget requests before rejecting any client-supplied scope", async () => {
+    configure();
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const session = createSessionToken(SESSION_SECRET);
+    const endpoint = `${ORIGIN}/api/reporting/budgets`;
+    const headers = { Origin: ORIGIN };
+    for (const [incoming, token, status] of [
+      [new Request(endpoint, { headers, method: "POST" }), undefined, 401],
+      [
+        new Request(endpoint, { headers, method: "POST" }),
+        createSessionToken(SESSION_SECRET, 0),
+        401,
+      ],
+      [new Request(endpoint, { method: "POST" }), session, 401],
+      [
+        new Request(`${endpoint}?profile=share-safe`, { headers, method: "POST" }),
+        session,
+        400,
+      ],
+      [new Request(endpoint, { body: CANARY, headers, method: "POST" }), session, 400],
+    ] as const) {
+      const response = await proxyBudgetSummary(incoming, token);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.text()).not.toContain(CANARY);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("projects only known aggregate budget statuses from a bounded versioned response", async () => {
+    configure();
+    const session = createSessionToken(SESSION_SECRET);
+    const incoming = new Request(`${ORIGIN}/api/reporting/budgets`, {
+      headers: { Origin: ORIGIN },
+      method: "POST",
+    });
+    const summary = {
+      schema: "cli-consumption/budget-summary",
+      schema_version: 2,
+      calendar: "warning",
+      quota: "unavailable",
+      notice: CANARY,
+      rule: CANARY,
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(summary));
+    const response = await proxyBudgetSummary(incoming, session);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toStrictEqual({
+      calendar: "warning",
+      quota: "unavailable",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      new URL("https://collector.example/api/v1/reporting/budgets"),
+      {
+        cache: "no-store",
+        headers: { Accept: "application/json", Authorization: `Bearer ${CANARY}` },
+        redirect: "error",
+        signal: expect.any(AbortSignal),
+      },
+    );
+    for (const upstream of [
+      Response.json({ ...summary, schema: CANARY }),
+      Response.json({ ...summary, schema_version: 1 }),
+      Response.json({ ...summary, calendar: CANARY }),
+      Response.json({ ...summary, quota: null }),
+      Response.json({ ...summary, notice: CANARY.repeat(100) }),
+      Response.json({ detail: CANARY }, { status: 401 }),
+      Response.json({ detail: CANARY }, { status: 503 }),
+    ]) {
+      fetchMock.mockResolvedValueOnce(upstream);
+      const failure = await proxyBudgetSummary(incoming, session);
+      expect(failure.status).toBe(502);
+      expect(failure.headers.get("Cache-Control")).toBe("no-store");
+      expect(await failure.json()).toStrictEqual({ detail: "reporting_unavailable" });
+    }
+
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), {
+        headers: { "Content-Type": "application/json", "Content-Length": "1025" },
+      }),
+    );
+    expect((await proxyBudgetSummary(incoming, session)).status).toBe(502);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("requires a syntactically bounded If-Match before layout mutation", async () => {
     configure();
     const fetchMock = vi.spyOn(globalThis, "fetch");

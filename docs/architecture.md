@@ -443,12 +443,53 @@ limits use generic error codes and apply to local collection as well as snapshot
 sent to the API.
 
 The reader validates and holds descriptors for the database and visible sidecars
-before opening the original path with SQLite URI `mode=ro`. This requires an existing
-database and preserves access to committed WAL data. It verifies device/inode
-identity around extraction and charges observed growth. SQLite reopens paths itself,
-so a transient path substitution between identity checks can still reach SQLite.
-The checks also cannot detect a transient in-place overwrite or growth followed by
-truncation.
+before opening the original path with SQLite URI `mode=ro`. It rejects a short
+header, an invalid signature or page size, or unsupported read or write versions
+before connecting with `provider_sqlite_invalid_header`. A zero-byte file without
+sidecars remains readable as an empty database using `immutable=1`. A WAL
+database with a missing sidecar can use `immutable=1` if its WAL is absent or
+empty and there is no rollback journal. With no SHM and no WAL data, an empty
+rollback journal also permits `immutable=1`. The reader rejects any nonempty
+WAL without SHM before connecting with `provider_sqlite_wal_missing_shm`,
+regardless of the header's read version. With both sidecars present, SQLite can
+attempt a locked read with `readonly_shm=1` even when SHM is empty. SQLite may
+inspect a leftover WAL even on a rollback-mode database. If it cannot open a
+snapshot with read-only SHM, the reader reports
+`provider_sqlite_wal_read_unavailable`. The Unix VFS can copy the
+database's permission bits to an empty WAL or SHM even on read-only opens. The
+reader compares the permission bits before opening SQLite. For privileged reads,
+it checks ownership and setuid/setgid bits on files SQLite can pass to `fchown`.
+If the VFS would change them, a WAL-mode database with an empty WAL and no rollback
+journal uses `immutable=1`. For a nonempty WAL or a rollback-mode database the
+reader reports `provider_sqlite_wal_read_unavailable`. A rollback journal that
+would change ownership or lose setuid/setgid bits is refused with
+`provider_sqlite_journal_read_unavailable` so rollback reads keep their locks.
+As root, the Unix VFS can still invoke `fchown` on a WAL, SHM, or rollback journal
+with its existing owner and group, which can affect ctime.
+These exceptions describe an unreadable source and do not count as input-budget errors.
+
+The reader rechecks the header's read version after connecting and checks file
+identity before and after the first schema read, which establishes the snapshot
+before returning the connection. For a locked read with both sidecars, it checks
+that they are still present just before that read. A writer can switch a
+rollback database to WAL mode and close, or the last writer on a WAL database
+can close and remove its sidecars. If either happens between the last check and
+the schema read, the Unix read-only SHM path can leave an empty WAL without
+recreating SHM. The reader reports `provider_sqlite_source_changed` and leaves
+any empty WAL in place. If the store stays in that state, the next read uses
+`immutable=1`. The Python standard library's SQLite interface cannot prevent
+this VFS open from creating the WAL. Reading from a private copy is tracked in
+[G1L-938](https://linear.app/g1lom/issue/G1L-938/lire-les-bases-sqlite-des-fournisseurs-depuis-une-copie-privee).
+A crash in `locking_mode=EXCLUSIVE` can leave committed WAL data without SHM, so
+the locked reader returns `provider_sqlite_wal_missing_shm` to avoid creating SHM
+while [G1L-938](https://linear.app/g1lom/issue/G1L-938/lire-les-bases-sqlite-des-fournisseurs-depuis-une-copie-privee)
+tracks exclusive and private-copy reads.
+
+The reader checks file identity around extraction and charges observed growth.
+Immutable reads also check for sidecar arrival and changes to file size or
+timestamps. Transient path substitutions, or an overwrite or checkpoint that
+leaves the same size within the filesystem's timestamp resolution, can escape
+these checks.
 
 Retention is an explicit two-step operation: `retention --keep-days N` reports what
 would be deleted, while `--apply` deletes old conversations (with cascading children),

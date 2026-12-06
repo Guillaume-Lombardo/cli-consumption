@@ -377,7 +377,7 @@ class CodexAdapter:
                 snapshot.subagents.extend(
                     self._read_subagents(codex_home / "state_5.sqlite", machine, budget)
                 )
-            except ProviderFileTypeError:
+            except (ProviderFileTypeError, sqlite3.OperationalError):
                 snapshot.malformed_records += 1
         return snapshot
 

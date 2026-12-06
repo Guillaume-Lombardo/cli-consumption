@@ -14,7 +14,9 @@ from test_opencode_adapter import database as opencode_database
 from typer.testing import CliRunner
 
 from cli_consumption import cli
+from cli_consumption.adapters._shared import ProviderSQLiteSourceError
 from cli_consumption.adapters.mistral_vibe import MistralVibeSessionRootAdapter
+from cli_consumption.adapters.opencode import OpenCodeDatabaseAdapter
 from cli_consumption.adapters.openhands import OpenHandsConversationDirectoryAdapter
 from cli_consumption.adapters.pi import PiSessionDirectoryAdapter
 from cli_consumption.adapters.registry import (
@@ -225,6 +227,45 @@ def test_opencode_db_preserves_the_collection_limit_diagnostic(
         }
         assert CANARY not in result.output
         assert "provider_home_unavailable" not in result.output
+
+
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        "provider_sqlite_source_changed",
+        "provider_sqlite_wal_read_unavailable",
+        "provider_sqlite_invalid_header",
+    ],
+)
+def test_opencode_db_keeps_an_explicit_unreadable_source(
+    local_home: Path, monkeypatch: pytest.MonkeyPatch, error_code: str
+) -> None:
+    candidate = opencode_database(local_home / CANARY)
+    monkeypatch.setenv("OPENCODE_DB", str(candidate))
+
+    if error_code == "provider_sqlite_invalid_header":
+        wal = Path(f"{candidate}-wal")
+        with closing(sqlite3.connect(candidate)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            writer.execute("CREATE TABLE wal_fixture (id INTEGER)")
+            frames = wal.read_bytes()
+        assert frames
+        candidate.write_bytes(b"invalid SQLite header")
+        wal.write_bytes(frames)
+    else:
+
+        def reject_read(path: Path) -> None:
+            assert path == candidate
+            raise ProviderSQLiteSourceError(error_code)
+
+        monkeypatch.setattr(
+            "cli_consumption.adapters.registry.validate_database_override", reject_read
+        )
+    spec = resolve_adapter_spec("opencode")
+    assert spec is not None
+    assert detect_local_sources(spec) == LocalSources(
+        (candidate,), adapter_type=OpenCodeDatabaseAdapter
+    )
 
 
 def _touch(root: Path, marker: str) -> None:

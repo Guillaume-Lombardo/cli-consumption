@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import builtins
+import io
 import json
+import ntpath
+import os
+import posixpath
 import sqlite3
+import sys
 from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -330,8 +337,10 @@ def test_discovery_only_opens_uuid_databases_and_ignores_credentials(
     t3 = tmp_path / ".t3/userdata/providers/antigravity"
     profile = t3 / T3_PROFILE / "antigravity-acp"
     db = _database(profile)
+    (t3 / "brain").mkdir()
     standalone = tmp_path / ".gemini" / "antigravity-cli"
     db2 = _database(standalone)
+    (standalone / "brain" / "antigravity-acp").mkdir(parents=True)
     forbidden = (
         "antigravity-oauth-token",
         "installation_id",
@@ -357,15 +366,109 @@ def test_discovery_only_opens_uuid_databases_and_ignores_credentials(
         return real_open(database, **kwargs)
 
     monkeypatch.setattr(antigravity.sqlite3, "connect", track_open)
+    os_open = Mock(wraps=os.open)
+    builtin_open = Mock(wraps=builtins.open)
+    io_open = Mock(wraps=io.open)  # Also covers Path.open and Path.read_*.
+    monkeypatch.setattr(os, "open", os_open)
+    monkeypatch.setattr(builtins, "open", builtin_open)
+    monkeypatch.setattr(io, "open", io_open)
     spec = resolve_adapter_spec("antigravity")
     assert spec is not None
-    assert detect_local_sources(spec).paths == (t3, standalone)
-    assert diagnose_provider(spec).status == "degraded"  # Rejected link.
-    assert opened == [db.as_uri(), db2.as_uri()]
-    monkeypatch.setenv("ANTIGRAVITY_HOME", str(profile))
-    assert detect_local_sources(spec).paths == (profile,)
-    assert diagnose_provider(spec).issues == ("malformed-records",)
-    assert opened == [db.as_uri(), db2.as_uri(), db.as_uri()]
+
+    events: list[tuple[str, Path]] | None = []
+
+    def observe_file_access(event: str, args: tuple[object, ...]) -> None:
+        if events is not None and event in {"open", "os.scandir", "os.listdir"}:
+            target = args[0]
+            assert target is None or isinstance(target, (str, bytes, os.PathLike))
+            events.append((event, Path(os.fsdecode(target or ".")).absolute()))
+
+    sys.addaudithook(observe_file_access)
+    try:
+        assert detect_local_sources(spec).paths == (t3, standalone)
+        assert diagnose_provider(spec).status == "degraded"  # Rejected link.
+        assert opened == [db.as_uri(), db2.as_uri()]
+        monkeypatch.setenv("ANTIGRAVITY_HOME", str(profile))
+        assert detect_local_sources(spec).paths == (profile,)
+        assert diagnose_provider(spec).issues == ("malformed-records",)
+        assert opened == [db.as_uri(), db2.as_uri(), db.as_uri()]
+    finally:
+        observed = events
+        events = None
+
+    # Assert the allowlist across both discovery paths, including the rejected link.
+    assert [entry.args[0] for entry in os_open.call_args_list] == [db, db2, db]
+    builtin_open.assert_not_called()
+    io_open.assert_not_called()
+    assert [path for event, path in observed if event == "open"] == [db, db2, db]
+    enumerated = {path.resolve() for event, path in observed if event != "open"}
+    t3 = t3.resolve()
+    assert {path for path in enumerated if path.is_relative_to(t3)} <= {
+        t3,
+        t3 / "conversations",
+        profile.resolve(),
+        db.parent.resolve(),
+    }
+    for home, database in ((profile, db), (standalone, db2)):
+        conversations = database.parent.resolve()
+        home = home.resolve()
+        assert conversations in enumerated
+        assert all(
+            not path.is_relative_to(home) or path in {home, conversations}
+            for path in enumerated
+        )
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_discovery_matches_database_suffix_using_platform_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    directory = tmp_path / "conversations"
+    directory.mkdir()
+    database = directory / f"{CONVERSATION}.DB"
+    database.touch()
+    (directory / "not-a-uuid.DB").touch()
+    monkeypatch.setattr(
+        os.path, "normcase", ntpath.normcase if windows else posixpath.normcase
+    )
+
+    assert list(antigravity._databases(tmp_path)) == ([database] if windows else [])
+
+
+@pytest.mark.parametrize("empty_conversations", [False, True])
+def test_override_t3_root_can_share_the_name_of_a_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, empty_conversations: bool
+) -> None:
+    root = tmp_path / "antigravity-acp"
+    _database(root / T3_PROFILE / "antigravity-acp")
+    if empty_conversations:
+        (root / "conversations").mkdir()
+    monkeypatch.setenv("ANTIGRAVITY_HOME", str(root))
+    spec = resolve_adapter_spec("antigravity")
+    assert spec is not None
+    sources = detect_local_sources(spec)
+    assert sources.paths == (root,)
+    snapshot = AntigravityAdapter().collect([("dev", root)])
+    assert len(snapshot.conversations) == 1
+
+
+def test_incomplete_wal_skips_only_the_unreadable_database(tmp_path: Path) -> None:
+    home = tmp_path / "store"
+    good = _database(home)
+    source = tmp_path / "source.db"
+    orphan = good.parent / "00000000-0000-0000-0000-000000000001.db"
+    with closing(sqlite3.connect(source)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.commit()
+        orphan.write_bytes(source.read_bytes())
+        Path(f"{orphan}-wal").write_bytes(Path(f"{source}-wal").read_bytes())
+
+    snapshot = AntigravityAdapter().collect([("dev", home)])
+    assert snapshot.malformed_records == 1
+    assert len(snapshot.conversations) == 1
+    assert snapshot.conversations[0]["id"] == f"antigravity:{good.stem}"
+    assert not Path(f"{orphan}-shm").exists()
 
 
 def test_ingestion_exports_and_reporting_keep_only_usage(

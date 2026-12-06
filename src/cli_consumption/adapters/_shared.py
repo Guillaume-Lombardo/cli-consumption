@@ -56,6 +56,18 @@ class ProviderFileTypeError(ProviderDataLimitError):
     """A provider candidate is a symlink or another non-regular file."""
 
 
+class ProviderSQLiteSourceError(sqlite3.OperationalError):
+    """A provider database could not be read safely in its current state."""
+
+
+class ProviderSQLiteInvalidHeaderError(ProviderSQLiteSourceError):
+    """The database header could not be validated before opening SQLite."""
+
+    def __init__(self, *, has_wal_sidecars: bool) -> None:
+        super().__init__("provider_sqlite_invalid_header")
+        self.has_wal_sidecars = has_wal_sidecars
+
+
 class ProviderInputBudget:
     """Bound untrusted discovery and SQLite work across one collection."""
 
@@ -417,6 +429,7 @@ def _open_provider_descriptor(path: Path, *, directory_fd: int | None = None) ->
     flags = (
         os.O_RDONLY
         | nonblocking
+        | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NOFOLLOW", 0)
     )
@@ -499,13 +512,21 @@ class _HeldSQLiteFile:
     device: int
     inode: int
     charged_size: int
+    modified_ns: int
+    changed_ns: int
 
 
 def _hold_sqlite_file(path: Path) -> _HeldSQLiteFile:
     descriptor = _open_provider_descriptor(path)
     metadata = os.fstat(descriptor)
     return _HeldSQLiteFile(
-        path, descriptor, metadata.st_dev, metadata.st_ino, metadata.st_size
+        path,
+        descriptor,
+        metadata.st_dev,
+        metadata.st_ino,
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_ctime_ns,
     )
 
 
@@ -518,30 +539,204 @@ def _sqlite_paths(path: Path) -> tuple[Path, ...]:
     )
 
 
+def _sqlite_read_version(descriptor: int) -> int | None:
+    """Return the read version, 0 for an empty file, or None for an invalid header."""
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    header = os.read(descriptor, 100)
+    encoded_page_size = int.from_bytes(header[16:18], "big")
+    if (
+        len(header) == 100
+        and header.startswith(b"SQLite format 3\0")
+        # A page size of 65536 uses the encoded value 1.
+        and encoded_page_size in (1, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+        and header[18] in (1, 2)
+        and header[19] in (1, 2)
+    ):
+        return header[19]
+    return None if header else 0
+
+
+def _require_sqlite_wal_shm(
+    wal: _HeldSQLiteFile | None, shm: _HeldSQLiteFile | None
+) -> None:
+    # SQLite can create the SHM for an existing WAL even on a read-only open.
+    if wal is not None and wal.charged_size and shm is None:
+        raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
+
+
+def _sqlite_fchown_would_change(main: os.stat_result, sidecar: os.stat_result) -> bool:
+    # A privileged fchown can clear these bits even with matching ownership.
+    return bool(sidecar.st_mode & (stat.S_ISUID | stat.S_ISGID)) or (
+        sidecar.st_uid,
+        sidecar.st_gid,
+    ) != (main.st_uid, main.st_gid)
+
+
+def _sqlite_wal_metadata_would_change(
+    database: _HeldSQLiteFile,
+    wal: _HeldSQLiteFile | None,
+    shm: _HeldSQLiteFile | None,
+    *,
+    is_wal: bool,
+) -> bool:
+    if os.name != "posix" or wal is None:
+        return False
+    wal_metadata = os.fstat(wal.descriptor)
+    if not is_wal and wal_metadata.st_size == 0:
+        # The Unix VFS treats an empty leftover WAL as absent in rollback mode.
+        return False
+    main = os.fstat(database.descriptor)
+    mode = main.st_mode & 0o777
+    root = os.geteuid() == 0
+    # SQLite skips WAL fchown when the database's permission bits are zero.
+    sidecars = [(wal_metadata, mode != 0)]
+    if shm is not None:
+        sidecars.append((os.fstat(shm.descriptor), True))
+    for metadata, may_chown in sidecars:
+        # The Unix VFS can normalize sidecar permissions even on a read-only open.
+        if mode and metadata.st_size == 0 and (metadata.st_mode & 0o777) != mode:
+            return True
+        if root and may_chown and _sqlite_fchown_would_change(main, metadata):
+            return True
+    return False
+
+
+def _sqlite_journal_metadata_would_change(
+    database: _HeldSQLiteFile, journal: _HeldSQLiteFile | None
+) -> bool:
+    if os.name != "posix" or journal is None or os.geteuid() != 0:
+        return False
+    metadata = os.fstat(journal.descriptor)
+    if metadata.st_size == 0:
+        # The Unix VFS treats an empty journal as absent.
+        return False
+    main = os.fstat(database.descriptor)
+    # Unix xOpen skips journal fchown when the database's permission mode is zero.
+    return bool(main.st_mode & 0o777) and _sqlite_fchown_would_change(main, metadata)
+
+
 @contextmanager
 def open_provider_sqlite(
     path: Path, budget: ProviderInputBudget
 ) -> Iterator[sqlite3.Connection]:
     held: dict[Path, _HeldSQLiteFile] = {}
     connection: sqlite3.Connection | None = None
+    verify_on_close = True
     try:
-        for candidate in _sqlite_paths(path):
+        sqlite_paths = _sqlite_paths(path)
+        _, wal, shm, journal = sqlite_paths
+        for candidate in sqlite_paths:
             if candidate != path and not provider_file_present(candidate):
                 continue
             held[candidate] = _hold_sqlite_file(candidate)
+        missing_wal_sidecars = tuple(
+            sidecar for sidecar in (wal, shm) if sidecar not in held
+        )
         budget.sqlite_files(sum(item.charged_size for item in held.values()))
-        connection = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
-        connection.execute("PRAGMA trusted_schema=OFF")
-        connection.execute("PRAGMA query_only=ON")
-        connection.execute("BEGIN")
-        _verify_sqlite_files(path, held, budget)
+        descriptor = held[path].descriptor
+        read_version = _sqlite_read_version(descriptor)
+        allow_empty = held[path].charged_size == 0 and len(held) == 1
+        if read_version is None or (read_version == 0 and not allow_empty):
+            raise ProviderSQLiteInvalidHeaderError(
+                has_wal_sidecars=wal in held or shm in held
+            )
+        # SQLite uses the format read version at offset 19 to recognize WAL.
+        is_wal = read_version == 2
+        has_wal_pair = wal in held and shm in held
+        immutable = read_version == 0 or (is_wal and not has_wal_pair)
+        _require_sqlite_wal_shm(held.get(wal), held.get(shm))
+        if not immutable and _sqlite_wal_metadata_would_change(
+            held[path], held.get(wal), held.get(shm), is_wal=is_wal
+        ):
+            if not is_wal or held[wal].charged_size:
+                raise ProviderSQLiteSourceError("provider_sqlite_wal_read_unavailable")
+            immutable = True
+        if (
+            immutable
+            and journal in held
+            and (not is_wal or shm in held or held[journal].charged_size)
+        ):
+            # Immutable SQLite would also ignore a possible hot rollback journal.
+            raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+        if not immutable and _sqlite_journal_metadata_would_change(
+            held[path], held.get(journal)
+        ):
+            raise ProviderSQLiteSourceError("provider_sqlite_journal_read_unavailable")
+        uri = f"{path.absolute().as_uri()}?mode=ro"
+        if immutable:
+            uri += "&immutable=1"
+        else:
+            # SQLite may open a leftover WAL even if the header indicates rollback.
+            uri += "&readonly_shm=1"
+        try:
+            connection = sqlite3.connect(uri, uri=True)
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA query_only=ON")
+            _verify_sqlite_files(path, held, budget, immutable=immutable)
+            if _sqlite_read_version(descriptor) != read_version:
+                raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+            _require_sqlite_wal_shm(held.get(wal), held.get(shm))
+            if not immutable and _sqlite_wal_metadata_would_change(
+                held[path], held.get(wal), held.get(shm), is_wal=is_wal
+            ):
+                raise ProviderSQLiteSourceError("provider_sqlite_wal_read_unavailable")
+            if not immutable and _sqlite_journal_metadata_would_change(
+                held[path], held.get(journal)
+            ):
+                raise ProviderSQLiteSourceError(
+                    "provider_sqlite_journal_read_unavailable"
+                )
+            connection.execute("BEGIN")
+            # BEGIN is deferred. Check that the last writer has not removed
+            # the sidecars before the schema read pins the snapshot.
+            if (
+                not immutable
+                and has_wal_pair
+                and not (provider_file_present(wal) and provider_file_present(shm))
+            ):
+                raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+            connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+        except sqlite3.DatabaseError as error:
+            if isinstance(error, ProviderSQLiteSourceError):
+                raise
+            try:
+                late_source_change = any(
+                    provider_file_present(sidecar) for sidecar in missing_wal_sidecars
+                )
+                if not late_source_change:
+                    # Check for a version change even if SQLite could not create WAL.
+                    failed_read_version = _sqlite_read_version(descriptor)
+                    late_source_change = (
+                        failed_read_version in (1, 2)
+                        and failed_read_version != read_version
+                    )
+            except OSError:
+                verify_on_close = False
+                raise error from None
+            if late_source_change:
+                verify_on_close = False
+                raise ProviderSQLiteSourceError(
+                    "provider_sqlite_source_changed"
+                ) from None
+            if (
+                isinstance(error, sqlite3.OperationalError)
+                and not immutable
+                and wal in held
+            ):
+                raise ProviderSQLiteSourceError(
+                    "provider_sqlite_wal_read_unavailable"
+                ) from None
+            raise
+        _verify_sqlite_files(path, held, budget, immutable=immutable)
         yield connection
     except sqlite3.DataError:
         raise ProviderDataLimitError("provider_sqlite_field_too_large") from None
     finally:
         try:
-            if connection is not None:
-                _verify_sqlite_files(path, held, budget)
+            # Setup may have already diagnosed a change or failed to inspect
+            # the paths. Avoid masking that error during cleanup.
+            if connection is not None and verify_on_close:
+                _verify_sqlite_files(path, held, budget, immutable=immutable)
         finally:
             if connection is not None:
                 connection.close()
@@ -550,26 +745,49 @@ def open_provider_sqlite(
 
 
 def _verify_sqlite_files(
-    path: Path, held: dict[Path, _HeldSQLiteFile], budget: ProviderInputBudget
+    path: Path,
+    held: dict[Path, _HeldSQLiteFile],
+    budget: ProviderInputBudget,
+    *,
+    immutable: bool,
 ) -> None:
+    # A checkpoint can enlarge the database and remove its sidecars. Check
+    # every held file's identity before charging growth.
+    sizes: dict[Path, int] = {}
+    for candidate, item in held.items():
+        try:
+            current = candidate.stat(follow_symlinks=False)
+        except OSError:
+            raise ProviderSQLiteSourceError("provider_sqlite_source_changed") from None
+        if (current.st_dev, current.st_ino) != (item.device, item.inode):
+            raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+        # A checkpoint can remove its sidecars before verification. Same-size
+        # changes within the filesystem's timestamp resolution can escape this check.
+        if immutable and (
+            current.st_size,
+            current.st_mtime_ns,
+            current.st_ctime_ns,
+        ) != (
+            item.charged_size,
+            item.modified_ns,
+            item.changed_ns,
+        ):
+            raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+        sizes[candidate] = current.st_size
     for candidate in _sqlite_paths(path):
         item = held.get(candidate)
         if item is None:
             if candidate != path and provider_file_present(candidate):
+                if immutable:
+                    raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
                 item = _hold_sqlite_file(candidate)
                 held[candidate] = item
                 budget.sqlite_files(item.charged_size)
             continue
-        metadata = os.fstat(item.descriptor)
-        try:
-            current = candidate.stat(follow_symlinks=False)
-        except OSError:
-            raise ProviderDataLimitError("provider_sqlite_source_changed") from None
-        if (current.st_dev, current.st_ino) != (item.device, item.inode):
-            raise ProviderDataLimitError("provider_sqlite_source_changed")
-        if metadata.st_size > item.charged_size:
-            budget.sqlite_files(metadata.st_size - item.charged_size)
-            item.charged_size = metadata.st_size
+        size = sizes[candidate]
+        if size > item.charged_size:
+            budget.sqlite_files(size - item.charged_size)
+            item.charged_size = size
 
 
 def ensure_provider_sqlite_fields(

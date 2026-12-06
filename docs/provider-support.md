@@ -770,7 +770,8 @@ produces `provider_home_unavailable` without exposing the value or falling back.
 The override stays selected when the reader hits a collection safety limit or
 reports a guarded SQLite source error. These source errors are
 `provider_sqlite_source_changed`, `provider_sqlite_invalid_header`,
-`provider_sqlite_wal_missing_shm`, and `provider_sqlite_wal_read_unavailable`.
+`provider_sqlite_wal_missing_shm`, `provider_sqlite_wal_read_unavailable`, and
+`provider_sqlite_journal_read_unavailable`.
 An invalid header on a file without WAL or SHM still produces
 `provider_home_unavailable`.
 If a source error reaches the collection command, it reports

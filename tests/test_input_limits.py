@@ -555,6 +555,36 @@ def _sqlite_file_state(path: Path) -> tuple[bytes, int, int, int, int, int]:
 _unix_permissions = pytest.mark.skipif(os.name != "posix", reason="Unix permissions")
 
 
+def _simulate_root_sqlite_metadata(
+    monkeypatch: pytest.MonkeyPatch, path: Path, **changes: int
+) -> None:
+    identity = path.stat()
+    fstat = os.fstat
+
+    def adjusted_fstat(descriptor: int):
+        metadata = fstat(descriptor)
+        if (metadata.st_dev, metadata.st_ino) != (identity.st_dev, identity.st_ino):
+            return metadata
+        fields = {
+            field: getattr(metadata, field)
+            for field in (
+                "st_dev",
+                "st_ino",
+                "st_mode",
+                "st_size",
+                "st_mtime_ns",
+                "st_ctime_ns",
+                "st_uid",
+                "st_gid",
+            )
+        }
+        fields.update(changes)
+        return Mock(spec=os.stat_result, **fields)
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "fstat", adjusted_fstat)
+
+
 @_unix_permissions
 @pytest.mark.parametrize(
     "close_before",
@@ -763,33 +793,14 @@ def test_sqlite_reads_nonempty_wal_with_compatible_shm(
             if zero_mode
             else (copy_shm if layout == "shm_owner_mismatch" else copy_wal)
         )
-        identity = changed_file.stat()
-        fstat = os.fstat
-
-        def fstat_with_adjusted_metadata(descriptor: int):
-            metadata = fstat(descriptor)
-            if (metadata.st_dev, metadata.st_ino) == (identity.st_dev, identity.st_ino):
-                adjusted = Mock(spec=os.stat_result)
-                for field in (
-                    "st_dev",
-                    "st_ino",
-                    "st_mode",
-                    "st_size",
-                    "st_mtime_ns",
-                    "st_ctime_ns",
-                    "st_uid",
-                    "st_gid",
-                ):
-                    setattr(adjusted, field, getattr(metadata, field))
-                if zero_mode:
-                    adjusted.st_mode = stat.S_IFREG
-                else:
-                    adjusted.st_uid = metadata.st_uid + 1
-                return adjusted
-            return metadata
-
-        monkeypatch.setattr(os, "geteuid", lambda: 0)
-        monkeypatch.setattr(os, "fstat", fstat_with_adjusted_metadata)
+        if zero_mode:
+            _simulate_root_sqlite_metadata(
+                monkeypatch, changed_file, st_mode=stat.S_IFREG
+            )
+        else:
+            _simulate_root_sqlite_metadata(
+                monkeypatch, changed_file, st_uid=changed_file.stat().st_uid + 1
+            )
     before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
 
     if layout in ("matching", "base_mode_zero", "base_mode_zero_wal_bits"):
@@ -850,21 +861,113 @@ def test_sqlite_rechecks_sidecar_mode_before_first_read(
     assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
-def test_sqlite_refuses_ambiguous_wal_with_rollback_journal(tmp_path: Path) -> None:
+@pytest.mark.parametrize("journal_data", [b"", b"synthetic rollback journal"])
+def test_sqlite_reads_closed_wal_only_with_an_empty_rollback_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, journal_data: bytes
+) -> None:
     database = tmp_path / "source.sqlite"
-    with closing(sqlite3.connect(database)) as writer:
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
     journal = Path(f"{database}-journal")
-    journal.touch()
-    with (
-        pytest.raises(
-            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
-        ),
-        open_provider_sqlite(database, ProviderInputBudget()),
-    ):
-        pytest.fail("An immutable read would ignore the rollback journal")
+    journal.write_bytes(journal_data)
     assert set(tmp_path.iterdir()) == {database, journal}
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+
+    def connect_immutable(database_uri: str, **kwargs):
+        assert not journal_data
+        assert database_uri.endswith("?mode=ro&immutable=1")
+        return connect(database_uri, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_immutable)
+    if journal_data:
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+            ),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("An immutable read would ignore a nonempty rollback journal")
+    else:
+        with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+            assert reader.execute("SELECT payload FROM records").fetchall() == [
+                ("safe",)
+            ]
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
+
+
+@_unix_permissions
+@pytest.mark.parametrize(
+    ("owner_field", "after_connect", "base_mode_zero"),
+    [
+        (None, False, False),
+        ("st_uid", False, False),
+        ("st_gid", False, False),
+        ("st_uid", True, False),
+        ("st_uid", False, True),
+    ],
+)
+def test_sqlite_checks_rollback_journal_ownership_as_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_field: str | None,
+    after_connect: bool,
+    base_mode_zero: bool,
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        assert writer.execute("PRAGMA journal_mode=PERSIST").fetchone() == ("persist",)
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+    journal = Path(f"{database}-journal")
+    assert set(tmp_path.iterdir()) == {database, journal}
+    assert journal.stat().st_size > 0
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+
+    def change_journal_owner():
+        assert owner_field is not None
+        _simulate_root_sqlite_metadata(
+            monkeypatch,
+            journal,
+            **{owner_field: getattr(journal.stat(), owner_field) + 1},
+        )
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    if owner_field is not None and not after_connect:
+        change_journal_owner()
+    if base_mode_zero:
+        _simulate_root_sqlite_metadata(monkeypatch, database, st_mode=stat.S_IFREG)
+    expect_refusal = owner_field is not None and not base_mode_zero
+
+    def connect_locked(database_uri: str, **kwargs):
+        assert not expect_refusal or after_connect
+        assert database_uri.endswith("?mode=ro&readonly_shm=1")
+        connection = connect(database_uri, **kwargs)
+        if after_connect:
+            change_journal_owner()
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_locked)
+    if not expect_refusal:
+        with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+            assert reader.execute("SELECT payload FROM records").fetchall() == [
+                ("safe",)
+            ]
+    else:
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError,
+                match=r"^provider_sqlite_journal_read_unavailable$",
+            ),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("The rollback journal ownership does not match the database")
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
 @pytest.mark.parametrize("sidecar_suffix", ["-wal", "-shm", "-journal"])

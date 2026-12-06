@@ -448,10 +448,11 @@ header, an invalid signature or page size, or unsupported read or write versions
 before connecting with `provider_sqlite_invalid_header`. A zero-byte file without
 sidecars remains readable as an empty database using `immutable=1`. A WAL
 database with a missing sidecar can use `immutable=1` if its WAL is absent or
-empty and there is no rollback journal. A nonempty WAL without a SHM is refused with
-`provider_sqlite_wal_missing_shm` when the database header indicates WAL. If both
-sidecars exist, including when SHM is empty, the reader lets SQLite attempt a
-locked read with `readonly_shm=1`. SQLite may inspect a leftover WAL even on a
+empty and there is no rollback journal. A WAL database with neither WAL nor SHM
+can also use `immutable=1` with an empty rollback journal. A nonempty WAL without
+a SHM is refused with `provider_sqlite_wal_missing_shm` when the database header
+indicates WAL. With both sidecars present, SQLite can attempt a locked read
+with `readonly_shm=1` even when SHM is empty. SQLite may inspect a leftover WAL even on a
 rollback-mode database. If it cannot open a snapshot with read-only SHM, the
 reader reports `provider_sqlite_wal_read_unavailable`. The Unix VFS can copy the
 database's permission bits to an empty WAL or SHM even on read-only opens. The
@@ -459,8 +460,11 @@ reader compares the permission bits before opening SQLite. For privileged reads,
 it checks ownership and setuid/setgid bits on files SQLite can pass to `fchown`.
 If the VFS would change them, a WAL-mode database with an empty WAL and no rollback
 journal uses `immutable=1`. For a nonempty WAL or a rollback-mode database the
-reader reports `provider_sqlite_wal_read_unavailable`. As root, the Unix VFS can
-still invoke `fchown` with the existing owner and group, which can affect ctime.
+reader reports `provider_sqlite_wal_read_unavailable`. A rollback journal that
+would change ownership or lose setuid/setgid bits is refused with
+`provider_sqlite_journal_read_unavailable` so rollback reads keep their locks.
+As root, the Unix VFS can still invoke `fchown` on a WAL, SHM, or rollback journal
+with its existing owner and group, which can affect ctime.
 These exceptions describe an unreadable source and do not count as input-budget errors.
 
 The reader rechecks the header's read version after connecting and checks file

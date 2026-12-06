@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 from cli_consumption import cli
 from cli_consumption.adapters import codex
 from cli_consumption.adapters._codex_zstd import zstd
+from cli_consumption.commands import _collection
 from cli_consumption.retention import retain_before
 from cli_consumption.schema import downgrade_database, upgrade_database
 from cli_consumption.storage import create_database_engine
@@ -172,7 +173,7 @@ def test_cache_namespace_tracks_source_machine_mapping_and_normalization(
     sessions.mkdir()
     (sessions / "source.jsonl").write_bytes(_rollout("first"))
     database = tmp_path / "cache.sqlite"
-    spec = cli.resolve_adapter_spec("codex")
+    spec = _collection.resolve_adapter_spec("codex")
     assert spec is not None
     ordinary = [f"--source=left={tmp_path}"]
     copied = [f"--source=right={tmp_path}"]
@@ -187,7 +188,7 @@ def test_cache_namespace_tracks_source_machine_mapping_and_normalization(
         assert "Reused 1 " in second.stderr
 
     monkeypatch.setattr(
-        cli,
+        _collection,
         "resolve_adapter_spec",
         lambda _: replace(spec, normalization_version=spec.normalization_version + 1),
     )

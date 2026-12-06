@@ -27,6 +27,7 @@ from typer.testing import CliRunner
 
 from cli_consumption import cli
 from cli_consumption.api import create_app
+from cli_consumption.commands import _collection
 from cli_consumption.dashboard import (
     _dashboard_context,
     _dashboard_snapshot,
@@ -142,7 +143,9 @@ async def test_all_history_totals_match_every_output(
     )
 
     # Exercise quick's report on the same database with no local sources.
-    monkeypatch.setattr(cli, "_collection_inputs", lambda *_args, **_kwargs: ([], []))
+    monkeypatch.setattr(
+        _collection, "_collection_inputs", lambda *_args, **_kwargs: ([], [])
+    )
     assert report_totals(invoke("quick")["report"]) == expected
 
     dashboard = build_dashboard_dataset(engine)

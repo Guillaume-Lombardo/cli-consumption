@@ -26,6 +26,15 @@ from cli_consumption.dashboard_layouts import (
     DashboardLayoutV1,
     revalidate_dashboard_layout,
 )
+from cli_consumption.dashboard_limits import (
+    MAX_DASHBOARD_ESTIMATED_BYTES as MAX_DASHBOARD_ESTIMATED_BYTES,
+)
+from cli_consumption.dashboard_limits import (
+    MAX_DASHBOARD_INDEX_BYTES as MAX_DASHBOARD_INDEX_BYTES,
+)
+from cli_consumption.dashboard_limits import (
+    MAX_DASHBOARD_RECORDS as MAX_DASHBOARD_RECORDS,
+)
 from cli_consumption.pricing import (
     RATE_NAMES,
     ModelPrice,
@@ -69,12 +78,9 @@ TOKEN_FIELDS = (
     "total_tokens",
 )
 DASHBOARD_CONTRACT_VERSION = 1
-MAX_DASHBOARD_RECORDS = 250_000
 MAX_DASHBOARD_QUOTA_ROWS = 100
 MAX_DASHBOARD_QUOTA_SCAN_ROWS = 250_000
-MAX_DASHBOARD_ESTIMATED_BYTES = 128 * 1024 * 1024
 MAX_DASHBOARD_HTML_BYTES = 128 * 1024 * 1024
-MAX_DASHBOARD_INDEX_BYTES = 128 * 1024 * 1024
 PY_OBJECT_ALIGNMENT = 8
 PY_STRING_BASE_BYTES = 72
 PY_INTEGER_BYTES = 32

@@ -1,10 +1,8 @@
 """Console entry point that keeps ``cli-consumption statusline`` fast.
 
 Claude Code runs the status line after every assistant message, so it must answer
-in well under 100 ms. Importing the Typer application loads SQLAlchemy, Pydantic,
-and every adapter, which alone takes several hundred milliseconds. This launcher
-dispatches ``statusline`` to its standard-library implementation and hands every
-other command to the Typer application unchanged.
+in well under 100 ms. This launcher dispatches ``statusline`` before importing
+Typer and hands other commands to the Typer application.
 """
 
 from __future__ import annotations

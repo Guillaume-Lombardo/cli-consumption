@@ -9,9 +9,10 @@ from report_fixtures import CANARY, PATH_CANARY, seed_report_database
 from sqlalchemy import func, select
 from typer.testing import CliRunner
 
-from cli_consumption import cli as cli_module
+from cli_consumption import storage
 from cli_consumption.adapters.registry import LocalSources, resolve_adapter_spec
 from cli_consumption.cli import CollectionFailure, app
+from cli_consumption.commands import _collection
 from cli_consumption.storage import (
     Conversation,
     IngestionRun,
@@ -58,8 +59,8 @@ def test_report_prints_plain_tables_without_collecting(
     def forbidden(*_args: object) -> None:
         raise AssertionError("report must not collect")
 
-    monkeypatch.setattr(cli_module, "_collect_adapter", forbidden)
-    monkeypatch.setattr(cli_module, "_collection_inputs", forbidden)
+    monkeypatch.setattr(_collection, "_collect_adapter", forbidden)
+    monkeypatch.setattr(_collection, "_collection_inputs", forbidden)
     runs = _ingestion_runs(database)
 
     result = runner.invoke(
@@ -397,9 +398,9 @@ def test_quick_collects_detected_providers_then_reports_daily(
     rollout_factory(codex_home)
     spec = resolve_adapter_spec("codex")
     assert spec is not None
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", (spec,))
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", (spec,))
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "detect_local_sources",
         lambda _, **_kwargs: LocalSources((codex_home,)),
     )
@@ -457,7 +458,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
     snapshots = {snapshot.provider: snapshot for snapshot in report_snapshots()}
     specs = [resolve_adapter_spec(name) for name in ("claude", "copilot", "codex")]
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "_collection_inputs",
         lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)]) for spec in specs], []),
     )
@@ -471,7 +472,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
             )
         return snapshots[spec.name]
 
-    monkeypatch.setattr(cli_module, "_collect_adapter", collect)
+    monkeypatch.setattr(_collection, "_collect_adapter", collect)
     database = tmp_path / "usage.sqlite"
 
     text = runner.invoke(
@@ -497,7 +498,7 @@ def test_quick_reports_partial_failures_with_fixed_codes(
 def test_quick_without_detected_providers_still_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", ())
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", ())
     database = tmp_path / "usage.sqlite"
 
     result = runner.invoke(app, ["quick", "--database", str(database)])
@@ -522,18 +523,18 @@ def test_quick_reports_invalid_snapshots_with_a_fixed_code(
     snapshot = next(item for item in report_snapshots() if item.provider == "claude")
     spec = resolve_adapter_spec("claude")
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "_collection_inputs",
         lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)])], []),
     )
     monkeypatch.setattr(
-        cli_module, "_collect_adapter", lambda *_args, **_kwargs: snapshot
+        _collection, "_collect_adapter", lambda *_args, **_kwargs: snapshot
     )
 
     def reject(*_args: object, **_kwargs: object) -> None:
         raise SnapshotValidationError()
 
-    monkeypatch.setattr(cli_module, "ingest_snapshot", reject)
+    monkeypatch.setattr(_collection, "ingest_snapshot", reject)
 
     result = runner.invoke(
         app, ["quick", "--database", str(tmp_path / "usage.sqlite"), "--json"]
@@ -557,7 +558,7 @@ BAD_DATABASE_URL = f"postgresql+psycopg://user:{CANARY}@db.invalid:{CANARY}/usag
 def test_invalid_database_urls_use_a_fixed_code(
     command: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", ())
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", ())
 
     text = runner.invoke(app, [command, "--database", BAD_DATABASE_URL])
     payload = runner.invoke(app, [command, "--database", BAD_DATABASE_URL, "--json"])
@@ -572,7 +573,7 @@ def test_invalid_database_urls_use_a_fixed_code(
 def test_quick_database_path_failures_use_a_fixed_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", ())
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", ())
     blocker = tmp_path / f"{CANARY}-file"
     blocker.write_text(PATH_CANARY, encoding="utf-8")
     database = blocker / "usage.sqlite"
@@ -609,12 +610,12 @@ def test_quick_ingestion_failures_never_print_sql_or_parameters(
     snapshot = next(item for item in report_snapshots() if item.provider == "codex")
     spec = resolve_adapter_spec("codex")
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "_collection_inputs",
         lambda *_args, **_kwargs: ([(spec, [("m", tmp_path)])], []),
     )
     monkeypatch.setattr(
-        cli_module, "_collect_adapter", lambda *_args, **_kwargs: snapshot
+        _collection, "_collect_adapter", lambda *_args, **_kwargs: snapshot
     )
 
     text = runner.invoke(app, ["quick", "--database", str(database)])
@@ -661,7 +662,7 @@ def test_missing_postgresql_driver_uses_a_fixed_code(
     def missing(_database: str, **_options: object) -> None:
         raise MissingOptionalDependencyError(PATH_CANARY)
 
-    monkeypatch.setattr(cli_module, "create_database_engine", missing)
+    monkeypatch.setattr(storage, "create_database_engine", missing)
 
     result = runner.invoke(
         app, ["report", "--database", "postgresql://db.invalid/usage", "--json"]
@@ -680,10 +681,10 @@ def test_database_driver_import_errors_use_fixed_codes(
     def missing(_database: str, **_options: object) -> None:
         raise error_type(f"{CANARY}:{PATH_CANARY}")
 
-    monkeypatch.setattr(cli_module, "create_database_engine", missing)
+    monkeypatch.setattr(storage, "create_database_engine", missing)
     if command == "quick":
         monkeypatch.setattr(
-            cli_module, "_collection_inputs", lambda *_, **_kwargs: ([], [])
+            _collection, "_collection_inputs", lambda *_, **_kwargs: ([], [])
         )
     arguments = [command, "--database", "postgresql+psycopg2://localhost/usage"]
     payload = runner.invoke(app, [*arguments, "--json"])
@@ -697,9 +698,9 @@ def test_database_driver_import_errors_use_fixed_codes(
 
 def _quick_providers(monkeypatch: pytest.MonkeyPatch, homes: dict[str, Path]) -> None:
     specs = tuple(resolve_adapter_spec(name) for name in homes)
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", specs)
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", specs)
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "detect_local_sources",
         lambda spec, **_kwargs: LocalSources((homes[spec.name],)),
     )
@@ -830,7 +831,7 @@ def test_quick_enforces_one_batch_ceiling_per_command(
     rollout_factory(codex_home)
     _quick_providers(monkeypatch, {"claude": claude_home, "codex": codex_home})
     monkeypatch.setattr("cli_consumption.adapters._shared.MAX_PROVIDER_CANDIDATES", 2)
-    monkeypatch.setattr(cli_module, "MAX_INCREMENTAL_BATCHES", 2)
+    monkeypatch.setattr(_collection, "MAX_INCREMENTAL_BATCHES", 2)
 
     result = runner.invoke(
         app, ["quick", "--database", str(tmp_path / "usage.sqlite"), "--json"]
@@ -887,7 +888,7 @@ UNKNOWN_HOME_DATABASE = f"~{CANARY.replace('-', '_')}_missing_user/private.sqlit
 def test_unresolvable_home_directories_use_a_fixed_code(
     command: str, via_environment: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", ())
+    monkeypatch.setattr(_collection, "ADAPTER_SPECS", ())
     if via_environment:
         arguments: list[str] = [command]
         environment = {"CLI_CONSUMPTION_DATABASE": UNKNOWN_HOME_DATABASE}

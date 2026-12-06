@@ -4,6 +4,7 @@ import builtins
 import json
 import sqlite3
 import subprocess
+import sys
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -18,14 +19,16 @@ from storage_helpers import read_table
 from test_aider_adapter import analytics
 from typer.testing import CliRunner
 
-import cli_consumption.cli as cli_module
+from cli_consumption.adapters import registry
 from cli_consumption.adapters._shared import (
     MAX_PROVIDER_JSONL_LINE_BYTES,
     ProviderDataLimitError,
 )
 from cli_consumption.adapters.base import UnsupportedProviderFormat
 from cli_consumption.adapters.registry import AdapterSpec
-from cli_consumption.cli import app
+from cli_consumption.cli import CollectionFailure, app
+from cli_consumption.commands import _collection
+from cli_consumption.commands import server as server_commands
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.storage import (
     create_database_engine,
@@ -33,6 +36,56 @@ from cli_consumption.storage import (
 )
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("--version",),
+        ("--help",),
+        ("report", "--help"),
+        ("snapshot", "create", "--help"),
+    ],
+)
+def test_cli_information_does_not_load_runtime_dependencies(
+    arguments: tuple[str, ...],
+) -> None:
+    probe = """
+import sys
+
+from cli_consumption.launcher import main
+
+forbidden = (
+    "sqlalchemy", "pydantic", "pydantic_core", "fastapi", "uvicorn",
+    "alembic", "cli_consumption.adapters",
+)
+
+try:
+    main()
+finally:
+    loaded = sorted(
+        name for name in sys.modules
+        if any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden)
+    )
+    assert not loaded, loaded
+"""
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", probe, *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout
+
+
+def test_cli_preserves_public_option_and_collection_imports() -> None:
+    from cli_consumption.cli import BatchStreams, GitRepoOption, IncrementalIngestion
+    from cli_consumption.commands import collection
+
+    assert GitRepoOption is collection.GitRepoOption
+    assert BatchStreams is _collection.BatchStreams
+    assert IncrementalIngestion is _collection.IncrementalIngestion
 
 
 def normalized_cli_output(output: str) -> str:
@@ -130,8 +183,8 @@ def test_collect_classifies_privacy_safe_errors_in_human_and_json_output(
             raise ValueError(canary)
 
     spec = AdapterSpec("synthetic", FailingAdapter, ".synthetic", ("marker",))
-    monkeypatch.setattr(cli_module, "resolve_adapter_spec", lambda _: spec)
-    monkeypatch.setattr(cli_module, "has_provider_data", lambda *_, **__: True)
+    monkeypatch.setattr(_collection, "resolve_adapter_spec", lambda _: spec)
+    monkeypatch.setattr(_collection, "has_provider_data", lambda *_, **__: True)
     arguments = [
         "collect",
         "--provider",
@@ -159,14 +212,14 @@ def test_collect_classifies_snapshot_rejected_during_ingestion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     canary = "PROMPT_SECRET_CANARY"
-    spec = cli_module.resolve_adapter_spec("codex")
+    spec = _collection.resolve_adapter_spec("codex")
     assert spec is not None
     monkeypatch.setattr(
-        cli_module,
+        _collection,
         "_plan_collection",
         lambda *_, **__: (
             [
-                cli_module._PlannedCollection(
+                _collection._PlannedCollection(
                     spec, [], Snapshot(provider="codex"), False
                 )
             ],
@@ -177,7 +230,7 @@ def test_collect_classifies_snapshot_rejected_during_ingestion(
     def reject_snapshot(*_args: object, **_kwargs: object) -> None:
         raise SnapshotValidationError(canary)
 
-    monkeypatch.setattr(cli_module, "ingest_snapshot", reject_snapshot)
+    monkeypatch.setattr(_collection, "ingest_snapshot", reject_snapshot)
     arguments = ["collect", "--database", str(tmp_path / "usage.sqlite")]
 
     human = runner.invoke(app, arguments)
@@ -211,7 +264,7 @@ def test_provider_json_is_deterministic_and_does_not_leak_diagnostic_errors(
             raise ValueError(f"{sources[0][1]}: {content}")
 
     spec = AdapterSpec("synthetic", LeakyAdapter, str(tmp_path), ("marker",))
-    monkeypatch.setattr(cli_module, "ADAPTER_SPECS", (spec,))
+    monkeypatch.setattr(registry, "ADAPTER_SPECS", (spec,))
 
     first = runner.invoke(app, ["providers", "--json"])
     second = runner.invoke(app, ["providers", "--json"])
@@ -511,7 +564,7 @@ def test_sync_collection_errors_are_generic_in_human_and_json_output(
 
 
 def test_sync_preserves_classified_privacy_safe_collection_errors(monkeypatch) -> None:
-    failure = cli_module.CollectionFailure(
+    failure = CollectionFailure(
         "codex",
         "invalid_snapshot",
         "Provider 'codex' produced an invalid metadata snapshot.",
@@ -621,7 +674,7 @@ def test_serve_disposes_engine_when_server_stops_or_fails(monkeypatch) -> None:
         observed.update(app=app, **kwargs)
         raise RuntimeError("server stopped")
 
-    monkeypatch.setattr(cli_module, "_open_database", lambda _database: engine)
+    monkeypatch.setattr(server_commands, "_open_database", lambda _database: engine)
     monkeypatch.setattr(
         "cli_consumption.api.create_app", lambda _engine, _token, **_kwargs: "app"
     )
@@ -653,7 +706,9 @@ def test_serve_passes_separate_reporting_credentials(monkeypatch) -> None:
     monkeypatch.setenv("READ_VALUE", "read-value")
     monkeypatch.setenv("EXPORT_VALUE", "export-value")
     monkeypatch.setenv("LAYOUT_VALUE", "layout-value")
-    monkeypatch.setattr(cli_module, "_open_database", lambda _database: FakeEngine())
+    monkeypatch.setattr(
+        server_commands, "_open_database", lambda _database: FakeEngine()
+    )
     monkeypatch.setattr("cli_consumption.api.create_app", create)
     monkeypatch.setattr("uvicorn.run", lambda *_args, **_kwargs: None)
 
@@ -721,14 +776,14 @@ def test_serve_front_launches_bundled_dashboard_with_transient_credentials(
     dashboard_canary = "CANARY_DASHBOARD_VALUE_09c1"
     monkeypatch.delenv("CLI_CONSUMPTION_DASHBOARD_PASSWORD", raising=False)
     monkeypatch.setenv("CANARY_UNRELATED_SECRET", "must-not-be-forwarded")
-    monkeypatch.setattr(cli_module, "_open_database", lambda _database: engine)
+    monkeypatch.setattr(server_commands, "_open_database", lambda _database: engine)
     monkeypatch.setattr("cli_consumption.api.create_app", create)
     monkeypatch.setattr("cli_consumption.frontend.find_node_runtime", lambda: "/node")
     monkeypatch.setattr(
         "cli_consumption.frontend.materialize_frontend_runtime", materialize
     )
     monkeypatch.setattr("cli_consumption.frontend.start_frontend", start)
-    monkeypatch.setattr(cli_module, "_supervise_servers", supervise)
+    monkeypatch.setattr(server_commands, "_supervise_servers", supervise)
 
     result = runner.invoke(app, ["serve", "--front"], input=f"{dashboard_canary}\n")
 
@@ -788,7 +843,7 @@ def test_serve_front_stops_api_when_dashboard_exits(monkeypatch, capsys) -> None
     monkeypatch.setattr(uvicorn, "Server", lambda _config: server)
 
     with pytest.raises(typer.Exit) as caught:
-        cli_module._supervise_servers(
+        server_commands._supervise_servers(
             uvicorn,
             "application",
             process,
@@ -819,7 +874,9 @@ def test_serve_treats_an_empty_optional_layout_token_as_unconfigured(
     monkeypatch.setenv("READ_VALUE", "read-value")
     monkeypatch.setenv("EXPORT_VALUE", "export-value")
     monkeypatch.setenv("LAYOUT_VALUE", "")
-    monkeypatch.setattr(cli_module, "_open_database", lambda _database: FakeEngine())
+    monkeypatch.setattr(
+        server_commands, "_open_database", lambda _database: FakeEngine()
+    )
     monkeypatch.setattr("cli_consumption.api.create_app", create)
     monkeypatch.setattr("uvicorn.run", lambda *_args, **_kwargs: None)
 
@@ -1925,7 +1982,7 @@ def test_incremental_strict_staging_has_a_cumulative_byte_limit(
     home = tmp_path / "codex"
     rollout_factory(home)
     database = tmp_path / "strict.sqlite"
-    monkeypatch.setattr(cli_module, "MAX_INCREMENTAL_STAGING_BYTES", 1)
+    monkeypatch.setattr(_collection, "MAX_INCREMENTAL_STAGING_BYTES", 1)
 
     result = runner.invoke(
         app,
@@ -2083,7 +2140,7 @@ def test_incremental_collection_preserves_existing_subagent_scope(
 ) -> None:
     home = tmp_path / "codex"
     rollout = rollout_factory(home)
-    spec = cli_module.resolve_adapter_spec("codex")
+    spec = _collection.resolve_adapter_spec("codex")
     assert spec is not None
     original = spec.adapter_type().collect([("desktop", home)], [])
     original.subagents.append(
@@ -2102,7 +2159,7 @@ def test_incremental_collection_preserves_existing_subagent_scope(
     )
     database = tmp_path / "usage.sqlite"
     engine = create_database_engine(database)
-    cli_module.ingest_snapshot(engine, original)
+    _collection.ingest_snapshot(engine, original)
     engine.dispose()
     rollout_factory(home, extra_event=True)
     arguments = [
@@ -2287,7 +2344,9 @@ def _capture_serve(monkeypatch, *, real_app: bool = False) -> dict[str, object]:
 
     monkeypatch.delenv("CLI_CONSUMPTION_METRICS_TOKEN", raising=False)
     monkeypatch.delenv("CLI_CONSUMPTION_METRICS_CLIENTS", raising=False)
-    monkeypatch.setattr(cli_module, "_open_database", lambda _database: FakeEngine())
+    monkeypatch.setattr(
+        server_commands, "_open_database", lambda _database: FakeEngine()
+    )
     if not real_app:
         monkeypatch.setattr("cli_consumption.api.create_app", create)
     monkeypatch.setattr("uvicorn.run", lambda *_args, **_kwargs: None)

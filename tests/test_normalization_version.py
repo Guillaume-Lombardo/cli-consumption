@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 from cli_consumption import cli
 from cli_consumption.adapters.claude import ClaudeAdapter
 from cli_consumption.adapters.qwen import QwenAdapter
+from cli_consumption.commands import _collection
 from cli_consumption.models import Snapshot, SnapshotValidationError
 from cli_consumption.retention import retain_before
 from cli_consumption.schema import downgrade_database, verify_current_database_schema
@@ -261,10 +262,10 @@ def test_cli_recollects_unchanged_source_and_preserves_history_if_it_disappears(
             return json.loads(result.output)["ingestions"][0]["written"]
 
         assert collect_written() == 1
-        spec = cli.resolve_adapter_spec("qwen")
+        spec = _collection.resolve_adapter_spec("qwen")
         assert spec is not None
         next_spec = replace(spec, normalization_version=2)
-        monkeypatch.setattr(cli, "resolve_adapter_spec", lambda _: next_spec)
+        monkeypatch.setattr(_collection, "resolve_adapter_spec", lambda _: next_spec)
         assert collect_written() == 1
         assert (
             extract_snapshots(database)[0].conversations[0]["normalization_version"]

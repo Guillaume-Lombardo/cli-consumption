@@ -60,7 +60,10 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   open PostgreSQL.
 - `adapters.registry`: is the single source for canonical names, aliases, adapter
   classes, default homes, detection markers, support state, and token semantics.
-- `cli`: exposes the same capabilities through one executable.
+- `cli`: registers the Typer application and its command groups. The modules in
+  `commands` provide the command signatures and load storage, provider adapters,
+  and server dependencies when commands run. Version and help output use the
+  lightweight application without loading those dependencies.
 
 When Codex exposes its local thread graph, the adapter also records metadata-only
 subagent relationships. Agent filesystem paths and nicknames are intentionally

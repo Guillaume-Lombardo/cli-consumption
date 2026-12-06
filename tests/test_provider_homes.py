@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import platform
 import sqlite3
 import sys
 from contextlib import closing
@@ -26,6 +27,7 @@ from cli_consumption.adapters.registry import (
     diagnose_provider,
     resolve_adapter_spec,
 )
+from cli_consumption.commands import _collection
 from cli_consumption.models import Snapshot
 
 CANARY = "PRIVATE_PROVIDER_HOME_CANARY"
@@ -107,7 +109,7 @@ def local_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(cli.platform, "node", lambda: "local-machine")
+    monkeypatch.setattr(platform, "node", lambda: "local-machine")
     return home
 
 
@@ -278,7 +280,7 @@ def _collect_snapshots(
     provider: str, sources: list[str] | None, projects: list[str] | None
 ) -> list[Snapshot]:
     """Collect every selected provider as one complete snapshot each."""
-    plans, _ = cli._plan_collection(provider, sources, projects, mode="never")
+    plans, _ = _collection._plan_collection(provider, sources, projects, mode="never")
     snapshots = [plan.snapshot for plan in plans if plan.snapshot is not None]
     assert len(snapshots) == len(plans)
     return snapshots

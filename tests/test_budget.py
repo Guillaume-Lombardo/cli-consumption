@@ -1004,7 +1004,8 @@ def test_serve_warns_when_budget_summary_has_no_read_credential(
         arguments.append("--front")
     monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        "cli_consumption.cli._serve_with_frontend", lambda *args, **kwargs: None
+        "cli_consumption.commands.server._serve_with_frontend",
+        lambda *args, **kwargs: None,
     )
     result = CliRunner().invoke(app, arguments)
     assert result.exit_code == 0, result.output

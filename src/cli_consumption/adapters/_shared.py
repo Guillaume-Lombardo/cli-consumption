@@ -551,7 +551,7 @@ def open_provider_sqlite(
 ) -> Iterator[sqlite3.Connection]:
     held: dict[Path, _HeldSQLiteFile] = {}
     connection: sqlite3.Connection | None = None
-    late_sidecar_change = False
+    late_source_change = False
     try:
         sqlite_paths = _sqlite_paths(path)
         _, wal, shm, journal = sqlite_paths
@@ -600,8 +600,19 @@ def open_provider_sqlite(
         except sqlite3.DatabaseError as error:
             if isinstance(error, ProviderSQLiteSourceError):
                 raise
-            if any(provider_file_present(sidecar) for sidecar in missing_wal_sidecars):
-                late_sidecar_change = True
+            late_source_change = any(
+                provider_file_present(sidecar) for sidecar in missing_wal_sidecars
+            )
+            if not late_source_change:
+                # SQLite may have failed to create the WAL in a read-only directory.
+                failed_read_version = _sqlite_read_version(
+                    descriptor, has_wal_sidecars=False
+                )
+                late_source_change = (
+                    failed_read_version is not None
+                    and failed_read_version != read_version
+                )
+            if late_source_change:
                 raise ProviderSQLiteSourceError(
                     "provider_sqlite_source_changed"
                 ) from None
@@ -620,9 +631,9 @@ def open_provider_sqlite(
         raise ProviderDataLimitError("provider_sqlite_field_too_large") from None
     finally:
         try:
-            # A rejected setup already reported the late sidecar. Avoid opening
-            # it during cleanup and masking that diagnostic.
-            if connection is not None and not late_sidecar_change:
+            # A rejected setup already reported the change. Avoid reopening
+            # paths during cleanup and masking that diagnostic.
+            if connection is not None and not late_source_change:
                 _verify_sqlite_files(path, held, budget, immutable=immutable)
         finally:
             if connection is not None:

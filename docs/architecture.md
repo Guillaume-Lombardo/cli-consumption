@@ -457,8 +457,11 @@ These exceptions describe an unreadable source and do not count as input-budget 
 The reader rechecks the header's read version after connecting and checks file
 identity before and after the first schema read, which establishes the snapshot
 before returning the connection. SQLite reopens paths itself. A change between
-the last check and that read can still reach SQLite, including a concurrent
-switch to WAL mode.
+the last check and that read can still reach SQLite. If a writer switches a
+rollback database to WAL mode and closes in that window, SQLite may create an
+empty WAL despite `mode=ro`. The reader reports `provider_sqlite_source_changed`
+and leaves the WAL in place. If the store stays in that state, the next read uses
+`immutable=1`.
 
 The reader checks file identity around extraction and charges observed growth.
 Immutable reads also check for sidecar arrival and changes to file size or

@@ -3,7 +3,9 @@ from __future__ import annotations
 import builtins
 import io
 import json
+import ntpath
 import os
+import posixpath
 import sqlite3
 import sys
 from contextlib import closing, contextmanager
@@ -415,6 +417,22 @@ def test_discovery_only_opens_uuid_databases_and_ignores_credentials(
             not path.is_relative_to(home) or path in {home, conversations}
             for path in enumerated
         )
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_discovery_matches_database_suffix_using_platform_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    directory = tmp_path / "conversations"
+    directory.mkdir()
+    database = directory / f"{CONVERSATION}.DB"
+    database.touch()
+    (directory / "not-a-uuid.DB").touch()
+    monkeypatch.setattr(
+        os.path, "normcase", ntpath.normcase if windows else posixpath.normcase
+    )
+
+    assert list(antigravity._databases(tmp_path)) == ([database] if windows else [])
 
 
 @pytest.mark.parametrize("empty_conversations", [False, True])

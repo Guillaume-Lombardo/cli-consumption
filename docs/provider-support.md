@@ -768,12 +768,15 @@ Absolute values select that path directly and relative values resolve under the 
 directory. A missing, inaccessible or invalid file, or `:memory:`, normally
 produces `provider_home_unavailable` without exposing the value or falling back.
 The override stays selected when the reader hits a collection safety limit or
-reports a guarded SQLite source error, such as a changed file or an unavailable
-read-only WAL snapshot. Collection reports safety limits as `provider_limit_exceeded`.
+reports a guarded SQLite source error. These source errors are
+`provider_sqlite_source_changed`, `provider_sqlite_invalid_header`,
+`provider_sqlite_wal_missing_shm`, and `provider_sqlite_wal_read_unavailable`.
+If a source error reaches the collection command, it reports
+`provider_collection_failed`. Safety limits report `provider_limit_exceeded`.
 Provider diagnostics report a guarded SQLite source error as `degraded` with
-`inspection-failed`, leaving the configured file selected. OpenCode
-v2.4.4 shares `opencode.db` across its standard channels and gives other builds a
-channel-specific filename. [OpenCode database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts)
+`inspection-failed`. OpenCode v2.4.4 shares `opencode.db` across its standard
+channels and gives other builds a channel-specific filename.
+[OpenCode database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts)
 
 For OpenCode 2.x, qualified against v2.4.4, the adapter
 reads `session_v2` and `session_message` in message sequence order, with tool calls

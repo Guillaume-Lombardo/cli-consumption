@@ -662,22 +662,37 @@ def test_sqlite_refuses_wal_transition_during_connect(
     assert set(tmp_path.iterdir()) == {database}
 
 
+@pytest.mark.parametrize("wal_creation_denied", [False, True])
 def test_sqlite_reports_wal_transition_after_header_recheck(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wal_creation_denied: bool
 ) -> None:
     database = tmp_path / "source.sqlite"
     connect = sqlite3.connect
     with closing(connect(database)) as writer:
         writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+    after_transition = None
+    files_on_failure = None
 
     class LateTransition(sqlite3.Connection):
         def execute(self, sql, parameters=(), /):
+            nonlocal after_transition, files_on_failure
             if sql == "BEGIN":
                 with closing(connect(database)) as writer:
                     assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == (
                         "wal",
                     )
-            return super().execute(sql, parameters)
+                assert set(tmp_path.iterdir()) == {database}
+                after_transition = database.read_bytes()
+            try:
+                if wal_creation_denied and sql == "SELECT 1 FROM sqlite_schema LIMIT 1":
+                    # Inject the error SQLite returns when it cannot create the WAL.
+                    raise sqlite3.OperationalError("unable to open database file")
+                return super().execute(sql, parameters)
+            except sqlite3.DatabaseError:
+                files_on_failure = set(tmp_path.iterdir())
+                raise
 
     def connect_with_transition(database_uri: str, **kwargs):
         return connect(database_uri, factory=LateTransition, **kwargs)
@@ -690,6 +705,26 @@ def test_sqlite_reports_wal_transition_after_header_recheck(
         open_provider_sqlite(database, ProviderInputBudget()),
     ):
         pytest.fail("The late journal transition must be reported")
+    remaining = set(tmp_path.iterdir())
+    wal = Path(f"{database}-wal")
+    assert remaining == {database} or (
+        not wal_creation_denied
+        and remaining == {database, wal}
+        and wal.stat().st_size == 0
+    )
+    assert remaining == files_on_failure
+    assert database.read_bytes() == after_transition
+
+    def connect_for_retry(database_uri: str, **kwargs):
+        assert database_uri.endswith("&immutable=1")
+        return connect(database_uri, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_for_retry)
+    with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+        assert reader.execute("SELECT payload FROM records").fetchall() == [("safe",)]
+    assert set(tmp_path.iterdir()) == remaining
+    assert not wal.exists() or wal.stat().st_size == 0
+    assert database.read_bytes() == after_transition
 
 
 @pytest.mark.parametrize("sidecar", ["none", "file", "directory"])

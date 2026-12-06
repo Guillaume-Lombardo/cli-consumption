@@ -88,7 +88,8 @@ def _databases(home: Path) -> Iterator[Path]:
                 continue
             with os.scandir(directory) as entries:
                 for entry in entries:
-                    if entry.name.endswith(".db") and _UUID.fullmatch(entry.name[:-3]):
+                    suffix = os.path.normcase(entry.name[-3:])
+                    if suffix == ".db" and _UUID.fullmatch(entry.name[:-3]):
                         yield Path(entry.path)
         except OSError:
             continue

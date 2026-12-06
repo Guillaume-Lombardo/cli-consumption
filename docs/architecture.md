@@ -448,13 +448,14 @@ header, an invalid signature or page size, or unsupported read or write versions
 before connecting with `provider_sqlite_invalid_header`. A zero-byte file without
 sidecars remains readable as an empty database using `immutable=1`. A WAL
 database with a missing sidecar can use `immutable=1` if its WAL is absent or
-empty and there is no rollback journal. A WAL database with neither WAL nor SHM
-can also use `immutable=1` with an empty rollback journal. A nonempty WAL without
-a SHM is refused with `provider_sqlite_wal_missing_shm` when the database header
-indicates WAL. With both sidecars present, SQLite can attempt a locked read
-with `readonly_shm=1` even when SHM is empty. SQLite may inspect a leftover WAL even on a
-rollback-mode database. If it cannot open a snapshot with read-only SHM, the
-reader reports `provider_sqlite_wal_read_unavailable`. The Unix VFS can copy the
+empty and there is no rollback journal. With no SHM and no WAL data, an empty
+rollback journal also permits `immutable=1`. The reader rejects any nonempty
+WAL without SHM before connecting with `provider_sqlite_wal_missing_shm`,
+regardless of the header's read version. With both sidecars present, SQLite can
+attempt a locked read with `readonly_shm=1` even when SHM is empty. SQLite may
+inspect a leftover WAL even on a rollback-mode database. If it cannot open a
+snapshot with read-only SHM, the reader reports
+`provider_sqlite_wal_read_unavailable`. The Unix VFS can copy the
 database's permission bits to an empty WAL or SHM even on read-only opens. The
 reader compares the permission bits before opening SQLite. For privileged reads,
 it checks ownership and setuid/setgid bits on files SQLite can pass to `fchown`.
@@ -479,6 +480,10 @@ any empty WAL in place. If the store stays in that state, the next read uses
 `immutable=1`. The Python standard library's SQLite interface cannot prevent
 this VFS open from creating the WAL. Reading from a private copy is tracked in
 [G1L-938](https://linear.app/g1lom/issue/G1L-938/lire-les-bases-sqlite-des-fournisseurs-depuis-une-copie-privee).
+A crash in `locking_mode=EXCLUSIVE` can leave committed WAL data without SHM, so
+the locked reader returns `provider_sqlite_wal_missing_shm` to avoid creating SHM
+while [G1L-938](https://linear.app/g1lom/issue/G1L-938/lire-les-bases-sqlite-des-fournisseurs-depuis-une-copie-privee)
+tracks exclusive and private-copy reads.
 
 The reader checks file identity around extraction and charges observed growth.
 Immutable reads also check for sidecar arrival and changes to file size or

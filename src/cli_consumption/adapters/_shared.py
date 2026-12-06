@@ -556,6 +556,14 @@ def _sqlite_read_version(descriptor: int) -> int | None:
     return None if header else 0
 
 
+def _require_sqlite_wal_shm(
+    wal: _HeldSQLiteFile | None, shm: _HeldSQLiteFile | None
+) -> None:
+    # SQLite can create the SHM for an existing WAL even on a read-only open.
+    if wal is not None and wal.charged_size and shm is None:
+        raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
+
+
 def _sqlite_fchown_would_change(main: os.stat_result, sidecar: os.stat_result) -> bool:
     # A privileged fchown can clear these bits even with matching ownership.
     return bool(sidecar.st_mode & (stat.S_ISUID | stat.S_ISGID)) or (
@@ -636,8 +644,7 @@ def open_provider_sqlite(
         is_wal = read_version == 2
         has_wal_pair = wal in held and shm in held
         immutable = read_version == 0 or (is_wal and not has_wal_pair)
-        if immutable and wal in held and held[wal].charged_size:
-            raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
+        _require_sqlite_wal_shm(held.get(wal), held.get(shm))
         if not immutable and _sqlite_wal_metadata_would_change(
             held[path], held.get(wal), held.get(shm), is_wal=is_wal
         ):
@@ -647,7 +654,7 @@ def open_provider_sqlite(
         if (
             immutable
             and journal in held
-            and (not is_wal or wal in held or shm in held or held[journal].charged_size)
+            and (not is_wal or shm in held or held[journal].charged_size)
         ):
             # Immutable SQLite would also ignore a possible hot rollback journal.
             raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
@@ -668,6 +675,7 @@ def open_provider_sqlite(
             _verify_sqlite_files(path, held, budget, immutable=immutable)
             if _sqlite_read_version(descriptor) != read_version:
                 raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+            _require_sqlite_wal_shm(held.get(wal), held.get(shm))
             if not immutable and _sqlite_wal_metadata_would_change(
                 held[path], held.get(wal), held.get(shm), is_wal=is_wal
             ):

@@ -861,9 +861,22 @@ def test_sqlite_rechecks_sidecar_mode_before_first_read(
     assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
-@pytest.mark.parametrize("journal_data", [b"", b"synthetic rollback journal"])
+@pytest.mark.parametrize(
+    ("wal_data", "journal_data", "expected_error"),
+    [
+        (None, b"", None),
+        (None, b"synthetic rollback journal", "provider_sqlite_source_changed"),
+        (b"", b"", None),
+        (b"", b"synthetic rollback journal", "provider_sqlite_source_changed"),
+        (b"synthetic WAL", b"", "provider_sqlite_wal_missing_shm"),
+    ],
+)
 def test_sqlite_reads_closed_wal_only_with_an_empty_rollback_journal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, journal_data: bytes
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wal_data: bytes | None,
+    journal_data: bytes,
+    expected_error: str | None,
 ) -> None:
     database = tmp_path / "source.sqlite"
     connect = sqlite3.connect
@@ -875,19 +888,19 @@ def test_sqlite_reads_closed_wal_only_with_an_empty_rollback_journal(
     journal = Path(f"{database}-journal")
     journal.write_bytes(journal_data)
     assert set(tmp_path.iterdir()) == {database, journal}
+    if wal_data is not None:
+        Path(f"{database}-wal").write_bytes(wal_data)
     before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
 
     def connect_immutable(database_uri: str, **kwargs):
-        assert not journal_data
+        assert expected_error is None
         assert database_uri.endswith("?mode=ro&immutable=1")
         return connect(database_uri, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", connect_immutable)
-    if journal_data:
+    if expected_error is not None:
         with (
-            pytest.raises(
-                ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
-            ),
+            pytest.raises(ProviderSQLiteSourceError, match=rf"^{expected_error}$"),
             open_provider_sqlite(database, ProviderInputBudget()),
         ):
             pytest.fail("An immutable read would ignore a nonempty rollback journal")
@@ -1278,18 +1291,27 @@ def test_sqlite_refuses_invalid_header_before_opening_sidecars(
         "empty",
         "paired",
         "orphan",
+        "orphan_after_connect",
         pytest.param("empty_mode_mismatch", marks=_unix_permissions),
         pytest.param("shm_mode_mismatch", marks=_unix_permissions),
     ],
 )
-def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -> None:
+def test_sqlite_checks_rollback_with_leftover_wal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
     database = tmp_path / "source.sqlite"
-    with closing(sqlite3.connect(database)) as writer:
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
         writer.execute("CREATE TABLE records (payload TEXT)")
         writer.execute("INSERT INTO records VALUES ('safe')")
         writer.commit()
+    assert database.read_bytes()[19] == 1
     wal = Path(f"{database}-wal")
-    wal.write_bytes(b"" if layout.startswith("empty") else b"stale")
+    wal.write_bytes(
+        b""
+        if layout.startswith("empty") or layout == "orphan_after_connect"
+        else b"stale"
+    )
     shm = Path(f"{database}-shm")
     if layout == "paired":
         shm.write_bytes(bytes(32768))
@@ -1299,11 +1321,25 @@ def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -
         wal.chmod(0o600)
         shm.chmod(0o600)
     before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
-    if layout in ("orphan", "shm_mode_mismatch"):
+    if layout in ("orphan", "orphan_after_connect", "shm_mode_mismatch"):
+
+        def connect_with_wal_growth(database_uri: str, **kwargs):
+            assert layout == "orphan_after_connect", "Unsafe sidecars reached SQLite"
+            connection = connect(database_uri, **kwargs)
+            wal.write_bytes(b"stale")
+            before[wal] = _sqlite_file_state(wal)
+            return connection
+
+        monkeypatch.setattr(sqlite3, "connect", connect_with_wal_growth)
+        code = (
+            "provider_sqlite_wal_read_unavailable"
+            if layout == "shm_mode_mismatch"
+            else "provider_sqlite_wal_missing_shm"
+        )
         with (
             pytest.raises(
                 ProviderSQLiteSourceError,
-                match=r"^provider_sqlite_wal_read_unavailable$",
+                match=rf"^{code}$",
             ),
             open_provider_sqlite(database, ProviderInputBudget()),
         ):

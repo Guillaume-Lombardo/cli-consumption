@@ -113,7 +113,7 @@ statuses, malformed timestamps, inconsistent token compositions, out-of-range
 counters, unconstrained analytics labels, broken relationships, snapshots above
 250,000 records, and snapshot API requests above 32 MiB before opening a transaction. Errors
 use generic codes and do not echo rejected values. The supported snapshot schema range
-(1 to 4) is advertised by the collector capabilities endpoint so an incompatible client
+(1 to 8) is advertised by the collector capabilities endpoint so an incompatible client
 can stop before upload. Schema 2 adds the optional cache-write duration counter.
 Schema 4 adds the adapter normalization version per conversation, a bounded integer
 sent in snapshots and stored in SQL for replacement decisions. Reports, CSV, and
@@ -583,7 +583,7 @@ observations expire after 90 days. Opted-in runs purge expired rows in batches, 
 
 Statusline quota observations are local only. They are explicitly excluded from
 snapshot extraction, signed snapshot files, `upload-db`, sync, dashboards, and
-offline HTML. The snapshot schema is 7. The local `report blocks` view exposes
+offline HTML. The snapshot schema is 8. The local `report blocks` view exposes
 these observations without associating them with a conversation, machine, or
 account. The separate collector
 budget endpoint can publish a derived status with explicit operator authorization.

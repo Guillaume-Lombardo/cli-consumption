@@ -20,6 +20,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Attribute model calls, tokens, and estimated costs to the call's period when a
   turn spans a reporting boundary, including in dashboards and usage insights.
+- Report the collector as unready if either vendor analytics table is missing.
+- Refresh the public dashboard demo with 12 weeks of synthetic activity and
+  models from the bundled price catalog.
 
 ## [0.6.2] - 2026-12-05
 

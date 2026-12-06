@@ -19,10 +19,10 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
 - `adapters`: parse a CLI's local data into conversations, turns, model calls, tool
   calls, context-pressure samples, bounded turn settings, compactions, and content-free
   work-item intervals. Codex exposes the complete analytics contract. Aider, Amazon Q
-  Developer CLI, Amp, Cline CLI, Claude Code, Continue CLI, Crush, Cursor CLI, Gemini
-  CLI, GitHub Copilot CLI, Goose, Grok Build, Kilo Code, Kimi Code CLI, OpenCode,
-  OpenHands CLI, Pi, Plandex, and Qwen Code expose the reliable subset available in
-  each local store. The exact differences are maintained in
+  Developer CLI, Amp, Antigravity, Cline CLI, Claude Code, Continue CLI, Crush, Cursor
+  CLI, Gemini CLI, GitHub Copilot CLI, Goose, Grok Build, Kilo Code, Kimi Code CLI,
+  Mistral Vibe, OpenCode, OpenHands CLI, Pi, Plandex, and Qwen Code expose the reliable
+  subset available in each local store. The exact differences are maintained in
   [Provider support](provider-support.md).
 - `models`: define the strict, versioned transport boundary shared by offline and API
   ingestion.
@@ -125,7 +125,7 @@ The API is intentionally bounded. Separate bearer credentials protect `ingest`,
 `read`, and combined `read`/`export` operations; the legacy API token grants ingestion
 only. A production deployment still needs TLS, token rotation, backups, monitoring,
 and a reverse proxy or platform ingress. The collector limits snapshot bodies to 32 MiB
-including chunked requests, accepts snapshot schemas 1 to 7, and caps a snapshot at 250,000
+including chunked requests, accepts snapshot schemas 1 to 8, and caps a snapshot at 250,000
 normalized records. `/api/v1/capabilities` publishes these limits and the supported
 schema range so clients can fail before uploading incompatible data. One sync command
 reuses a single HTTP client and negotiates capabilities once for its endpoint. A

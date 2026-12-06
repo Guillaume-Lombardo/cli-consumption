@@ -18,7 +18,7 @@ its acceptance criteria and validation are complete.
 - Metadata-only central collection API
 - Opt-in CSV exports, a self-contained dashboard, and a share-safe dashboard profile
 - Context-pressure, work-item reliability, configuration-cohort, and delegation views
-- Strict snapshot schema v1 with bounded API ingestion and capability negotiation
+- Strict, versioned snapshot schema with bounded API ingestion and capability negotiation
 - Versioned SQLite/PostgreSQL migrations, safe legacy adoption, and retention previews
 - Central provider registry with privacy-minimized compatibility diagnostics
 - Deterministic, streamed, time-bounded exports with spreadsheet-safe CSV cells
@@ -29,9 +29,15 @@ its acceptance criteria and validation are complete.
   indexable reporting and retention predicates
 - Authenticated persistent Next.js dashboard backed only by bounded FastAPI reporting,
   with exact-selection offline downloads and a self-contained React/Tailwind export
-- Terminal and JSON reports with an estimated cost at public API list prices from a
-  versioned, bundled price table, limited to additive token semantics
+- Estimated costs at public API list prices in terminal and JSON reports, dashboards
+  (including share-safe views), and exports. Estimates use a bundled, versioned price
+  table and are limited to additive token semantics
   ([ADR 0008](decisions/0008-estimated-cost.md))
+- Terminal usage reports and quota windows, a Claude Code status line, and a
+  read-only MCP server for local usage aggregates
+- Opt-in OTLP metrics, Anthropic Claude Code Analytics imports, and aggregate git
+  activity, with optional identity where supported
+  ([ADR 0009](decisions/0009-optional-identity-and-integrations.md))
 
 ## Next provider increments
 
@@ -42,15 +48,10 @@ its acceptance criteria and validation are complete.
 3. Deepen provider-format diagnostics without exposing provider contents or paths.
 4. Expand cross-provider comparisons without treating unavailable dimensions as zero.
 
-## Next product increments
+## Further product direction
 
-- Estimated cost in the dashboard, its share-safe profile, and exports
-  ([ADR 0008](decisions/0008-estimated-cost.md))
-- Terminal reports, quota windows, a Claude Code status line, and a read-only MCP
-  server built on one shared aggregation layer
-- Optional, off-by-default user identity for team sources such as OpenTelemetry
-  metrics, vendor admin APIs, and aggregate git activity
-  ([ADR 0009](decisions/0009-optional-identity-and-integrations.md))
+- Extend vendor usage imports to GitHub Copilot and Cursor where the admin APIs
+  support the privacy boundary in [ADR 0009](decisions/0009-optional-identity-and-integrations.md).
 
 ## Later operational work
 

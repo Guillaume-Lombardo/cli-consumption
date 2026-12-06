@@ -9,7 +9,7 @@ import re
 import sqlite3
 import stat
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BufferedReader
@@ -569,9 +569,7 @@ def open_provider_sqlite(
         )
         # SQLite uses the format read version at offset 19 to recognize WAL.
         is_wal = read_version == 2
-        has_wal_pair = (
-            is_wal and wal in held and shm in held and held[shm].charged_size > 0
-        )
+        has_wal_pair = wal in held and shm in held
         immutable = is_wal and not has_wal_pair
         if immutable and wal in held and held[wal].charged_size:
             raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
@@ -605,13 +603,15 @@ def open_provider_sqlite(
             )
             if not late_source_change:
                 # SQLite may have failed to create the WAL in a read-only directory.
-                failed_read_version = _sqlite_read_version(
-                    descriptor, has_wal_sidecars=False
-                )
-                late_source_change = (
-                    failed_read_version is not None
-                    and failed_read_version != read_version
-                )
+                # If the probe fails, keep handling the original SQLite error.
+                with suppress(OSError):
+                    failed_read_version = _sqlite_read_version(
+                        descriptor, has_wal_sidecars=False
+                    )
+                    late_source_change = (
+                        failed_read_version is not None
+                        and failed_read_version != read_version
+                    )
             if late_source_change:
                 raise ProviderSQLiteSourceError(
                     "provider_sqlite_source_changed"

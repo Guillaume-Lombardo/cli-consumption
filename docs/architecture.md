@@ -447,11 +447,12 @@ before opening the original path with SQLite URI `mode=ro`. A missing or
 invalid database header alongside WAL or SHM is refused before connecting with
 `provider_sqlite_invalid_header`. A WAL database with
 a missing sidecar can use `immutable=1` if its WAL is absent or empty and there
-is no rollback journal. An empty SHM counts as missing. A nonempty WAL without a
-usable SHM is refused with `provider_sqlite_wal_missing_shm` when the database
-header indicates WAL. Other locked reads request `readonly_shm=1`. SQLite may
-inspect a leftover WAL even on a rollback-mode database. If it cannot open a
-snapshot with read-only SHM, the reader reports `provider_sqlite_wal_read_unavailable`.
+is no rollback journal. A nonempty WAL without a SHM is refused with
+`provider_sqlite_wal_missing_shm` when the database header indicates WAL. If both
+sidecars exist, including when SHM is empty, the reader lets SQLite attempt a
+locked read with `readonly_shm=1`. SQLite may inspect a leftover WAL even on a
+rollback-mode database. If it cannot open a snapshot with read-only SHM, the
+reader reports `provider_sqlite_wal_read_unavailable`.
 These exceptions describe an unreadable source and do not count as input-budget errors.
 
 The reader rechecks the header's read version after connecting and checks file

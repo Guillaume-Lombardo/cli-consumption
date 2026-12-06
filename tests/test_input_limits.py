@@ -559,13 +559,14 @@ def test_sqlite_reads_incomplete_wal_without_creating_sidecars(
     assert set(tmp_path.iterdir()) == before
 
 
-@pytest.mark.parametrize("empty_shm", [False, True])
-def test_sqlite_refuses_nonempty_wal_without_shm(
-    tmp_path: Path, empty_shm: bool
+@pytest.mark.parametrize("shm_present", [False, True])
+def test_sqlite_reads_nonempty_wal_if_shm_exists(
+    tmp_path: Path, shm_present: bool
 ) -> None:
     database = tmp_path / "source.sqlite"
     copy = tmp_path / "copy.sqlite"
     copy_wal = Path(f"{copy}-wal")
+    copy_shm = Path(f"{copy}-shm")
     with closing(sqlite3.connect(database)) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("PRAGMA wal_autocheckpoint=0")
@@ -577,17 +578,34 @@ def test_sqlite_refuses_nonempty_wal_without_shm(
         copy.write_bytes(database.read_bytes())
         copy_wal.write_bytes(Path(f"{database}-wal").read_bytes())
     assert copy_wal.stat().st_size > 0
-    if empty_shm:
-        Path(f"{copy}-shm").touch()
-    before = set(tmp_path.iterdir())
-    with (
-        pytest.raises(
-            ProviderSQLiteSourceError, match=r"^provider_sqlite_wal_missing_shm$"
-        ),
-        open_provider_sqlite(copy, ProviderInputBudget()),
-    ):
-        pytest.fail("A nonempty WAL needs its SHM sidecar")
-    assert set(tmp_path.iterdir()) == before
+    with closing(
+        sqlite3.connect(f"{copy.as_uri()}?mode=ro&immutable=1", uri=True)
+    ) as db:
+        assert db.execute("SELECT payload FROM records").fetchall() == []
+    if shm_present:
+        copy_shm.write_bytes(b"")
+    before = {
+        path: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in tmp_path.iterdir()
+    }
+
+    if shm_present:
+        with open_provider_sqlite(copy, ProviderInputBudget()) as reader:
+            assert reader.execute("SELECT payload FROM records").fetchall() == [
+                ("safe",)
+            ]
+    else:
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError, match=r"^provider_sqlite_wal_missing_shm$"
+            ),
+            open_provider_sqlite(copy, ProviderInputBudget()),
+        ):
+            pytest.fail("A nonempty WAL needs its SHM sidecar")
+    assert {
+        path: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in tmp_path.iterdir()
+    } == before
 
 
 def test_sqlite_refuses_ambiguous_wal_with_rollback_journal(tmp_path: Path) -> None:
@@ -687,8 +705,10 @@ def test_sqlite_reports_wal_transition_after_header_recheck(
                 after_transition = database.read_bytes()
             try:
                 if wal_creation_denied and sql == "SELECT 1 FROM sqlite_schema LIMIT 1":
-                    # Inject the error SQLite returns when it cannot create the WAL.
-                    raise sqlite3.OperationalError("unable to open database file")
+                    # Simulate SQLite failing to create the WAL.
+                    raise sqlite3.OperationalError(
+                        "attempt to write a readonly database"
+                    )
                 return super().execute(sql, parameters)
             except sqlite3.DatabaseError:
                 files_on_failure = set(tmp_path.iterdir())
@@ -725,6 +745,34 @@ def test_sqlite_reports_wal_transition_after_header_recheck(
     assert set(tmp_path.iterdir()) == remaining
     assert not wal.exists() or wal.stat().st_size == 0
     assert database.read_bytes() == after_transition
+
+
+def test_sqlite_setup_error_survives_failed_header_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+    original_error = sqlite3.OperationalError("unable to open database file")
+    probe_attempted = False
+
+    def refuse_header_probe(*args, **kwargs):
+        nonlocal probe_attempted
+        probe_attempted = True
+        raise OSError("header probe failed")
+
+    def refuse_connect(*args, **kwargs):
+        monkeypatch.setattr(_shared, "_sqlite_read_version", refuse_header_probe)
+        raise original_error
+
+    monkeypatch.setattr(sqlite3, "connect", refuse_connect)
+    with (
+        pytest.raises(sqlite3.OperationalError) as refused,
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("SQLite failed to open the database")
+    assert probe_attempted
+    assert refused.value is original_error
 
 
 @pytest.mark.parametrize("sidecar", ["none", "file", "directory"])

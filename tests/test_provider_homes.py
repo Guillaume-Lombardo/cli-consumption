@@ -231,7 +231,11 @@ def test_opencode_db_preserves_the_collection_limit_diagnostic(
 
 @pytest.mark.parametrize(
     "error_code",
-    ["provider_sqlite_source_changed", "provider_sqlite_wal_read_unavailable"],
+    [
+        "provider_sqlite_source_changed",
+        "provider_sqlite_wal_read_unavailable",
+        "provider_sqlite_invalid_header",
+    ],
 )
 def test_opencode_db_keeps_an_explicit_unreadable_source(
     local_home: Path, monkeypatch: pytest.MonkeyPatch, error_code: str
@@ -239,13 +243,24 @@ def test_opencode_db_keeps_an_explicit_unreadable_source(
     candidate = opencode_database(local_home / CANARY)
     monkeypatch.setenv("OPENCODE_DB", str(candidate))
 
-    def reject_read(path: Path) -> None:
-        assert path == candidate
-        raise ProviderSQLiteSourceError(error_code)
+    if error_code == "provider_sqlite_invalid_header":
+        wal = Path(f"{candidate}-wal")
+        with closing(sqlite3.connect(candidate)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            writer.execute("CREATE TABLE wal_fixture (id INTEGER)")
+            frames = wal.read_bytes()
+        assert frames
+        candidate.write_bytes(b"invalid SQLite header")
+        wal.write_bytes(frames)
+    else:
 
-    monkeypatch.setattr(
-        "cli_consumption.adapters.registry.validate_database_override", reject_read
-    )
+        def reject_read(path: Path) -> None:
+            assert path == candidate
+            raise ProviderSQLiteSourceError(error_code)
+
+        monkeypatch.setattr(
+            "cli_consumption.adapters.registry.validate_database_override", reject_read
+        )
     spec = resolve_adapter_spec("opencode")
     assert spec is not None
     assert detect_local_sources(spec) == LocalSources(

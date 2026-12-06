@@ -556,6 +556,43 @@ def _sqlite_read_version(descriptor: int) -> int | None:
     return None if header else 0
 
 
+def _sqlite_wal_metadata_would_change(
+    database: _HeldSQLiteFile,
+    wal: _HeldSQLiteFile | None,
+    shm: _HeldSQLiteFile | None,
+    *,
+    is_wal: bool,
+) -> bool:
+    if os.name != "posix" or wal is None:
+        return False
+    wal_metadata = os.fstat(wal.descriptor)
+    if not is_wal and wal_metadata.st_size == 0:
+        # The Unix VFS treats an empty leftover WAL as absent in rollback mode.
+        return False
+    main = os.fstat(database.descriptor)
+    mode = main.st_mode & 0o777
+    root = os.geteuid() == 0
+    # SQLite skips WAL fchown when the database's permission bits are zero.
+    sidecars = [(wal_metadata, mode != 0)]
+    if shm is not None:
+        sidecars.append((os.fstat(shm.descriptor), True))
+    for metadata, may_chown in sidecars:
+        # The Unix VFS can normalize sidecar permissions even on a read-only open.
+        if mode and metadata.st_size == 0 and (metadata.st_mode & 0o777) != mode:
+            return True
+        # A privileged fchown can clear these bits even with matching ownership.
+        if (
+            root
+            and may_chown
+            and (
+                metadata.st_mode & (stat.S_ISUID | stat.S_ISGID)
+                or (metadata.st_uid, metadata.st_gid) != (main.st_uid, main.st_gid)
+            )
+        ):
+            return True
+    return False
+
+
 @contextmanager
 def open_provider_sqlite(
     path: Path, budget: ProviderInputBudget
@@ -587,6 +624,12 @@ def open_provider_sqlite(
         immutable = read_version == 0 or (is_wal and not has_wal_pair)
         if immutable and wal in held and held[wal].charged_size:
             raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
+        if not immutable and _sqlite_wal_metadata_would_change(
+            held[path], held.get(wal), held.get(shm), is_wal=is_wal
+        ):
+            if not is_wal or held[wal].charged_size:
+                raise ProviderSQLiteSourceError("provider_sqlite_wal_read_unavailable")
+            immutable = True
         if immutable and journal in held:
             # Immutable SQLite would also ignore a possible hot rollback journal.
             raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
@@ -603,6 +646,10 @@ def open_provider_sqlite(
             _verify_sqlite_files(path, held, budget, immutable=immutable)
             if _sqlite_read_version(descriptor) != read_version:
                 raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+            if not immutable and _sqlite_wal_metadata_would_change(
+                held[path], held.get(wal), held.get(shm), is_wal=is_wal
+            ):
+                raise ProviderSQLiteSourceError("provider_sqlite_wal_read_unavailable")
             connection.execute("BEGIN")
             # BEGIN is deferred. Pin the snapshot before the caller can query.
             connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()

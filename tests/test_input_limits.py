@@ -2,11 +2,13 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -534,11 +536,37 @@ def test_sqlite_refuses_closed_wal_pair_before_first_read(
         assert set(tmp_path.iterdir()) == {database}
 
 
+def _sqlite_file_state(path: Path) -> tuple[bytes, int, int, int, int, int]:
+    metadata = path.stat()
+    return (
+        path.read_bytes(),
+        metadata.st_size,
+        metadata.st_mtime_ns,
+        metadata.st_mode,
+        metadata.st_uid,
+        metadata.st_gid,
+    )
+
+
+_unix_permissions = pytest.mark.skipif(os.name != "posix", reason="Unix permissions")
+
+
 @pytest.mark.parametrize(
-    "layout", ["wal_read_version", "shm_only", "empty_wal", "empty_wal_and_shm"]
+    ("layout", "mismatched_suffix"),
+    [
+        ("wal_read_version", None),
+        ("shm_only", None),
+        ("empty_wal", None),
+        ("empty_wal_and_shm", None),
+        pytest.param("empty_wal_and_shm", "-wal", marks=_unix_permissions),
+        pytest.param("empty_wal_and_shm", "-shm", marks=_unix_permissions),
+    ],
 )
 def test_sqlite_reads_wal_with_empty_or_missing_sidecars(
-    tmp_path: Path, layout: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layout: str,
+    mismatched_suffix: str | None,
 ) -> None:
     database = tmp_path / "source.sqlite"
     with closing(sqlite3.connect(database)) as writer:
@@ -558,16 +586,44 @@ def test_sqlite_reads_wal_with_empty_or_missing_sidecars(
         Path(f"{database}{suffix}").touch()
         if layout == "empty_wal_and_shm":
             Path(f"{database}-shm").touch()
-    before = set(tmp_path.iterdir())
+    if layout == "empty_wal_and_shm" and os.name == "posix":
+        for path in tmp_path.iterdir():
+            path.chmod(0o644)
+    if mismatched_suffix is not None:
+        Path(f"{database}{mismatched_suffix}").chmod(0o600)
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+    locked = layout == "empty_wal_and_shm" and mismatched_suffix is None
+    expected_mode = "readonly_shm=1" if locked else "immutable=1"
+    connect = sqlite3.connect
+
+    def connect_with_expected_mode(database_uri: str, **kwargs):
+        assert database_uri.endswith(f"?mode=ro&{expected_mode}")
+        return connect(database_uri, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_expected_mode)
     with open_provider_sqlite(database, ProviderInputBudget()) as reader:
         assert reader.execute("SELECT payload FROM records").fetchall() == [("safe",)]
-        assert set(tmp_path.iterdir()) == before
-    assert set(tmp_path.iterdir()) == before
+        assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
-@pytest.mark.parametrize("shm_present", [False, True])
-def test_sqlite_reads_nonempty_wal_if_shm_exists(
-    tmp_path: Path, shm_present: bool
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "missing",
+        "matching",
+        pytest.param("shm_mode_mismatch", marks=_unix_permissions),
+        pytest.param("shm_owner_mismatch", marks=_unix_permissions),
+        pytest.param("wal_owner_mismatch", marks=_unix_permissions),
+        pytest.param("shm_special_bits", marks=_unix_permissions),
+        pytest.param("wal_special_bits", marks=_unix_permissions),
+        pytest.param("base_mode_zero", marks=_unix_permissions),
+        pytest.param("base_mode_zero_wal_bits", marks=_unix_permissions),
+        pytest.param("base_mode_zero_shm_bits", marks=_unix_permissions),
+    ],
+)
+def test_sqlite_reads_nonempty_wal_with_compatible_shm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
 ) -> None:
     database = tmp_path / "source.sqlite"
     copy = tmp_path / "copy.sqlite"
@@ -588,30 +644,117 @@ def test_sqlite_reads_nonempty_wal_if_shm_exists(
         sqlite3.connect(f"{copy.as_uri()}?mode=ro&immutable=1", uri=True)
     ) as db:
         assert db.execute("SELECT payload FROM records").fetchall() == []
-    if shm_present:
+    if layout != "missing":
         copy_shm.write_bytes(b"")
-    before = {
-        path: (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in tmp_path.iterdir()
-    }
+        if os.name == "posix":
+            for path in (copy, copy_wal, copy_shm):
+                path.chmod(0o644)
+    if layout == "shm_mode_mismatch":
+        copy_shm.chmod(0o600)
+    special_bits_file = {
+        "shm_special_bits": copy_shm,
+        "wal_special_bits": copy_wal,
+        "base_mode_zero_wal_bits": copy_wal,
+        "base_mode_zero_shm_bits": copy_shm,
+    }.get(layout)
+    if special_bits_file is not None:
+        for path in (copy, copy_wal, copy_shm):
+            path.chmod(0o755)
+        special_bits_file.chmod(0o6755)
+        assert special_bits_file.stat().st_mode & 0o6000 == 0o6000
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+    zero_mode = layout.startswith("base_mode_zero")
+    if zero_mode or layout in ("shm_owner_mismatch", "wal_owner_mismatch"):
+        changed_file = (
+            copy
+            if zero_mode
+            else (copy_shm if layout == "shm_owner_mismatch" else copy_wal)
+        )
+        identity = changed_file.stat()
+        fstat = os.fstat
 
-    if shm_present:
+        def fstat_with_adjusted_metadata(descriptor: int):
+            metadata = fstat(descriptor)
+            if (metadata.st_dev, metadata.st_ino) == (identity.st_dev, identity.st_ino):
+                adjusted = Mock(spec=os.stat_result)
+                for field in (
+                    "st_dev",
+                    "st_ino",
+                    "st_mode",
+                    "st_size",
+                    "st_mtime_ns",
+                    "st_ctime_ns",
+                    "st_uid",
+                    "st_gid",
+                ):
+                    setattr(adjusted, field, getattr(metadata, field))
+                if zero_mode:
+                    adjusted.st_mode = stat.S_IFREG
+                else:
+                    adjusted.st_uid = metadata.st_uid + 1
+                return adjusted
+            return metadata
+
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+        monkeypatch.setattr(os, "fstat", fstat_with_adjusted_metadata)
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+
+    if layout in ("matching", "base_mode_zero", "base_mode_zero_wal_bits"):
         with open_provider_sqlite(copy, ProviderInputBudget()) as reader:
             assert reader.execute("SELECT payload FROM records").fetchall() == [
                 ("safe",)
             ]
     else:
+        code = (
+            "provider_sqlite_wal_missing_shm"
+            if layout == "missing"
+            else "provider_sqlite_wal_read_unavailable"
+        )
+
+        def unexpected_connect(*args, **kwargs):
+            pytest.fail("SQLite must not open the unsafe WAL layout")
+
+        monkeypatch.setattr(sqlite3, "connect", unexpected_connect)
         with (
-            pytest.raises(
-                ProviderSQLiteSourceError, match=r"^provider_sqlite_wal_missing_shm$"
-            ),
+            pytest.raises(ProviderSQLiteSourceError, match=rf"^{code}$"),
             open_provider_sqlite(copy, ProviderInputBudget()),
         ):
-            pytest.fail("A nonempty WAL needs its SHM sidecar")
-    assert {
-        path: (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in tmp_path.iterdir()
-    } == before
+            pytest.fail("A nonempty WAL needs a compatible SHM sidecar")
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
+
+
+@_unix_permissions
+def test_sqlite_rechecks_sidecar_mode_before_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+    wal = Path(f"{database}-wal")
+    shm = Path(f"{database}-shm")
+    wal.touch()
+    shm.touch()
+    for path in (database, wal, shm):
+        path.chmod(0o644)
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+
+    def connect_then_change_mode(database_uri: str, **kwargs):
+        connection = connect(database_uri, **kwargs)
+        shm.chmod(0o600)
+        before[shm] = _sqlite_file_state(shm)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_then_change_mode)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_wal_read_unavailable$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("A sidecar mode change must be caught before SQLite reads")
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
 def test_sqlite_refuses_ambiguous_wal_with_rollback_journal(tmp_path: Path) -> None:
@@ -933,7 +1076,16 @@ def test_sqlite_refuses_invalid_header_before_opening_sidecars(
     }
 
 
-@pytest.mark.parametrize("layout", ["empty", "paired", "orphan"])
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "empty",
+        "paired",
+        "orphan",
+        pytest.param("empty_mode_mismatch", marks=_unix_permissions),
+        pytest.param("shm_mode_mismatch", marks=_unix_permissions),
+    ],
+)
 def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -> None:
     database = tmp_path / "source.sqlite"
     with closing(sqlite3.connect(database)) as writer:
@@ -941,11 +1093,17 @@ def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -
         writer.execute("INSERT INTO records VALUES ('safe')")
         writer.commit()
     wal = Path(f"{database}-wal")
-    wal.write_bytes(b"" if layout == "empty" else b"stale")
+    wal.write_bytes(b"" if layout.startswith("empty") else b"stale")
+    shm = Path(f"{database}-shm")
     if layout == "paired":
-        Path(f"{database}-shm").write_bytes(bytes(32768))
-    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
-    if layout == "orphan":
+        shm.write_bytes(bytes(32768))
+    if layout in ("empty_mode_mismatch", "shm_mode_mismatch"):
+        shm.touch()
+        database.chmod(0o644)
+        wal.chmod(0o600)
+        shm.chmod(0o600)
+    before = {path: _sqlite_file_state(path) for path in tmp_path.iterdir()}
+    if layout in ("orphan", "shm_mode_mismatch"):
         with (
             pytest.raises(
                 ProviderSQLiteSourceError,
@@ -953,13 +1111,13 @@ def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -
             ),
             open_provider_sqlite(database, ProviderInputBudget()),
         ):
-            pytest.fail("SQLite cannot open a leftover WAL without SHM")
+            pytest.fail("SQLite cannot open a leftover WAL without a compatible SHM")
     else:
         with open_provider_sqlite(database, ProviderInputBudget()) as reader:
             assert reader.execute("SELECT payload FROM records").fetchall() == [
                 ("safe",)
             ]
-    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert {path: _sqlite_file_state(path) for path in tmp_path.iterdir()} == before
 
 
 def test_sqlite_keeps_locking_for_memory_journal(

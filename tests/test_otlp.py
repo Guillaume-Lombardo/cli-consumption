@@ -1223,7 +1223,7 @@ def test_client_budget_migration_round_trip(sqlite: Engine, postgresql: bool):
         with engine.connect() as connection:
             assert (
                 connection.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0017"
+                == "0018"
             )
         with pytest.raises(IntegrityError), engine.begin() as connection:
             connection.execute(

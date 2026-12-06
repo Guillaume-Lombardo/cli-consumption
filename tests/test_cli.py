@@ -928,6 +928,7 @@ def test_retention_is_a_preview_unless_apply_is_explicit(tmp_path: Path) -> None
         "ingestion_runs": 0,
         "statusline_quota_observations": 0,
         "metric_intervals": 0,
+        "vendor_claude_code_days": 0,
         "subagents": 0,
     }
 

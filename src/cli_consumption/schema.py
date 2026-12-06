@@ -24,7 +24,10 @@ class SchemaCompatibilityError(RuntimeError):
 # Stable signed-bigint advisory-lock namespace for ``b"cli-cons"``.
 POSTGRESQL_MIGRATION_LOCK = 7_164_216_750_902_308_467
 SQLITE_MIGRATION_LOCK_TIMEOUT_MS = 15_000
-CURRENT_DATABASE_REVISION = "0017"
+CURRENT_DATABASE_REVISION = "0018"
+TABLES_ADDED_IN_0018 = frozenset(
+    {"vendor_claude_code_daily", "vendor_claude_code_organization"}
+)
 COLUMNS_ADDED_IN_0017: dict[str, frozenset[str]] = {
     "tool_calls": frozenset({"outcome", "outcome_source"}),
 }
@@ -41,6 +44,7 @@ TABLE_ADDED_IN_0013 = "git_commits"
 TABLE_ADDED_IN_0012 = "rate_limit_samples"
 TABLE_ADDED_IN_0011 = "file_parse_cache"
 TABLES_ADDED_AFTER_0010 = {
+    *TABLES_ADDED_IN_0018,
     TABLE_ADDED_IN_0011,
     TABLE_ADDED_IN_0012,
     TABLE_ADDED_IN_0013,
@@ -255,6 +259,8 @@ BASELINE_COLUMNS: dict[str, frozenset[str]] = {
     ),
     "metric_retention": frozenset({"id", "cutoff_ns"}),
     "metric_write_budget": frozenset({"client", "second", "intervals", "series"}),
+    "vendor_claude_code_daily": frozenset({"day", "totals", "identities"}),
+    "vendor_claude_code_organization": frozenset({"id", "fingerprint"}),
     QUOTA_TABLE: frozenset(
         {"minute", "window", "observed_at", "used_percent", "resets_at"}
     ),
@@ -762,59 +768,56 @@ def upgrade_database(engine: Engine) -> None:
             current_heads = tuple(context.get_current_heads())
             adopt_revision: str | None = None
             if not current_heads:
+                from cli_consumption.storage import SCHEMA_TABLES
+
                 _preflight_unversioned(connection)
+                existing = set(inspect(connection).get_table_names())
+                pre_vendor = frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0018
                 if _matches_current_head_layout(connection):
                     adopt_revision = expected_heads[0]
-                elif TABLES_ADDED_IN_0015.intersection(
-                    inspect(connection).get_table_names()
-                ):
-                    from cli_consumption.storage import SCHEMA_TABLES
-
-                    if set(inspect(connection).get_table_names()) != set(
-                        SCHEMA_TABLES
-                    ) or not _matches_declared_layout(
-                        connection, frozenset(SCHEMA_TABLES), COLUMNS_ADDED_IN_0017
-                    ):
+                elif TABLES_ADDED_IN_0018.intersection(existing):
+                    _reject_unpublished_schema()
+                elif TABLES_ADDED_IN_0015.intersection(existing):
+                    if existing != pre_vendor:
                         _reject_unpublished_schema()
-                    adopt_revision = "0016"
-                elif QUOTA_TABLE in inspect(connection).get_table_names():
-                    from cli_consumption.storage import SCHEMA_TABLES
-
+                    if _matches_declared_layout(connection, pre_vendor):
+                        adopt_revision = "0017"
+                    elif _matches_declared_layout(
+                        connection, pre_vendor, COLUMNS_ADDED_IN_0017
+                    ):
+                        adopt_revision = "0016"
+                    else:
+                        _reject_unpublished_schema()
+                elif QUOTA_TABLE in existing:
                     if not _matches_declared_layout(
                         connection,
-                        frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0015,
+                        pre_vendor - TABLES_ADDED_IN_0015,
                         COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0014"
-                elif TABLE_ADDED_IN_0013 in inspect(connection).get_table_names():
-                    from cli_consumption.storage import SCHEMA_TABLES
-
+                elif TABLE_ADDED_IN_0013 in existing:
                     if not _matches_declared_layout(
                         connection,
-                        frozenset(SCHEMA_TABLES) - TABLES_ADDED_IN_0015 - {QUOTA_TABLE},
+                        pre_vendor - TABLES_ADDED_IN_0015 - {QUOTA_TABLE},
                         COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0013"
-                elif TABLE_ADDED_IN_0012 in inspect(connection).get_table_names():
-                    from cli_consumption.storage import SCHEMA_TABLES
-
+                elif TABLE_ADDED_IN_0012 in existing:
                     if not _matches_declared_layout(
                         connection,
-                        frozenset(SCHEMA_TABLES)
+                        pre_vendor
                         - TABLES_ADDED_IN_0015
                         - {TABLE_ADDED_IN_0013, QUOTA_TABLE},
                         COLUMNS_ADDED_IN_0017,
                     ):
                         _reject_unpublished_schema()
                     adopt_revision = "0012"
-                elif TABLE_ADDED_IN_0011 in inspect(connection).get_table_names():
-                    from cli_consumption.storage import SCHEMA_TABLES
-
+                elif TABLE_ADDED_IN_0011 in existing:
                     if not _matches_declared_layout(
                         connection,
-                        frozenset(SCHEMA_TABLES)
+                        pre_vendor
                         - TABLES_ADDED_IN_0015
                         - {TABLE_ADDED_IN_0012, TABLE_ADDED_IN_0013, QUOTA_TABLE},
                         COLUMNS_ADDED_IN_0017,

@@ -335,6 +335,68 @@ not provide high availability, horizontal scaling, off-host backups, a web appli
 firewall, denial-of-service protection, or a secrets manager integration. Normalized
 metadata and backups remain private even though prompts and responses are excluded.
 
+## Import Claude Code Analytics
+
+Schedule a one-shot job alongside the collector, using the existing deployment
+scheduler. Install `cli-consumption[sync]` for the job (`[sync,postgres]` for
+PostgreSQL) at the same version as the collector. Set `CLI_CONSUMPTION_DATABASE` to
+the collector database and grant the job HTTPS egress to `api.anthropic.com:443`.
+The reference Compose collector has an internal-only network. Run the job separately
+with access to the database and HTTPS egress, and leave the HTTP collector on its
+internal network.
+
+Run this command daily after the provider's one-hour freshness delay. For example, a
+systemd user timer can use `OnCalendar=*-*-* 04:15:00 Europe/Paris` and
+`Persistent=true` with a oneshot service whose `ExecStart` uses the full installed
+path to the command.
+
+```bash
+cli-consumption claude-code-analytics import
+```
+
+By default the job imports yesterday in UTC. Use `--day YYYY-MM-DD` on both commands
+below to retry a particular date or backfill after an outage. Run one job for one
+Claude Console organization per collector database. An unsuccessful import exits
+nonzero and keeps the previous daily report. Retrying starts at the first page and
+atomically replaces that day when all pages succeed. The first report with records
+binds the database to its Console organization. An empty response can mark a missing
+day as empty. It carries no organization ID, so it cannot replace a report with
+records.
+
+```bash
+cli-consumption claude-code-analytics import --day 2026-11-12
+cli-consumption claude-code-analytics show --day 2026-11-12 --share-safe
+```
+
+The JSON report labels its source as vendor data and gives estimated costs in
+microdollars (USD). Treat these values as usage estimates separate from invoices,
+local file usage, and OTLP. The integration covers activity authenticated against the
+Claude Console organization. Anthropic reports claude.ai subscription activity through
+other products. The request contract has been qualified against the
+[Analytics guide](https://platform.claude.com/docs/en/manage-claude/claude-code-analytics-api)
+and [API reference](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_claude_code)
+using synthetic responses. Requalify it on a real organization before relying on
+production coverage.
+
+Provision a dedicated, expiring Claude Console Admin API key for the target
+organization. Console Admin keys have organization-wide permissions and Anthropic
+does not offer an endpoint-only scope for this key type. The job uses only the
+published analytics GET endpoint, with certificate validation and no redirects or
+environment-provided proxies. Supply `ANTHROPIC_ADMIN_KEY` through the scheduler's
+secret environment injection for that job alone. Keep it out of command arguments,
+Compose manifests, shell traces and the collector server environment. Restrict
+access to the job and its environment as for any organization admin credential.
+Rotate before expiry by provisioning a new key, switching the job's secret, importing
+a date known to contain activity so the organization binding is checked, and revoking
+the old key after success. See
+[Admin API keys and tokens](https://platform.claude.com/docs/en/manage-claude/admin-api-keys).
+
+Use `import --identity` to opt into HMAC pseudonyms with a separate
+`CLI_CONSUMPTION_IDENTITY_KEY` of at least 32 bytes. Add `--raw-identity` only for
+deployments approved to retain plain email addresses. The read command requires
+`--include-identity` to display either form. See
+[retention and privacy](privacy.md#claude-code-analytics).
+
 ## Receive OTLP metrics
 
 Install `cli-consumption[otlp]` (combine with `postgres` for PostgreSQL).

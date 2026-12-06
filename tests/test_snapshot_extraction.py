@@ -370,7 +370,7 @@ def test_rejects_non_current_or_modified_schema_without_migrating(
     with check.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     assert revision == (
-        "0004" if mutation == "old" else "9999" if mutation == "new" else "0017"
+        "0004" if mutation == "old" else "9999" if mutation == "new" else "0018"
     )
     check.dispose()
 

@@ -209,6 +209,28 @@ arrive. See [ADR 0015](decisions/0015-otlp-metrics.md) for the reset, overlap, a
 file-priority rules, and the [deployment guide](deployment.md#receive-otlp-metrics)
 for the receiver and its response contract.
 
+## Claude Code Analytics
+
+The collector's scheduled one-shot command fetches a UTC day with a dedicated
+Admin API key. The Anthropic reader pins the endpoint and API version, validates
+the documented dimensions and metric types, and walks the opaque cursor until
+the end of the report. It caps the run at 100 pages of 100 records, 1 MiB per page,
+16 MiB per report, 10 seconds per HTTP timeout phase and a 90-second fetch deadline.
+Only bounded counters, four documented tool names, and bundled model identifiers
+enter the normalized report. Unrecognized model labels share an `other` bucket.
+The reader checks uniqueness across the documented dimensions of each user record
+within a day's report and rejects empty pages once pagination has started. Separate
+per-user totals are opt-in.
+
+The importer upserts one row per UTC day in `vendor_claude_code_daily` after the final
+valid page. The same transaction sets or checks the database's organization fingerprint
+in `vendor_claude_code_organization`. Empty reports without an organization ID can
+only fill a missing day. An interrupted or invalid fetch keeps the previous committed
+row and can restart from page one without duplicate days. The local snapshot, OTLP and
+dashboard contracts use their existing data sources. See
+[deployment](deployment.md#import-claude-code-analytics) and
+[privacy](privacy.md#claude-code-analytics).
+
 ## Storage
 
 SQLite is the zero-configuration default. PostgreSQL is selected by passing a
@@ -223,9 +245,9 @@ and avoid mixed-version access during migration. The detailed policy is recorded
 
 Snapshot extraction is the deliberate exception to migration-on-open. It accepts only
 an existing regular local SQLite file, opens it with URI `mode=ro` and SQLite
-`query_only`, starts an explicit read transaction, and requires both Alembic revision
-`0010` and the exact current table, column, type, nullability, key, constraint, and
-index layout. It never adopts, stamps, migrates, or repairs the source. A normal
+`query_only`, starts an explicit read transaction, and requires both the current
+Alembic revision and the exact current table, column, type, nullability, key,
+constraint, and index layout. It never adopts, stamps, migrates, or repairs the source. A normal
 read-only SQLite connection keeps committed WAL contents visible; every estimate and
 row query therefore observes the same database snapshot while collection may continue.
 An orphan `-wal` file without its `-shm` sidecar cannot be opened from a non-writable

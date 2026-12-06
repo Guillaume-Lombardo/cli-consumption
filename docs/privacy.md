@@ -758,3 +758,39 @@ file-derived token total. It omits series keys, identities, timestamps and
 session UUIDs. Snapshots, CSV, HTML, and existing reports, including share-safe
 outputs, omit all OTLP fields. See [receiver configuration and overlap
 rules](deployment.md#receive-otlp-metrics).
+
+## Claude Code Analytics
+
+The opt-in collector job reads daily Anthropic Console vendor aggregates. It keeps
+the UTC day, sessions, added and removed lines, commits, pull requests, accepted and
+rejected editing tool counts, and model-level token counters and USD cost estimates.
+The estimated cost is stored as integer microdollars. These data are separate from
+local usage and OTLP. Only built-in model identifiers appear in the report. Usage
+from unknown model labels is grouped under `other`. The importer discards the raw
+organization ID, terminal and subscription labels, remote flags, API key names,
+pagination cursors and upstream payloads. The organization ID is used transiently
+to check that pages belong to the same organization and to scope optional pseudonyms.
+A SHA-256 fingerprint binds the database to that organization. It stays in the
+database after report retention and can be matched against a known organization
+ID. The admin key is sent only in the Anthropic request header and is never placed
+in the database, report, or diagnostics.
+
+The job drops actor identity by default. `import --identity` groups `user_actor`
+rows by a pseudonym computed with HMAC-SHA-256 from the organization ID and
+lowercased email, using `CLI_CONSUMPTION_IDENTITY_KEY`. Pseudonyms remain linkable
+under the same key. `import --identity --raw-identity` stores the supplied email
+as plain text in a separate identity field. API actors contribute to daily totals
+in every mode and have no identity entry.
+
+`claude-code-analytics show` reads only daily totals by default. The private
+`--include-identity` option adds the identity breakdown. `--share-safe` always
+omits that breakdown. Snapshots, CSV, HTML, the dashboard API, MCP, and other
+reports exclude all vendor rows. A share-safe vendor report still reveals the day
+and aggregate activity, which can be identifying in a small organization.
+
+The normal `retention` command removes complete vendor days before the UTC date of
+its cutoff and deletes the attached identities with them. A successful reimport
+replaces the full day under the current identity mode. Disabling identity or
+rotating its key affects subsequent imports. Reimport or expire previous days to
+remove older identities from the database, and apply separate retention to backups
+and previously shared reports.

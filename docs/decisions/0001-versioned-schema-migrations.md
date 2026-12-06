@@ -94,6 +94,14 @@ upgrading. Downgrading to `0012` drops the counters and preserves all other data
 recollecting or replaying a transfer restores them. See
 [ADR 0014](0014-git-activity-counters.md).
 
+Revision `0018` adds `vendor_claude_code_daily` and
+`vendor_claude_code_organization` on SQLite and PostgreSQL. The UTC date is the daily
+report's primary key. Each report has required normalized totals and an optional
+identity breakdown. The single-row organization table holds the Console organization
+fingerprint independently of report retention. Unversioned `0017` layouts can be
+adopted before upgrading. Downgrade to `0017` drops both vendor tables and preserves
+other usage. Reimport retained dates to restore vendor reports after upgrading.
+
 Schema inspection, adoption, and migration are serialized for concurrent processes of
 the same application version in one outer transaction. SQLite waits at most 15 seconds
 for `BEGIN IMMEDIATE`, then holds that transaction across the decision and migration.

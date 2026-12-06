@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from types import ModuleType
@@ -106,12 +106,15 @@ app = typer.Typer(
     name="cli-consumption",
     help="Analyze AI coding CLI consumption without exporting conversation content.",
     no_args_is_help=True,
+    pretty_exceptions_show_locals=False,
 )
 snapshot_app = typer.Typer(
     help="Create and ingest signed, compressed metadata-only snapshot files.",
     no_args_is_help=True,
 )
 app.add_typer(snapshot_app, name="snapshot")
+analytics_app = typer.Typer(help="Import and read vendor-reported usage.")
+app.add_typer(analytics_app, name="claude-code-analytics")
 
 
 class _GitAuthors(StrEnum):
@@ -1495,6 +1498,7 @@ def retention_command(
                     "git_commits": result.git_commits,
                     "statusline_quota_observations": expired_quotas,
                     "metric_intervals": result.metric_intervals,
+                    "vendor_claude_code_days": result.vendor_claude_code_days,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1508,8 +1512,99 @@ def retention_command(
             f"{result.ingestion_runs} ingestion runs, "
             f"{result.git_commits} git commits, "
             f"{expired_quotas} expired statusline quota observations, "
-            f"{result.metric_intervals} metric intervals."
+            f"{result.metric_intervals} metric intervals, "
+            f"{result.vendor_claude_code_days} Claude Code vendor days."
         )
+
+
+def _analytics_day(day: str | None) -> date:
+    if day is None:
+        return datetime.now(UTC).date() - timedelta(days=1)
+    try:
+        parsed = date.fromisoformat(day)
+        if parsed.isoformat() == day:
+            return parsed
+    except ValueError:
+        pass
+    raise typer.BadParameter("Use a UTC date in YYYY-MM-DD format.", param_hint="--day")
+
+
+@analytics_app.command("import")
+def import_claude_code_analytics(
+    day: Annotated[
+        str | None, typer.Option(help="UTC day. Defaults to yesterday.")
+    ] = None,
+    database: Annotated[
+        str, typer.Option("--database", "-d", envvar="CLI_CONSUMPTION_DATABASE")
+    ] = "cli-consumption.sqlite",
+    identity: Annotated[
+        bool, typer.Option(help="Store HMAC-pseudonymized user emails.")
+    ] = False,
+    raw_identity: Annotated[
+        bool, typer.Option(help="Store raw emails when --identity is enabled.")
+    ] = False,
+) -> None:
+    """Fetch one complete day of Anthropic Console usage into the collector database."""
+    import asyncio
+
+    from cli_consumption.vendor_analytics import (
+        VendorAnalyticsError,
+        save_claude_code_day,
+    )
+
+    selected_day = _analytics_day(day)
+    if raw_identity and not identity:
+        raise typer.BadParameter("--raw-identity requires --identity.")
+    try:
+        from cli_consumption.adapters.claude_code_analytics import (
+            AnalyticsImportError,
+            fetch_daily_analytics,
+        )
+    except ModuleNotFoundError:
+        raise typer.BadParameter("Install cli-consumption[sync] for imports.") from None
+
+    try:
+        report = asyncio.run(
+            fetch_daily_analytics(
+                selected_day,
+                os.environ.get("ANTHROPIC_ADMIN_KEY", ""),
+                identity_mode="raw" if raw_identity else "hmac" if identity else "off",
+                identity_key=os.environ.get("CLI_CONSUMPTION_IDENTITY_KEY", ""),
+            )
+        )
+        with _usage_database(database, json_output=False) as engine:
+            initialize_database(engine)
+            save_claude_code_day(engine, selected_day, report)
+    except (AnalyticsImportError, VendorAnalyticsError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Imported Anthropic vendor data for {selected_day.isoformat()}.")
+
+
+@analytics_app.command("show")
+def show_claude_code_analytics(
+    day: Annotated[
+        str | None, typer.Option(help="UTC day. Defaults to yesterday.")
+    ] = None,
+    database: Annotated[
+        str, typer.Option("--database", "-d", envvar="CLI_CONSUMPTION_DATABASE")
+    ] = "cli-consumption.sqlite",
+    include_identity: Annotated[
+        bool, typer.Option(help="Include stored identities in this private report.")
+    ] = False,
+    share_safe: Annotated[
+        bool, typer.Option(help="Omit identities even when --include-identity is set.")
+    ] = False,
+) -> None:
+    """Read one day of Anthropic vendor data as JSON."""
+    from cli_consumption.vendor_analytics import read_claude_code_day
+
+    selected_day = _analytics_day(day)
+    with _usage_database(database, json_output=True, require_existing=True) as engine:
+        report = read_claude_code_day(
+            engine, selected_day, include_identity=include_identity and not share_safe
+        )
+    typer.echo(json.dumps(report, sort_keys=True))
 
 
 # Terminal usage reports -----------------------------------------------------

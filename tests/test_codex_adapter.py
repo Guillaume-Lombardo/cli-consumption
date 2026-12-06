@@ -215,6 +215,28 @@ def test_malformed_and_non_object_records_are_counted(
     assert len(snapshot.conversations) == 1
 
 
+def test_collect_keeps_rollouts_when_state_wal_is_unreadable(
+    tmp_path: Path, rollout_factory
+) -> None:
+    rollout_factory(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "source.sqlite")) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE thread_spawn_edges (parent_thread_id)")
+        writer.commit()
+        (tmp_path / "state_5.sqlite").write_bytes(
+            (tmp_path / "source.sqlite").read_bytes()
+        )
+        (tmp_path / "state_5.sqlite-wal").write_bytes(
+            (tmp_path / "source.sqlite-wal").read_bytes()
+        )
+
+    snapshot = CodexAdapter().collect([("desktop", tmp_path)])
+    assert len(snapshot.conversations) == 1
+    assert not snapshot.subagents
+    assert snapshot.malformed_records == 1
+    assert not (tmp_path / "state_5.sqlite-shm").exists()
+
+
 def test_subagent_metadata_excludes_agent_paths(
     tmp_path: Path, rollout_factory
 ) -> None:

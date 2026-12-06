@@ -765,9 +765,13 @@ The adapter discovers `opencode.db` and `opencode-<channel>.db` in OpenCode's XD
 directory (normally `~/.local/share/opencode/`). An explicit `--source` selects
 the directory to scan. During local discovery, `OPENCODE_DB` selects a single file.
 Absolute values select that path directly and relative values resolve under the data
-directory. A missing, inaccessible or invalid file, or `:memory:`, produces
-`provider_home_unavailable` without exposing the value or falling back. A collection
-safety limit produces `provider_limit_exceeded`. OpenCode
+directory. A missing, inaccessible or invalid file, or `:memory:`, normally
+produces `provider_home_unavailable` without exposing the value or falling back.
+The override stays selected when the reader hits a collection safety limit or
+reports a guarded SQLite source error, such as a changed file or an unavailable
+read-only WAL snapshot. Collection reports safety limits as `provider_limit_exceeded`.
+Provider diagnostics report a guarded SQLite source error as `degraded` with
+`inspection-failed`, leaving the configured file selected. OpenCode
 v2.4.4 shares `opencode.db` across its standard channels and gives other builds a
 channel-specific filename. [OpenCode database path resolver](https://github.com/sst/opencode/blob/v2.4.4/packages/cli/src/database-path.ts)
 

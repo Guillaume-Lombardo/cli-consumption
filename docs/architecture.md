@@ -443,12 +443,28 @@ limits use generic error codes and apply to local collection as well as snapshot
 sent to the API.
 
 The reader validates and holds descriptors for the database and visible sidecars
-before opening the original path with SQLite URI `mode=ro`. This requires an existing
-database and preserves access to committed WAL data. It verifies device/inode
-identity around extraction and charges observed growth. SQLite reopens paths itself,
-so a transient path substitution between identity checks can still reach SQLite.
-The checks also cannot detect a transient in-place overwrite or growth followed by
-truncation.
+before opening the original path with SQLite URI `mode=ro`. A missing or
+invalid database header alongside WAL or SHM is refused before connecting with
+`provider_sqlite_invalid_header`. A WAL database with
+a missing sidecar can use `immutable=1` if its WAL is absent or empty and there
+is no rollback journal. An empty SHM counts as missing. A nonempty WAL without a
+usable SHM is refused with `provider_sqlite_wal_missing_shm` when the database
+header indicates WAL. Other locked reads request `readonly_shm=1`. SQLite may
+inspect a leftover WAL even on a rollback-mode database. If it cannot open a
+snapshot with read-only SHM, the reader reports `provider_sqlite_wal_read_unavailable`.
+These exceptions describe an unreadable source and do not count as input-budget errors.
+
+The reader rechecks the header's read version after connecting and checks file
+identity before and after the first schema read, which establishes the snapshot
+before returning the connection. SQLite reopens paths itself. A change between
+the last check and that read can still reach SQLite, including a concurrent
+switch to WAL mode.
+
+The reader checks file identity around extraction and charges observed growth.
+Immutable reads also check for sidecar arrival and changes to file size or
+timestamps. Transient path substitutions, or an overwrite or checkpoint that
+leaves the same size within the filesystem's timestamp resolution, can escape
+these checks.
 
 Retention is an explicit two-step operation: `retention --keep-days N` reports what
 would be deleted, while `--apply` deletes old conversations (with cascading children),

@@ -1,7 +1,11 @@
 import json
 import os
+import shutil
 import sqlite3
-from contextlib import contextmanager, nullcontext
+import subprocess
+import sys
+from contextlib import closing, contextmanager, nullcontext
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -10,6 +14,7 @@ from cli_consumption.adapters import _shared
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
     ProviderInputBudget,
+    ProviderSQLiteSourceError,
     ensure_provider_sqlite_fields,
     iter_bounded_jsonl_bytes,
     iter_bounded_prefix_bytes,
@@ -340,6 +345,508 @@ def test_sqlite_budget_includes_live_wal_and_shm(
     writer.close()
 
 
+@pytest.mark.parametrize("live_wal", [False, True])
+def test_sqlite_reads_wal_database_without_creating_sidecars(
+    tmp_path: Path, live_wal: bool
+) -> None:
+    database = tmp_path / "source.sqlite"
+    wal = Path(f"{database}-wal")
+    shm = Path(f"{database}-shm")
+    with closing(sqlite3.connect(database)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.commit()
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+
+        if live_wal:
+            assert wal.stat().st_size > 0
+            assert shm.is_file()
+        else:
+            writer.close()
+            assert set(tmp_path.iterdir()) == {database}
+
+        before = set(tmp_path.iterdir())
+        with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+            if live_wal:
+                # The reader must already hold its snapshot before its first query.
+                writer.execute("INSERT INTO records VALUES ('later')")
+                writer.commit()
+            assert reader.execute("SELECT payload FROM records").fetchall() == [
+                ("safe",)
+            ]
+            assert set(tmp_path.iterdir()) == before
+        assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("crashed", [False, True])
+def test_sqlite_reads_wal_without_changing_shared_memory(
+    tmp_path: Path, crashed: bool
+) -> None:
+    database = tmp_path / "source.sqlite"
+    # A separate process prevents SQLite from reusing the writer's SHM mapping.
+    script = """
+import os
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("CREATE TABLE records (payload TEXT)")
+db.commit()
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+db.execute("INSERT INTO records VALUES ('safe')")
+db.commit()
+print("ready", flush=True)
+if sys.argv[2] == "crash":
+    os._exit(0)
+sys.stdin.read()
+db.close()
+"""
+    mode = "crash" if crashed else "live"
+    with subprocess.Popen(  # noqa: S603 - Fixed script using a synthetic database.
+        [sys.executable, "-c", script, str(database), mode],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as writer:
+        try:
+            assert writer.stdout is not None
+            assert writer.stdout.readline().strip() == "ready"
+            if crashed:
+                assert writer.wait(timeout=10) == 0
+                copy = tmp_path / "copy.sqlite"
+                for suffix in ("", "-wal", "-shm"):
+                    shutil.copyfile(f"{database}{suffix}", f"{copy}{suffix}")
+                database = copy
+            else:
+                assert writer.poll() is None
+
+            shm = Path(f"{database}-shm")
+            before = sha256(shm.read_bytes()).digest()
+            with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+                assert reader.execute("SELECT payload FROM records").fetchall() == [
+                    ("safe",)
+                ]
+            assert sha256(shm.read_bytes()).digest() == before
+        finally:
+            writer.communicate(timeout=10)
+
+
+def test_sqlite_reads_binary_header_with_dos_eof_byte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA application_id=26")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+    assert database.read_bytes()[68:72] == b"\x00\x00\x00\x1a"
+    Path(f"{database}-wal").touch()
+
+    real_open = os.open
+    native_binary = getattr(os, "O_BINARY", 0)
+    binary_flag = native_binary or 1 << 29
+    monkeypatch.setattr(os, "O_BINARY", binary_flag, raising=False)
+
+    def open_binary(path, flags, *args, **kwargs):
+        assert flags & binary_flag
+        if not native_binary:
+            flags &= ~binary_flag
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", open_binary)
+    with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+        assert reader.execute("SELECT payload FROM records").fetchall() == [("safe",)]
+
+
+def test_sqlite_reports_readonly_wal_open_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+
+    class RefusedRead(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "SELECT 1 FROM sqlite_schema LIMIT 1":
+                raise sqlite3.OperationalError("private-canary")
+            return super().execute(sql, parameters)
+
+    with closing(connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.commit()
+        shm = Path(f"{database}-shm")
+        before = sha256(shm.read_bytes()).digest()
+
+        def readonly_connection(database_uri: str, **kwargs):
+            assert database_uri.endswith("?mode=ro&readonly_shm=1")
+            return connect(database_uri, factory=RefusedRead, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", readonly_connection)
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError,
+                match=r"^provider_sqlite_wal_read_unavailable$",
+            ),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("SQLite refused the read-only WAL snapshot")
+        assert sha256(shm.read_bytes()).digest() == before
+
+
+def test_sqlite_refuses_closed_wal_pair_before_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.commit()
+        assert Path(f"{database}-wal").is_file()
+        assert Path(f"{database}-shm").is_file()
+
+        def close_writer_then_connect(database_arg: str, **kwargs):
+            writer.close()
+            assert set(tmp_path.iterdir()) == {database}
+            return connect(database_arg, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", close_writer_then_connect)
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+            ),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("The inventoried WAL pair disappeared")
+        assert set(tmp_path.iterdir()) == {database}
+
+
+@pytest.mark.parametrize(
+    "layout", ["wal_read_version", "shm_only", "empty_wal", "empty_wal_and_shm"]
+)
+def test_sqlite_reads_incomplete_wal_without_creating_sidecars(
+    tmp_path: Path, layout: str
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+
+    if layout == "wal_read_version":
+        with database.open("r+b") as handle:
+            handle.seek(18)
+            assert handle.read(2) == b"\x02\x02"
+            handle.seek(18)
+            handle.write(b"\x01\x02")
+    else:
+        suffix = "-shm" if layout == "shm_only" else "-wal"
+        Path(f"{database}{suffix}").touch()
+        if layout == "empty_wal_and_shm":
+            Path(f"{database}-shm").touch()
+    before = set(tmp_path.iterdir())
+    with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+        assert reader.execute("SELECT payload FROM records").fetchall() == [("safe",)]
+        assert set(tmp_path.iterdir()) == before
+    assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("empty_shm", [False, True])
+def test_sqlite_refuses_nonempty_wal_without_shm(
+    tmp_path: Path, empty_shm: bool
+) -> None:
+    database = tmp_path / "source.sqlite"
+    copy = tmp_path / "copy.sqlite"
+    copy_wal = Path(f"{copy}-wal")
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.commit()
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+        copy.write_bytes(database.read_bytes())
+        copy_wal.write_bytes(Path(f"{database}-wal").read_bytes())
+    assert copy_wal.stat().st_size > 0
+    if empty_shm:
+        Path(f"{copy}-shm").touch()
+    before = set(tmp_path.iterdir())
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_wal_missing_shm$"
+        ),
+        open_provider_sqlite(copy, ProviderInputBudget()),
+    ):
+        pytest.fail("A nonempty WAL needs its SHM sidecar")
+    assert set(tmp_path.iterdir()) == before
+
+
+def test_sqlite_refuses_ambiguous_wal_with_rollback_journal(tmp_path: Path) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+    journal = Path(f"{database}-journal")
+    journal.touch()
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("An immutable read would ignore the rollback journal")
+    assert set(tmp_path.iterdir()) == {database, journal}
+
+
+@pytest.mark.parametrize("sidecar_suffix", ["-wal", "-shm", "-journal"])
+def test_sqlite_rejects_sidecar_appearing_during_immutable_read(
+    tmp_path: Path, sidecar_suffix: str
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()) as reader,
+    ):
+        reader.execute("SELECT payload FROM records").fetchall()
+        Path(f"{database}{sidecar_suffix}").touch()
+
+
+def test_sqlite_pins_rollback_snapshot_before_wal_transition(tmp_path: Path) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database, timeout=0)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+                writer.execute("PRAGMA journal_mode=WAL").fetchone()
+            assert reader.execute("SELECT * FROM records").fetchall() == []
+            assert set(tmp_path.iterdir()) == {database}
+
+
+def test_sqlite_refuses_wal_transition_during_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+
+    def switch_to_wal_then_connect(database_uri: str, **kwargs):
+        with closing(connect(database)) as writer:
+            assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        assert set(tmp_path.iterdir()) == {database}
+        return connect(database_uri, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", switch_to_wal_then_connect)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The database changed journal modes during connection setup")
+    assert set(tmp_path.iterdir()) == {database}
+
+
+def test_sqlite_reports_wal_transition_after_header_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+
+    class LateTransition(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "BEGIN":
+                with closing(connect(database)) as writer:
+                    assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == (
+                        "wal",
+                    )
+            return super().execute(sql, parameters)
+
+    def connect_with_transition(database_uri: str, **kwargs):
+        return connect(database_uri, factory=LateTransition, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_transition)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The late journal transition must be reported")
+
+
+@pytest.mark.parametrize("sidecar", ["none", "file", "directory"])
+def test_sqlite_reports_late_sidecar_when_database_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sidecar: str
+) -> None:
+    database = tmp_path / "source.sqlite"
+    wal = Path(f"{database}-wal")
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+
+    class LateHeaderChange(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "BEGIN":
+                with database.open("r+b") as handle:
+                    handle.write(b"invalid database header")
+                if sidecar == "file":
+                    wal.touch()
+                elif sidecar == "directory":
+                    wal.mkdir()
+            return super().execute(sql, parameters)
+
+    def connect_with_header_change(database_uri: str, **kwargs):
+        return connect(database_uri, factory=LateHeaderChange, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_header_change)
+    with (
+        pytest.raises(sqlite3.DatabaseError) as refused,
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The invalid database must be refused")
+
+    if sidecar == "none":
+        assert refused.value.sqlite_errorcode == sqlite3.SQLITE_NOTADB
+    else:
+        assert isinstance(refused.value, ProviderSQLiteSourceError)
+        assert str(refused.value) == "provider_sqlite_source_changed"
+        assert wal.exists()
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"",
+        b"SQLite format 3\0" + bytes(83),
+        bytes(100),
+        b"SQLite format 3\0\x10\x00\x01\x03" + bytes(80),
+    ],
+)
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+def test_sqlite_refuses_invalid_header_before_opening_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: bytes, suffix: str
+) -> None:
+    database = tmp_path / "source.sqlite"
+    database.write_bytes(header)
+    sidecar = Path(f"{database}{suffix}")
+    sidecar.write_bytes(b"synthetic sidecar")
+
+    def unexpected_connect(*args, **kwargs):
+        pytest.fail("SQLite must not open an invalid header with a WAL or SHM")
+
+    monkeypatch.setattr(sqlite3, "connect", unexpected_connect)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_invalid_header$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The incomplete database must be refused")
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == {
+        database: header,
+        sidecar: b"synthetic sidecar",
+    }
+
+
+@pytest.mark.parametrize("layout", ["empty", "paired", "orphan"])
+def test_sqlite_checks_rollback_with_leftover_wal(tmp_path: Path, layout: str) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('safe')")
+        writer.commit()
+    wal = Path(f"{database}-wal")
+    wal.write_bytes(b"" if layout == "empty" else b"stale")
+    if layout == "paired":
+        Path(f"{database}-shm").write_bytes(bytes(32768))
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    if layout == "orphan":
+        with (
+            pytest.raises(
+                ProviderSQLiteSourceError,
+                match=r"^provider_sqlite_wal_read_unavailable$",
+            ),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("SQLite cannot open a leftover WAL without SHM")
+    else:
+        with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+            assert reader.execute("SELECT payload FROM records").fetchall() == [
+                ("safe",)
+            ]
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_sqlite_keeps_locking_for_memory_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA page_size=1024")
+        writer.execute("PRAGMA cache_size=1")
+        assert writer.execute("PRAGMA journal_mode=MEMORY").fetchone() == ("memory",)
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.executemany("INSERT INTO records VALUES (?)", [("a" * 800,)] * 10)
+        writer.commit()
+        # A small cache spills dirty pages to the database during the update.
+        writer.execute("UPDATE records SET payload = ?", ("b" * 800,))
+        assert set(tmp_path.iterdir()) == {database}
+
+        connect = sqlite3.connect
+
+        def no_wait(database_uri: str, **kwargs):
+            return connect(database_uri, timeout=0, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", no_wait)
+        with (
+            pytest.raises(sqlite3.OperationalError, match="database is locked"),
+            open_provider_sqlite(database, ProviderInputBudget()),
+        ):
+            pytest.fail("The rollback snapshot must respect the writer's lock")
+
+
+def test_sqlite_rejects_wal_checkpoint_during_immutable_read(tmp_path: Path) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE records (payload TEXT)")
+        writer.execute("INSERT INTO records VALUES ('before')")
+        writer.commit()
+    initial = database.stat()
+    os.utime(database, ns=(initial.st_atime_ns, initial.st_mtime_ns - 10_000_000_000))
+
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()) as reader,
+    ):
+        assert reader.execute("SELECT payload FROM records").fetchall() == [("before",)]
+        with closing(sqlite3.connect(database)) as writer:
+            writer.execute("UPDATE records SET payload = 'after'")
+            writer.commit()
+        assert set(tmp_path.iterdir()) == {database}
+        assert database.stat().st_size == initial.st_size
+
+
 def test_sqlite_budget_charges_sidecar_growth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -408,7 +915,7 @@ def test_sqlite_detects_symlink_substitution_during_open(
 
     monkeypatch.setattr("cli_consumption.adapters._shared.sqlite3.connect", substitute)
     with (
-        pytest.raises(ProviderDataLimitError) as error,
+        pytest.raises(ProviderSQLiteSourceError) as error,
         open_provider_sqlite(database, ProviderInputBudget()),
     ):
         pass

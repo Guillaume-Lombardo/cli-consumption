@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -60,23 +61,37 @@ class _InvalidRecord(ValueError):
     """An invalid identity, row, or protobuf value."""
 
 
+def _t3_profiles(home: Path) -> Iterator[Path]:
+    try:
+        with os.scandir(home) as entries:
+            for entry in entries:
+                if not _T3_PROFILE.fullmatch(entry.name):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    profile = Path(entry.path) / "antigravity-acp"
+                    if not profile.is_symlink() and profile.is_dir():
+                        yield profile
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+
 def _databases(home: Path) -> Iterator[Path]:
-    # The allowlist excludes credentials, annotations, caches and brain content.
     # A store can be an individual profile or the T3 directory containing profiles.
-    roots = (
-        path
-        for path in home.glob("*/antigravity-acp")
-        if _T3_PROFILE.fullmatch(path.parent.name)
-        and not path.is_symlink()
-        and not path.parent.is_symlink()
-    )
-    for root in chain((home,), roots):
+    for root in chain((home,), _t3_profiles(home)):
         directory = root / "conversations"
-        if directory.is_symlink():
+        try:
+            if directory.is_symlink():
+                continue
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.endswith(".db") and _UUID.fullmatch(entry.name[:-3]):
+                        yield Path(entry.path)
+        except OSError:
             continue
-        for path in directory.glob("*.db"):
-            if _UUID.fullmatch(path.stem):
-                yield path
 
 
 def has_antigravity_store(home: Path) -> bool:

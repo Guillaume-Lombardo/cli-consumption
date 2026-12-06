@@ -465,12 +465,16 @@ These exceptions describe an unreadable source and do not count as input-budget 
 
 The reader rechecks the header's read version after connecting and checks file
 identity before and after the first schema read, which establishes the snapshot
-before returning the connection. SQLite reopens paths itself. A change between
-the last check and that read can still reach SQLite. If a writer switches a
-rollback database to WAL mode and closes in that window, SQLite may create an
-empty WAL despite `mode=ro`. The reader reports `provider_sqlite_source_changed`
-and leaves the WAL in place. If the store stays in that state, the next read uses
-`immutable=1`.
+before returning the connection. For a locked read with both sidecars, it checks
+that they are still present just before that read. A writer can switch a
+rollback database to WAL mode and close, or the last writer on a WAL database
+can close and remove its sidecars. If either happens between the last check and
+the schema read, the Unix read-only SHM path can leave an empty WAL without
+recreating SHM. The reader reports `provider_sqlite_source_changed` and leaves
+any empty WAL in place. If the store stays in that state, the next read uses
+`immutable=1`. The Python standard library's SQLite interface cannot prevent
+this VFS open from creating the WAL. Reading from a private copy is tracked in
+[G1L-938](https://linear.app/g1lom/issue/G1L-938/lire-les-bases-sqlite-des-fournisseurs-depuis-une-copie-privee).
 
 The reader checks file identity around extraction and charges observed growth.
 Immutable reads also check for sidecar arrival and changes to file size or

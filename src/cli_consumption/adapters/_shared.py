@@ -651,7 +651,14 @@ def open_provider_sqlite(
             ):
                 raise ProviderSQLiteSourceError("provider_sqlite_wal_read_unavailable")
             connection.execute("BEGIN")
-            # BEGIN is deferred. Pin the snapshot before the caller can query.
+            # BEGIN is deferred. Check that the last writer has not removed
+            # the sidecars before the schema read pins the snapshot.
+            if (
+                not immutable
+                and has_wal_pair
+                and not (provider_file_present(wal) and provider_file_present(shm))
+            ):
+                raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
             connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
         except sqlite3.DatabaseError as error:
             if isinstance(error, ProviderSQLiteSourceError):
@@ -708,17 +715,10 @@ def _verify_sqlite_files(
     *,
     immutable: bool,
 ) -> None:
-    for candidate in _sqlite_paths(path):
-        item = held.get(candidate)
-        if item is None:
-            if candidate != path and provider_file_present(candidate):
-                if immutable:
-                    raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
-                item = _hold_sqlite_file(candidate)
-                held[candidate] = item
-                budget.sqlite_files(item.charged_size)
-            continue
-        metadata = os.fstat(item.descriptor)
+    # A checkpoint can enlarge the database and remove its sidecars. Check
+    # every held file's identity before charging growth.
+    sizes: dict[Path, int] = {}
+    for candidate, item in held.items():
         try:
             current = candidate.stat(follow_symlinks=False)
         except OSError:
@@ -737,9 +737,21 @@ def _verify_sqlite_files(
             item.changed_ns,
         ):
             raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
-        if metadata.st_size > item.charged_size:
-            budget.sqlite_files(metadata.st_size - item.charged_size)
-            item.charged_size = metadata.st_size
+        sizes[candidate] = current.st_size
+    for candidate in _sqlite_paths(path):
+        item = held.get(candidate)
+        if item is None:
+            if candidate != path and provider_file_present(candidate):
+                if immutable:
+                    raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
+                item = _hold_sqlite_file(candidate)
+                held[candidate] = item
+                budget.sqlite_files(item.charged_size)
+            continue
+        size = sizes[candidate]
+        if size > item.charged_size:
+            budget.sqlite_files(size - item.charged_size)
+            item.charged_size = size
 
 
 def ensure_provider_sqlite_fields(

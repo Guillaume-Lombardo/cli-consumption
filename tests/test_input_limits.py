@@ -383,13 +383,7 @@ def test_sqlite_reads_wal_database_without_creating_sidecars(
         assert set(tmp_path.iterdir()) == before
 
 
-@pytest.mark.parametrize("crashed", [False, True])
-def test_sqlite_reads_wal_without_changing_shared_memory(
-    tmp_path: Path, crashed: bool
-) -> None:
-    database = tmp_path / "source.sqlite"
-    # A separate process prevents SQLite from reusing the writer's SHM mapping.
-    script = """
+_WAL_WRITER_SCRIPT = """
 import os
 import sqlite3
 import sys
@@ -401,6 +395,8 @@ db.execute("CREATE TABLE records (payload TEXT)")
 db.commit()
 db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 db.execute("INSERT INTO records VALUES ('safe')")
+if sys.argv[2] == "growing":
+    db.execute("CREATE TABLE checkpoint_growth (id INTEGER)")
 db.commit()
 print("ready", flush=True)
 if sys.argv[2] == "crash":
@@ -408,9 +404,17 @@ if sys.argv[2] == "crash":
 sys.stdin.read()
 db.close()
 """
+
+
+@pytest.mark.parametrize("crashed", [False, True])
+def test_sqlite_reads_wal_without_changing_shared_memory(
+    tmp_path: Path, crashed: bool
+) -> None:
+    database = tmp_path / "source.sqlite"
+    # A separate process prevents SQLite from reusing the writer's SHM mapping.
     mode = "crash" if crashed else "live"
     with subprocess.Popen(  # noqa: S603 - Fixed script using a synthetic database.
-        [sys.executable, "-c", script, str(database), mode],
+        [sys.executable, "-c", _WAL_WRITER_SCRIPT, str(database), mode],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -549,6 +553,95 @@ def _sqlite_file_state(path: Path) -> tuple[bytes, int, int, int, int, int]:
 
 
 _unix_permissions = pytest.mark.skipif(os.name != "posix", reason="Unix permissions")
+
+
+@_unix_permissions
+@pytest.mark.parametrize(
+    "close_before",
+    ["BEGIN", "SELECT 1 FROM sqlite_schema LIMIT 1"],
+    ids=["before-final-check", "before-schema-read"],
+)
+def test_sqlite_handles_last_wal_writer_closing_during_snapshot_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, close_before: str
+) -> None:
+    database = tmp_path / "source.sqlite"
+    wal = Path(f"{database}-wal")
+    shm = Path(f"{database}-shm")
+    connect = sqlite3.connect
+    after_writer = None
+    files_after_schema = None
+
+    with subprocess.Popen(  # noqa: S603 - Fixed script using a synthetic database.
+        [sys.executable, "-c", _WAL_WRITER_SCRIPT, str(database), "growing"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as writer:
+        try:
+            assert writer.stdout is not None
+            assert writer.stdout.readline().strip() == "ready"
+            assert set(tmp_path.iterdir()) == {database, wal, shm}
+            before_size = database.stat().st_size
+            monkeypatch.setattr(
+                _shared,
+                "MAX_PROVIDER_SQLITE_BYTES",
+                sum(path.stat().st_size for path in tmp_path.iterdir()),
+            )
+
+            class ClosingWriter(sqlite3.Connection):
+                def execute(self, sql, parameters=(), /):
+                    nonlocal after_writer, files_after_schema
+                    if sql != close_before:
+                        return super().execute(sql, parameters)
+                    assert writer.poll() is None
+                    writer.communicate(timeout=10)
+                    assert writer.returncode == 0
+                    assert set(tmp_path.iterdir()) == {database}
+                    assert database.stat().st_size > before_size
+                    # Capture the state after the writer's checkpoint.
+                    after_writer = _sqlite_file_state(database)
+                    try:
+                        return super().execute(sql, parameters)
+                    finally:
+                        if sql != "BEGIN":
+                            files_after_schema = set(tmp_path.iterdir())
+
+            def connect_with_writer(database_uri: str, **kwargs):
+                assert database_uri.endswith("?mode=ro&readonly_shm=1")
+                return connect(database_uri, factory=ClosingWriter, **kwargs)
+
+            monkeypatch.setattr(sqlite3, "connect", connect_with_writer)
+            with (
+                pytest.raises(
+                    ProviderSQLiteSourceError, match=r"^provider_sqlite_source_changed$"
+                ),
+                open_provider_sqlite(database, ProviderInputBudget()),
+            ):
+                pytest.fail("The last writer closed before the snapshot was pinned")
+        finally:
+            if writer.poll() is None:
+                writer.communicate(timeout=10)
+
+    remaining = set(tmp_path.iterdir())
+    assert remaining == {database} or (
+        close_before != "BEGIN"
+        and remaining == {database, wal}
+        and wal.stat().st_size == 0
+    )
+    if close_before != "BEGIN":
+        assert remaining == files_after_schema
+    assert _sqlite_file_state(database) == after_writer
+
+    def connect_for_retry(database_uri: str, **kwargs):
+        assert database_uri.endswith("?mode=ro&immutable=1")
+        return connect(database_uri, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_for_retry)
+    with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+        assert reader.execute("SELECT payload FROM records").fetchall() == [("safe",)]
+    assert set(tmp_path.iterdir()) == remaining
+    assert not wal.exists() or wal.stat().st_size == 0
+    assert _sqlite_file_state(database) == after_writer
 
 
 @pytest.mark.parametrize(

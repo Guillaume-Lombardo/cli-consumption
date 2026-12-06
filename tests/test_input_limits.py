@@ -436,17 +436,23 @@ db.close()
             writer.communicate(timeout=10)
 
 
+@pytest.mark.parametrize("page_size", [4096, 65536])
 def test_sqlite_reads_binary_header_with_dos_eof_byte(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page_size: int
 ) -> None:
     database = tmp_path / "source.sqlite"
     with closing(sqlite3.connect(database)) as writer:
+        writer.execute(f"PRAGMA page_size={page_size}")
         writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("PRAGMA application_id=26")
         writer.execute("CREATE TABLE records (payload TEXT)")
         writer.execute("INSERT INTO records VALUES ('safe')")
         writer.commit()
-    assert database.read_bytes()[68:72] == b"\x00\x00\x00\x1a"
+    header = database.read_bytes()[:100]
+    assert int.from_bytes(header[16:18], "big") == (
+        1 if page_size == 65536 else page_size
+    )
+    assert header[68:72] == b"\x00\x00\x00\x1a"
     Path(f"{database}-wal").touch()
 
     real_open = os.open
@@ -531,7 +537,7 @@ def test_sqlite_refuses_closed_wal_pair_before_first_read(
 @pytest.mark.parametrize(
     "layout", ["wal_read_version", "shm_only", "empty_wal", "empty_wal_and_shm"]
 )
-def test_sqlite_reads_incomplete_wal_without_creating_sidecars(
+def test_sqlite_reads_wal_with_empty_or_missing_sidecars(
     tmp_path: Path, layout: str
 ) -> None:
     database = tmp_path / "source.sqlite"
@@ -747,25 +753,38 @@ def test_sqlite_reports_wal_transition_after_header_recheck(
     assert database.read_bytes() == after_transition
 
 
-def test_sqlite_setup_error_survives_failed_header_probe(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("probe", ["header", "sidecar"])
+def test_sqlite_setup_error_survives_failed_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, probe: str
 ) -> None:
     database = tmp_path / "source.sqlite"
-    with closing(sqlite3.connect(database)) as writer:
+    connect = sqlite3.connect
+    with closing(connect(database)) as writer:
         writer.execute("CREATE TABLE records (payload TEXT)")
     original_error = sqlite3.OperationalError("unable to open database file")
     probe_attempted = False
 
-    def refuse_header_probe(*args, **kwargs):
+    def refuse_probe(*args, **kwargs):
         nonlocal probe_attempted
         probe_attempted = True
+        if probe == "sidecar":
+            raise PermissionError("sidecar probe failed")
         raise OSError("header probe failed")
 
-    def refuse_connect(*args, **kwargs):
-        monkeypatch.setattr(_shared, "_sqlite_read_version", refuse_header_probe)
-        raise original_error
+    class RefusedRead(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "SELECT 1 FROM sqlite_schema LIMIT 1":
+                if probe == "sidecar":
+                    monkeypatch.setattr(_shared, "provider_file_present", refuse_probe)
+                else:
+                    monkeypatch.setattr(_shared, "_sqlite_read_version", refuse_probe)
+                raise original_error
+            return super().execute(sql, parameters)
 
-    monkeypatch.setattr(sqlite3, "connect", refuse_connect)
+    def connect_with_failed_read(database_uri: str, **kwargs):
+        return connect(database_uri, factory=RefusedRead, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect_with_failed_read)
     with (
         pytest.raises(sqlite3.OperationalError) as refused,
         open_provider_sqlite(database, ProviderInputBudget()),
@@ -814,12 +833,77 @@ def test_sqlite_reports_late_sidecar_when_database_read_fails(
         assert wal.exists()
 
 
+def test_sqlite_reads_zero_byte_database_without_sidecars(tmp_path: Path) -> None:
+    database = tmp_path / "source.sqlite"
+    database.touch()
+    before_mtime = database.stat().st_mtime_ns
+    with open_provider_sqlite(database, ProviderInputBudget()) as reader:
+        assert reader.execute("SELECT name FROM sqlite_schema").fetchall() == []
+    assert set(tmp_path.iterdir()) == {database}
+    assert database.read_bytes() == b""
+    assert database.stat().st_mtime_ns == before_mtime
+
+
+@pytest.mark.parametrize("size", [20, 64, 99])
+def test_sqlite_rejects_truncated_wal_database_before_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("CREATE TABLE records (payload TEXT)")
+    header = database.read_bytes()[:size]
+    assert header[18:20] == b"\x02\x02"
+    database.write_bytes(header)
+    before_mtime = database.stat().st_mtime_ns
+    assert set(tmp_path.iterdir()) == {database}
+
+    def unexpected_connect(*args, **kwargs):
+        pytest.fail("SQLite must not open the truncated database")
+
+    monkeypatch.setattr(sqlite3, "connect", unexpected_connect)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_invalid_header$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The truncated database must be refused")
+    assert set(tmp_path.iterdir()) == {database}
+    assert database.read_bytes() == header
+    assert database.stat().st_mtime_ns == before_mtime
+
+
+def test_sqlite_refuses_invalid_page_size_before_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "source.sqlite"
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("CREATE TABLE records (payload TEXT)")
+    with database.open("r+b") as handle:
+        handle.seek(16)
+        handle.write(b"\x00\x00")
+
+    def unexpected_connect(*args, **kwargs):
+        pytest.fail("SQLite must not open a database with an invalid page size")
+
+    monkeypatch.setattr(sqlite3, "connect", unexpected_connect)
+    with (
+        pytest.raises(
+            ProviderSQLiteSourceError, match=r"^provider_sqlite_invalid_header$"
+        ),
+        open_provider_sqlite(database, ProviderInputBudget()),
+    ):
+        pytest.fail("The invalid page size must be refused")
+
+
 @pytest.mark.parametrize(
     "header",
     [
         b"",
         b"SQLite format 3\0" + bytes(83),
         bytes(100),
+        b"SQLite format 3\0\x10\x00\x03\x02" + bytes(80),
         b"SQLite format 3\0\x10\x00\x01\x03" + bytes(80),
     ],
 )

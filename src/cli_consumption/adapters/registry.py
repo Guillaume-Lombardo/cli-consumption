@@ -16,6 +16,7 @@ from cli_consumption.adapters._incremental import (
 from cli_consumption.adapters._shared import (
     ProviderDataLimitError,
     ProviderFileTypeError,
+    ProviderSQLiteInvalidHeaderError,
     ProviderSQLiteSourceError,
     glob_provider_files,
 )
@@ -844,7 +845,12 @@ def _detect_opencode_database(spec: AdapterSpec, value: str) -> LocalSources:
         validate_database_override(path)
     except ProviderFileTypeError:
         return LocalSources((), home_unavailable=True)
-    except (ProviderDataLimitError, ProviderSQLiteSourceError):
+    except (ProviderDataLimitError, ProviderSQLiteSourceError) as error:
+        if (
+            isinstance(error, ProviderSQLiteInvalidHeaderError)
+            and not error.has_wal_sidecars
+        ):
+            return LocalSources((), home_unavailable=True)
         # Keep the explicit selection so collection can diagnose the source.
         return LocalSources((path,), adapter_type=OpenCodeDatabaseAdapter)
     except (OSError, RuntimeError, ValueError, sqlite3.Error):

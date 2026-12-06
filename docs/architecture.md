@@ -443,11 +443,12 @@ limits use generic error codes and apply to local collection as well as snapshot
 sent to the API.
 
 The reader validates and holds descriptors for the database and visible sidecars
-before opening the original path with SQLite URI `mode=ro`. A missing or
-invalid database header alongside WAL or SHM is refused before connecting with
-`provider_sqlite_invalid_header`. A WAL database with
-a missing sidecar can use `immutable=1` if its WAL is absent or empty and there
-is no rollback journal. A nonempty WAL without a SHM is refused with
+before opening the original path with SQLite URI `mode=ro`. It rejects a short
+header, an invalid signature or page size, or unsupported read or write versions
+before connecting with `provider_sqlite_invalid_header`. A zero-byte file without
+sidecars remains readable as an empty database using `immutable=1`. A WAL
+database with a missing sidecar can use `immutable=1` if its WAL is absent or
+empty and there is no rollback journal. A nonempty WAL without a SHM is refused with
 `provider_sqlite_wal_missing_shm` when the database header indicates WAL. If both
 sidecars exist, including when SHM is empty, the reader lets SQLite attempt a
 locked read with `readonly_shm=1`. SQLite may inspect a leftover WAL even on a

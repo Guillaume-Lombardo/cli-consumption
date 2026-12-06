@@ -9,7 +9,7 @@ import re
 import sqlite3
 import stat
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BufferedReader
@@ -58,6 +58,14 @@ class ProviderFileTypeError(ProviderDataLimitError):
 
 class ProviderSQLiteSourceError(sqlite3.OperationalError):
     """A provider database could not be read safely in its current state."""
+
+
+class ProviderSQLiteInvalidHeaderError(ProviderSQLiteSourceError):
+    """The database header could not be validated before opening SQLite."""
+
+    def __init__(self, *, has_wal_sidecars: bool) -> None:
+        super().__init__("provider_sqlite_invalid_header")
+        self.has_wal_sidecars = has_wal_sidecars
 
 
 class ProviderInputBudget:
@@ -531,18 +539,21 @@ def _sqlite_paths(path: Path) -> tuple[Path, ...]:
     )
 
 
-def _sqlite_read_version(descriptor: int, *, has_wal_sidecars: bool) -> int | None:
+def _sqlite_read_version(descriptor: int) -> int | None:
+    """Return the read version, 0 for an empty file, or None for an invalid header."""
     os.lseek(descriptor, 0, os.SEEK_SET)
     header = os.read(descriptor, 100)
+    encoded_page_size = int.from_bytes(header[16:18], "big")
     if (
         len(header) == 100
         and header.startswith(b"SQLite format 3\0")
+        # A page size of 65536 uses the encoded value 1.
+        and encoded_page_size in (1, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+        and header[18] in (1, 2)
         and header[19] in (1, 2)
     ):
         return header[19]
-    if has_wal_sidecars:
-        raise ProviderSQLiteSourceError("provider_sqlite_invalid_header")
-    return None
+    return None if header else 0
 
 
 @contextmanager
@@ -551,7 +562,7 @@ def open_provider_sqlite(
 ) -> Iterator[sqlite3.Connection]:
     held: dict[Path, _HeldSQLiteFile] = {}
     connection: sqlite3.Connection | None = None
-    late_source_change = False
+    verify_on_close = True
     try:
         sqlite_paths = _sqlite_paths(path)
         _, wal, shm, journal = sqlite_paths
@@ -564,13 +575,16 @@ def open_provider_sqlite(
         )
         budget.sqlite_files(sum(item.charged_size for item in held.values()))
         descriptor = held[path].descriptor
-        read_version = _sqlite_read_version(
-            descriptor, has_wal_sidecars=wal in held or shm in held
-        )
+        read_version = _sqlite_read_version(descriptor)
+        allow_empty = held[path].charged_size == 0 and len(held) == 1
+        if read_version is None or (read_version == 0 and not allow_empty):
+            raise ProviderSQLiteInvalidHeaderError(
+                has_wal_sidecars=wal in held or shm in held
+            )
         # SQLite uses the format read version at offset 19 to recognize WAL.
         is_wal = read_version == 2
         has_wal_pair = wal in held and shm in held
-        immutable = is_wal and not has_wal_pair
+        immutable = read_version == 0 or (is_wal and not has_wal_pair)
         if immutable and wal in held and held[wal].charged_size:
             raise ProviderSQLiteSourceError("provider_sqlite_wal_missing_shm")
         if immutable and journal in held:
@@ -587,10 +601,7 @@ def open_provider_sqlite(
             connection.execute("PRAGMA trusted_schema=OFF")
             connection.execute("PRAGMA query_only=ON")
             _verify_sqlite_files(path, held, budget, immutable=immutable)
-            current_read_version = _sqlite_read_version(
-                descriptor, has_wal_sidecars=wal in held or shm in held
-            )
-            if current_read_version != read_version:
+            if _sqlite_read_version(descriptor) != read_version:
                 raise ProviderSQLiteSourceError("provider_sqlite_source_changed")
             connection.execute("BEGIN")
             # BEGIN is deferred. Pin the snapshot before the caller can query.
@@ -598,21 +609,22 @@ def open_provider_sqlite(
         except sqlite3.DatabaseError as error:
             if isinstance(error, ProviderSQLiteSourceError):
                 raise
-            late_source_change = any(
-                provider_file_present(sidecar) for sidecar in missing_wal_sidecars
-            )
-            if not late_source_change:
-                # SQLite may have failed to create the WAL in a read-only directory.
-                # If the probe fails, keep handling the original SQLite error.
-                with suppress(OSError):
-                    failed_read_version = _sqlite_read_version(
-                        descriptor, has_wal_sidecars=False
-                    )
+            try:
+                late_source_change = any(
+                    provider_file_present(sidecar) for sidecar in missing_wal_sidecars
+                )
+                if not late_source_change:
+                    # Check for a version change even if SQLite could not create WAL.
+                    failed_read_version = _sqlite_read_version(descriptor)
                     late_source_change = (
-                        failed_read_version is not None
+                        failed_read_version in (1, 2)
                         and failed_read_version != read_version
                     )
+            except OSError:
+                verify_on_close = False
+                raise error from None
             if late_source_change:
+                verify_on_close = False
                 raise ProviderSQLiteSourceError(
                     "provider_sqlite_source_changed"
                 ) from None
@@ -631,9 +643,9 @@ def open_provider_sqlite(
         raise ProviderDataLimitError("provider_sqlite_field_too_large") from None
     finally:
         try:
-            # A rejected setup already reported the change. Avoid reopening
-            # paths during cleanup and masking that diagnostic.
-            if connection is not None and not late_source_change:
+            # Setup may have already diagnosed a change or failed to inspect
+            # the paths. Avoid masking that error during cleanup.
+            if connection is not None and verify_on_close:
                 _verify_sqlite_files(path, held, budget, immutable=immutable)
         finally:
             if connection is not None:

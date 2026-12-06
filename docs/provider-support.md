@@ -670,6 +670,15 @@ can change between Claude Code releases and local usage is not billing data. The
 effort/service-tier settings, TTFT, provider-reported duration, or technical work-item
 intervals.
 
+### Anthropic Console vendor aggregates
+
+The optional collector-side [Claude Code Analytics import](
+deployment.md#import-claude-code-analytics) uses the Console Admin API. It reads daily
+productivity counts, edit decisions, token categories and estimated USD cost from
+Anthropic. It has its own storage and CLI report. The local adapter capability matrix
+describes provider files. This integration has synthetic coverage against the public
+API contract and still requires qualification on a real Console organization.
+
 ## Gemini CLI
 
 **Usage insight signals.** `cache`, `aborts`.

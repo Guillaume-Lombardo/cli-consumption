@@ -20,6 +20,7 @@ from cli_consumption.storage import (
     MetricInterval,
     StatuslineQuotaObservation,
     Subagent,
+    VendorClaudeCodeDaily,
 )
 from cli_consumption.timestamps import canonical_timestamp
 
@@ -34,6 +35,7 @@ class RetentionResult:
     git_commits: int = 0
     statusline_quota_observations: int = 0
     metric_intervals: int = 0
+    vendor_claude_code_days: int = 0
 
 
 def retain_before(
@@ -66,6 +68,7 @@ def retain_before(
     )
     ingestion_filter = IngestionRun.ingested_at < canonical_cutoff
     git_filter = GitCommit.committed_at < canonical_cutoff
+    vendor_filter = VendorClaudeCodeDaily.day < normalized.date()
 
     quota_filter = StatuslineQuotaObservation.observed_at < canonical_timestamp(
         datetime.now(UTC) - RETENTION
@@ -92,6 +95,9 @@ def retain_before(
         git_commits = session.scalar(
             select(func.count()).select_from(GitCommit).where(git_filter)
         )
+        vendor_days = session.scalar(
+            select(func.count()).select_from(VendorClaudeCodeDaily).where(vendor_filter)
+        )
         quota_observations = session.scalar(
             select(func.count())
             .select_from(StatuslineQuotaObservation)
@@ -116,6 +122,7 @@ def retain_before(
             session.execute(delete(Subagent).where(subagent_filter))
             session.execute(delete(IngestionRun).where(ingestion_filter))
             session.execute(delete(GitCommit).where(git_filter))
+            session.execute(delete(VendorClaudeCodeDaily).where(vendor_filter))
     return RetentionResult(
         cutoff=normalized,
         conversations=conversations or 0,
@@ -125,4 +132,5 @@ def retain_before(
         applied=apply,
         git_commits=git_commits or 0,
         metric_intervals=metric_intervals or 0,
+        vendor_claude_code_days=vendor_days or 0,
     )

@@ -5,15 +5,17 @@ import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote_from_bytes
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     Float,
     ForeignKey,
     Index,
@@ -494,6 +496,30 @@ class FileParseCache(Base):
 FILE_CACHE_SALT_KEY = "salt"
 
 
+class VendorClaudeCodeDaily(Base):
+    """Validated organization-wide totals and opt-in per-user aggregates."""
+
+    __tablename__ = "vendor_claude_code_daily"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    totals: Mapped[dict[str, object]] = mapped_column(JSON)
+    identities: Mapped[dict[str, object] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
+
+
+class VendorClaudeCodeOrganization(Base):
+    """Keep the Console organization binding independently of report retention."""
+
+    __tablename__ = "vendor_claude_code_organization"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_vendor_claude_code_single_organization"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+
+
 TABLES = {
     "conversations": Conversation,
     "turns": Turn,
@@ -524,6 +550,8 @@ SCHEMA_TABLES = {
     "metric_intervals": MetricInterval,
     "metric_retention": MetricRetention,
     "metric_write_budget": MetricWriteBudget,
+    "vendor_claude_code_daily": VendorClaudeCodeDaily,
+    "vendor_claude_code_organization": VendorClaudeCodeOrganization,
 }
 
 

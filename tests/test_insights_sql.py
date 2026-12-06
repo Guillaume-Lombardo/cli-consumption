@@ -17,6 +17,7 @@ from insights_fixtures import (
     seed_insights_database,
 )
 from insights_random import random_queries, reference_routing, seed_random_database
+from report_fixtures import midnight_snapshot
 from sqlalchemy.engine import Engine
 from storage_helpers import postgresql_engine
 
@@ -34,7 +35,7 @@ from cli_consumption.insights_report import (
 )
 from cli_consumption.pricing import bundled_pricing
 from cli_consumption.reporting import ExportWindow, ReportFilters
-from cli_consumption.storage import create_database_engine
+from cli_consumption.storage import create_database_engine, ingest_snapshot
 
 RANDOM_SEEDS = range(24)
 
@@ -109,6 +110,21 @@ def test_sql_insights_match_the_crosscheck_fixture(make_engine: Any) -> None:
         # The fixture went through JSON; floats round-trip exactly.
         assert json.loads(json.dumps(actual)) == expected[name], name
         assert actual == _reference(engine, window, filters, share_safe), name
+
+
+def test_insights_include_calls_from_a_turn_started_the_previous_day(
+    make_engine: Any,
+) -> None:
+    engine = make_engine("midnight")
+    ingest_snapshot(engine, midnight_snapshot())
+    window = ExportWindow(
+        since=datetime.fromisoformat("2026-08-04T00:00:00+00:00"),
+        until=datetime.fromisoformat("2026-08-05T00:00:00+00:00"),
+    )
+    filters = ReportFilters()
+    actual = _aggregated(engine, window, filters, False)
+    assert actual == _reference(engine, window, filters, False)
+    assert actual["cache"]["input_tokens"] == 240
 
 
 @pytest.mark.parametrize("seed", RANDOM_SEEDS)

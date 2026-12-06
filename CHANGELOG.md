@@ -16,6 +16,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Start the CLI faster by loading database and provider dependencies only when
   a command needs them.
 
+### Fixed
+
+- Attribute model calls, tokens, and estimated costs to the call's period when a
+  turn spans a reporting boundary, including in dashboards and usage insights.
+
 ## [0.6.2] - 2026-12-05
 
 ### Fixed

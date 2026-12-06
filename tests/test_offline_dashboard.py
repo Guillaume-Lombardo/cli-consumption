@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, datetime
 from html import escape
@@ -10,11 +11,18 @@ from urllib.parse import urlparse
 import pytest
 from playwright.sync_api import Request, Route, WebSocket, sync_playwright
 from report_fixtures import seed_crosscheck_database
+from test_report_cost import PRICED_MODEL, _snapshots
 
 from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.dashboard import generate_dashboard
 from cli_consumption.dashboard_layouts import DashboardLayoutV1
+from cli_consumption.insights_report import (
+    InsightsQuery,
+    RoutingQuery,
+    aggregate_insights,
+)
 from cli_consumption.models import Snapshot, empty_tokens
+from cli_consumption.pricing import load_pricing
 from cli_consumption.reporting import ExportWindow
 from cli_consumption.storage import (
     create_database_engine,
@@ -71,6 +79,77 @@ def test_offline_routing_simulation(tmp_path: Path, share_safe: bool) -> None:
             assert page.get_by_label("Share of calls (%)").is_visible()
         browser.close()
     assert all(urlparse(url).scheme in {"file", "data"} for url in requests)
+
+
+def test_bounded_offline_routing_matches_terminal_for_an_untimed_call(
+    tmp_path: Path,
+) -> None:
+    snapshot = _snapshots()[0]
+    snapshot.model_calls[0]["timestamp"] = None
+    override = tmp_path / "prices.json"
+    override.write_text(
+        json.dumps(
+            {
+                "schema": "cli-consumption/pricing-override",
+                "schema_version": 1,
+                "version": "local-1",
+                "currency": "USD",
+                "models": {
+                    PRICED_MODEL: {
+                        "rates": {
+                            "input": 5,
+                            "output": 25,
+                            "cache_read": 0.5,
+                            "cache_write": 6.25,
+                            "cache_write_1h": 30,
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    pricing = load_pricing(override)
+    window = ExportWindow(
+        since=datetime(2026, 11, 2, 9, tzinfo=UTC),
+        until=datetime(2026, 11, 2, 9, 1, tzinfo=UTC),
+    )
+    target = "claude-opus-4-5"
+    output = tmp_path / "routing.html"
+    engine = create_database_engine(tmp_path / "routing.sqlite")
+    try:
+        ingest_snapshot(engine, snapshot)
+        routing = aggregate_insights(
+            engine,
+            InsightsQuery(
+                window=window,
+                pricing=pricing,
+                routing=RoutingQuery(PRICED_MODEL, target),
+            ),
+        ).routing
+        generate_dashboard(engine, output, window=window, pricing=pricing)
+    finally:
+        engine.dispose()
+
+    assert routing is not None
+    assert (
+        routing["priced_calls"],
+        routing["unpriced_calls"],
+        routing["current_cost"],
+    ) == (1, 0, 0.061)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(offline=True)
+        page.goto(output.as_uri())
+        page.get_by_text("Routing simulation", exact=True).click()
+        page.get_by_label("Source model").select_option(PRICED_MODEL)
+        page.get_by_label("Target model").select_option(target)
+        assert page.get_by_text("1 priced · 0 unpriced", exact=True).is_visible()
+        current = page.get_by_text("Current estimate", exact=True).locator("..")
+        assert current.get_by_text(
+            f"${routing['current_cost']:.2f}", exact=True
+        ).is_visible()
+        browser.close()
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

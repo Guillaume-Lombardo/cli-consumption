@@ -508,6 +508,15 @@ conversation, while ingestion runs are filtered by their own timestamp. All tabl
 ordered by primary key. CSV output consumes streamed batches rather than materializing
 each table, and neutralizes text that spreadsheet software could execute as a formula.
 
+Within the selected graph, reports, dashboards, and insights attribute each model call
+to its own timestamp. A call without a timestamp uses the start of its turn when
+available. Calls with neither timestamp remain undated in all-history totals.
+Turn counts use the turn start, and conversation counts follow conversation selection.
+Replica ownership is resolved before period selection. Conversation-aggregate and
+context-snapshot counters still follow the conversation rather than a call timestamp.
+Budgets and the statusline measure timed calls directly and retain their existing
+handling of untimed records.
+
 Before a dashboard streams those ten report tables, one compound SQL statement counts
 the complete selected graph and measures its selected scalar byte size. Using one
 statement keeps all table estimates on one database snapshot. The preflight, bounded

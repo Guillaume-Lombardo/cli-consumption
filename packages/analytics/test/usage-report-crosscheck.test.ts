@@ -75,38 +75,81 @@ function caseNamed(name: string): CrosscheckCase {
   return found;
 }
 
+const routingCases = [
+  "priced-all",
+  "priced-window-provider",
+  "priced-model-filter",
+  "midnight-after",
+];
+
 describe("terminal usage report cross-check", () => {
-  it.each(["priced-all", "priced-window-provider", "priced-model-filter"])(
-    "matches report insights routing for %s",
-    (name) => {
-      const { dataset, dashboardFilter, routing } = caseNamed(name);
-      const calculations = createDashboardCalculations(dataset);
-      const slice = calculations.selectSlice({
-        ...dashboardFilter,
-        range: calculations.rangeFor("all"),
-      });
-      const scenario = calculations.routingScenario(slice);
-      expect(scenario).not.toBeNull();
-      expect(routing?.length).toBeGreaterThan(0);
-      for (const result of routing ?? []) {
-        if (result.calls > 0) {
-          expect(scenario?.sourceModels).toContain(result.source_model);
-        }
-        expect(scenario?.targetModels).toContain(result.target_model);
-        expect(
-          scenario?.estimate(
-            result.source_model,
-            result.target_model,
-            Math.round(result.share * 100),
-          ),
-        ).toEqual({
-          pricedCalls: result.priced_calls,
-          unpricedCalls: result.unpriced_calls,
-          currentCost: result.current_cost,
-          simulatedCost: result.simulated_cost,
-          estimatedDifference: result.estimated_difference,
-        });
+  it.each(routingCases)("matches report insights routing for %s", (name) => {
+    const { dataset, dashboardFilter, routing } = caseNamed(name);
+    const calculations = createDashboardCalculations(dataset);
+    const slice = calculations.selectSlice({
+      ...dashboardFilter,
+      range: calculations.rangeFor("all"),
+    });
+    const scenario = calculations.routingScenario(slice);
+    expect(scenario).not.toBeNull();
+    expect(routing?.length).toBeGreaterThan(0);
+    for (const result of routing ?? []) {
+      if (result.calls > 0) {
+        expect(scenario?.sourceModels).toContain(result.source_model);
       }
+      expect(scenario?.targetModels).toContain(result.target_model);
+      expect(
+        scenario?.estimate(
+          result.source_model,
+          result.target_model,
+          Math.round(result.share * 100),
+        ),
+      ).toEqual({
+        pricedCalls: result.priced_calls,
+        unpricedCalls: result.unpriced_calls,
+        currentCost: result.current_cost,
+        simulatedCost: result.simulated_cost,
+        estimatedDifference: result.estimated_difference,
+      });
+    }
+  });
+
+  it.each(["", "claude-sonnet-4-5"])(
+    "adds the two days of a cross-midnight turn with model filter %j",
+    (model) => {
+      const { dataset, dashboardFilter } = caseNamed("midnight");
+      const calculations = createDashboardCalculations(dataset);
+      const select = (from: string, to: string) => {
+        const range = calculations.rangeFor("custom", { from, to });
+        return calculations.selectSlice({ ...dashboardFilter, model, range });
+      };
+      const firstDay = "2026-08-03";
+      const secondDay = "2026-08-04";
+      const before = select(firstDay, firstDay);
+      const after = select(secondDay, secondDay);
+      const whole = select(firstDay, secondDay);
+
+      expect(before.turns).toHaveLength(1);
+      expect(after.turns).toHaveLength(0);
+      expect(before.calls).toHaveLength(2);
+      expect(after.calls).toHaveLength(2);
+      expect(whole.calls).toHaveLength(before.calls.length + after.calls.length);
+      expect(calculations.metrics(before).tokens).toBe(130);
+      expect(calculations.metrics(after).tokens).toBe(240);
+      expect(calculations.metrics(whole).tokens).toBe(370);
+      const cost = (slice: typeof whole) =>
+        calculations.costSummary(slice.calls).amount;
+      expect(cost(before)).toBeGreaterThan(0);
+      expect(cost(after)).toBeGreaterThan(0);
+      expect(cost(whole)).toBeCloseTo((cost(before) ?? 0) + (cost(after) ?? 0), 12);
+      const chart = calculations.chartCatalog(
+        whole,
+        calculations.rangeFor("custom", { from: firstDay, to: secondDay }),
+      );
+      expect(chart.tokenSeries.map((point) => point.total)).toEqual([130, 240]);
+      const [first, second] = chart.days.filter((day) => day.observed);
+      expect(first?.values.cost).toBeCloseTo(cost(before) ?? 0, 12);
+      expect(second?.values.cost).toBeCloseTo(cost(after) ?? 0, 12);
     },
   );
 
@@ -362,6 +405,8 @@ describe("terminal usage report cross-check", () => {
       "all-dateless-model-filter",
       "intraday-detailed",
       "intraday-share-safe",
+      "midnight",
+      "midnight-after",
       "millisecond-since-inclusive",
       "millisecond-since-exclusive",
       "millisecond-until-inclusive",

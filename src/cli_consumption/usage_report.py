@@ -6,9 +6,9 @@ terminal report, a status line, a read-only MCP server, or budget checks can reu
 it unchanged.
 
 All-history totals count each deduplicated model call and its measured tokens,
-including calls from open turns and undated calls. With a time window, timed calls
-and their turns must start inside the window, while aggregate counters follow the
-selected conversation. Providers with ``unavailable`` token semantics contribute
+including calls from open turns and undated calls. With a time window, calls follow
+their timestamp or, when missing, the start of their turn. Aggregate counters follow
+the selected conversation. Providers with ``unavailable`` token semantics contribute
 activity counts. Token counters are local usage metadata, not billing data.
 
 Each deduplicated call of a provider with ``additive`` token semantics is priced at
@@ -27,7 +27,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, exists, false, not_, or_, select, true
+from sqlalchemy import and_, exists, false, func, not_, or_, select, true
 from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.adapters.registry import ADAPTER_SPECS, resolve_adapter_spec
@@ -505,8 +505,10 @@ class _Aggregation:
             ),
         )
 
-    def _candidate_call(self, call: Any, *, for_turn: bool = False) -> Any:
-        """Calls matching the model filter and the window (dashboard step one)."""
+    def _candidate_call(
+        self, call: Any, timestamp: Any, *, for_turn: bool = False
+    ) -> Any:
+        """Match the report filters and the supplied attribution timestamp."""
         conditions = [call.c.id.not_in(self.replica_ids), self._model_condition(call)]
         if self.query.window.bounded or for_turn:
             untimed = self._untimed()
@@ -526,17 +528,16 @@ class _Aggregation:
                     admitted,
                     and_(
                         not_(untimed),
-                        call.c.timestamp.is_not(None),
-                        *self._bounded(call.c.timestamp),
+                        timestamp.is_not(None),
+                        *self._bounded(timestamp),
                     ),
                 )
             )
         return and_(*conditions)
 
     def _selected_call(self, call: Any, turn: Any) -> Any:
-        """Candidate calls whose turn, when present, is inside the window."""
-        turn_ok = or_(turn.c.id.is_(None), self._turn_in_window(turn.c.started_at))
-        return and_(self._candidate_call(call), or_(self._untimed(), turn_ok))
+        timestamp = func.coalesce(call.c.timestamp, turn.c.started_at)
+        return self._candidate_call(call, timestamp)
 
     # Aggregation passes.
 
@@ -676,7 +677,8 @@ class _Aggregation:
         conditions: list[Any] = [self._turn_in_window(turn.c.started_at)]
         call = ModelCall.__table__.alias("turn_call")
         candidate = and_(
-            call.c.turn_id == turn.c.id, self._candidate_call(call, for_turn=True)
+            call.c.turn_id == turn.c.id,
+            self._candidate_call(call, call.c.timestamp, for_turn=True),
         )
         if self.query.filters.models:
             conditions.append(exists(select(1).where(candidate)))
@@ -700,7 +702,7 @@ class _Aggregation:
                 )
                 .where(
                     call.c.turn_id.is_not(None),
-                    self._candidate_call(call, for_turn=True),
+                    self._candidate_call(call, call.c.timestamp, for_turn=True),
                 )
                 .distinct()
                 .subquery("turn_models")
@@ -725,7 +727,7 @@ class _Aggregation:
         statement = (
             select(
                 call.c.conversation_id,
-                call.c.timestamp,
+                func.coalesce(call.c.timestamp, turn.c.started_at).label("timestamp"),
                 call.c.model,
                 *token_columns,
                 call.c.cache_write_1h_input_tokens,

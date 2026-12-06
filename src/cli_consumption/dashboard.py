@@ -17,7 +17,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.engine import Connection, Engine
 
 from cli_consumption.adapters.registry import ADAPTER_SPECS, USAGE_SIGNALS
@@ -56,7 +56,9 @@ from cli_consumption.reporting import report_snapshot as _dashboard_snapshot
 from cli_consumption.storage import (
     ContextSample,
     Conversation,
+    ModelCall,
     ToolCall,
+    Turn,
     initialize_database,
 )
 from cli_consumption.timestamps import canonical_timestamp
@@ -352,7 +354,7 @@ class _DashboardContext:
     # Selected providers that record each usage-insight signal anywhere in storage.
     insight_signals: dict[str, list[str]] = field(default_factory=dict)
     routing_prices: dict[str, dict[str, Any]] | None = None
-    routing_bounds: tuple[str | None, str | None] | None = None
+    bounded_routing: bool = False
     quota_snapshot: dict[str, Any] | None = None
 
 
@@ -491,12 +493,10 @@ def _dashboard_context(
             _add_bounded_model(model_names, model, budget)
     prices = pricing or bundled_pricing()
     routing_prices = None
-    routing_bounds = None
+    bounded_routing = False
     if insight_signals and not share_safe:
         # An overlapping conversation can contain calls outside the export window.
-        if prices is not bundled_pricing() and window.bounded:
-            bounds = window.metadata()
-            routing_bounds = (bounds["since"], bounds["until"])
+        bounded_routing = prices is not bundled_pricing() and window.bounded
         routing_prices = _routing_prices(
             prices,
             _distinct_report_values(
@@ -505,7 +505,7 @@ def _dashboard_context(
                 "model",
                 window,
                 filters,
-                timestamp_column="timestamp" if routing_bounds is not None else None,
+                bounded_routing=bounded_routing,
             ),
             budget,
         )
@@ -569,7 +569,7 @@ def _dashboard_context(
         token_semantics=token_semantics,
         pricing=prices,
         routing_prices=routing_prices,
-        routing_bounds=routing_bounds,
+        bounded_routing=bounded_routing,
         conversation_semantics=conversation_semantics,
         conversation_costs=conversation_costs,
         insight_signals=(
@@ -792,7 +792,7 @@ def _distinct_report_values(
     window: ExportWindow,
     filters: ReportFilters,
     *,
-    timestamp_column: str | None = None,
+    bounded_routing: bool = False,
 ) -> Iterator[str]:
     selected = (
         report_statement(connection, table_name, window, filters=filters)
@@ -801,15 +801,52 @@ def _distinct_report_values(
     )
     column = selected.c[column_name]
     statement = select(column).where(column.is_not(None)).distinct().order_by(column)
-    if timestamp_column is not None and window.bounded:
-        statement = statement.where(
-            _timestamp_conditions(selected.c[timestamp_column], window)
-        )
+    if bounded_routing:
+        statement = statement.where(_routing_call_in_window(selected, window))
     result = connection.execution_options(stream_results=True, yield_per=1_000).execute(
         statement
     )
     for value in result.scalars().yield_per(1_000):
         yield str(value)
+
+
+def _routing_call_in_window(calls: Any, window: ExportWindow) -> Any:
+    turn = Turn.__table__
+    turn_start = select(turn.c.started_at).where(turn.c.id == calls.c.turn_id)
+    timestamp = func.coalesce(calls.c.timestamp, turn_start.scalar_subquery())
+    return _timestamp_conditions(timestamp, window)
+
+
+def _dashboard_rows(
+    connection: Connection, table_name: str, context: _DashboardContext
+) -> Iterator[dict[str, Any]]:
+    model_calls = table_name == "model_calls"
+    if not model_calls or not context.bounded_routing:
+        yield from iter_report_rows(
+            connection,
+            table_name,
+            context.window,
+            filters=context.filters,
+            include_unreported=model_calls,
+        )
+        return
+
+    statement = report_statement(
+        connection,
+        table_name,
+        context.window,
+        filters=context.filters,
+        include_unreported=True,
+    ).add_columns(
+        _routing_call_in_window(ModelCall.__table__, context.window).label(
+            "routing_in_window"
+        )
+    )
+    result = connection.execution_options(stream_results=True, yield_per=1_000).execute(
+        statement
+    )
+    for row in result.mappings().yield_per(1_000):
+        yield dict(row)
 
 
 def _distinct_aliases(
@@ -892,13 +929,7 @@ def _dashboard_payload(
     for table_name, section_name in DASHBOARD_SECTIONS:
         payload[section_name] = [
             _transform_row(table_name, row, context)
-            for row in iter_report_rows(
-                _connection,
-                table_name,
-                active_window,
-                filters=context.filters,
-                include_unreported=table_name == "model_calls",
-            )
+            for row in _dashboard_rows(_connection, table_name, context)
         ]
     return payload
 
@@ -931,14 +962,7 @@ def _stream_dashboard(
     for table_name, section_name in DASHBOARD_SECTIONS:
         writer.write(f',"{section_name}":[')
         first = True
-        for row in iter_report_rows(
-            connection,
-            table_name,
-            context.window,
-            filters=context.filters,
-            # Pricing uses the one-hour cache-write split before transformation.
-            include_unreported=table_name == "model_calls",
-        ):
+        for row in _dashboard_rows(connection, table_name, context):
             encoded = _encode_json(_transform_row(table_name, row, context))
             if not first:
                 writer.write(",")
@@ -1151,16 +1175,11 @@ def _transform_row(
         cost = estimate_stored_call(context.pricing, semantics, row)
         one_hour = row.get("cache_write_1h_input_tokens")
         expose_split = (
-            context.routing_prices is not None and cost is not None and bool(one_hour)
+            context.routing_prices is not None
+            and cost is not None
+            and bool(one_hour)
+            and (not context.bounded_routing or row["routing_in_window"])
         )
-        if expose_split and context.routing_bounds is not None:
-            since, until = context.routing_bounds
-            called_at = row["timestamp"]
-            expose_split = (
-                called_at is not None
-                and (since is None or called_at >= since)
-                and (until is None or called_at < until)
-            )
         return {
             "conversationKey": conversation_key,
             "turnKey": turn_key,

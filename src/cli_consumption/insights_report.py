@@ -452,8 +452,8 @@ def simulate_routing(
 ) -> dict[str, Any]:
     """Reprice a share of one model's calls at another model's list prices.
 
-    Calls are selected like the report totals: with a window, a timed call needs a
-    timestamp inside it and, when it belongs to a turn, a turn started inside it.
+    Calls are selected like the report totals, using the call timestamp when known
+    and the start of its turn otherwise.
     Only additive calls priced under both models enter the sums; every other call
     of the source model is counted as unpriced. Token counts are assumed unchanged,
     which a different model would not guarantee.
@@ -481,13 +481,6 @@ def simulate_routing(
             and (since is None or value >= since)
             and (until is None or value < until)
         )
-
-    def turn_selected(start: str | None, has_turn: bool) -> bool:
-        if not has_turn:
-            return True
-        if since is None:
-            return start is None or until is None or start < until
-        return inside(start)
 
     calls = priced = 0
     current = simulated = Decimal(0)
@@ -529,10 +522,7 @@ def simulate_routing(
         if (
             window.bounded
             and kind not in UNTIMED_SEMANTICS
-            and not (
-                inside(row["timestamp"])
-                and turn_selected(turn_start, row["turn_id"] is not None)
-            )
+            and not inside(row["timestamp"] or turn_start)
         ):
             continue
         calls += 1
@@ -800,11 +790,14 @@ def _all_range_slice(
             "tokenSemantics"
         ) in {"conversation-aggregate", "context-snapshot"}
 
+    turn_starts = {turn["key"]: turn["startedAt"] for turn in dataset["turns"]}
+
     def call_in_range(call: dict[str, Any]) -> bool:
         if untimed(call):
             conversation = conversations.get(call["conversationKey"])
             return conversation is not None and conversation_in_range(conversation)
-        return _epoch_ms(call["timestamp"]) is not None and in_range(call["timestamp"])
+        timestamp = call["timestamp"] or turn_starts.get(call["turnKey"])
+        return _epoch_ms(timestamp) is not None and in_range(timestamp)
 
     keys = set(conversations)
     calls = [
@@ -816,15 +809,6 @@ def _all_range_slice(
         turn
         for turn in dataset["turns"]
         if turn["conversationKey"] in keys and in_range(turn["startedAt"])
-    ]
-    allowed = {turn["key"] for turn in turns}
-    calls = [
-        call
-        for call in calls
-        if all_history
-        or untimed(call)
-        or call["turnKey"] is None
-        or call["turnKey"] in allowed
     ]
     tools = [
         tool

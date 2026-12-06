@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from report_fixtures import CANARY, PATH_CANARY, _Builder, tokens
+from report_fixtures import CANARY, PATH_CANARY, _Builder, midnight_snapshot, tokens
 from sqlalchemy import create_engine, event, func, insert, select, text, update
 from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -25,6 +25,8 @@ from cli_consumption.adapters.codex import CodexAdapter
 from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.exporting import export_csv
+from cli_consumption.pricing import bundled_pricing
+from cli_consumption.reporting import ReportFilters
 from cli_consumption.schema import SchemaCompatibilityError, downgrade_database
 from cli_consumption.snapshot_extraction import extract_snapshots
 from cli_consumption.storage import (
@@ -699,6 +701,32 @@ def test_calendar_windows(
             _config(tmp_path / "budgets.json", rule, timezone=timezone)
         )
         assert _collector_status(budget_engine, single_rule) == "exceeded"
+
+
+@pytest.mark.parametrize("metric", list(budget.Metric))
+def test_budget_sums_usage_on_each_side_of_midnight(
+    budget_engine: Engine, metric: budget.Metric
+) -> None:
+    ingest_snapshot(budget_engine, midnight_snapshot(with_untimed=False))
+    start, boundary, end = (
+        datetime.fromisoformat(f"2026-08-{day}T00:00:00+00:00")
+        for day in ("03", "04", "05")
+    )
+    rule = budget.BudgetRule(metric, budget.Period.DAY, 1, 2, ReportFilters())
+    pricing = bundled_pricing()
+    last_instant = timedelta(microseconds=1)
+    with budget_engine.connect() as connection:
+        before = budget._measure(
+            connection, rule, start, boundary - last_instant, pricing
+        )
+        after = budget._measure(connection, rule, boundary, end - last_instant, pricing)
+        whole = budget._measure(connection, rule, start, end - last_instant, pricing)
+    assert before is not None and after is not None
+    assert before + after == whole
+    if metric is budget.Metric.TOKENS:
+        assert (before, after) == (100, 240)
+    else:
+        assert 0 < before < after
 
 
 def test_cost_budget_uses_exact_bundled_estimates_and_refuses_partial_total(

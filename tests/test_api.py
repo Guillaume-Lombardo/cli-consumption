@@ -379,8 +379,15 @@ async def test_internal_errors_do_not_leak_details(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "missing_table",
+    ["conversations", "vendor_claude_code_daily", "vendor_claude_code_organization"],
+)
 async def test_readiness_is_generic_when_database_or_schema_is_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    missing_table: str,
 ) -> None:
     engine = create_database_engine(tmp_path / "central.sqlite")
     transport = httpx.ASGITransport(app=create_app(engine), raise_app_exceptions=False)
@@ -388,8 +395,9 @@ async def test_readiness_is_generic_when_database_or_schema_is_unavailable(
         async with httpx.AsyncClient(
             transport=transport, base_url="http://collector.test"
         ) as client:
+            assert (await client.get("/ready")).status_code == 200
             with engine.begin() as connection:
-                connection.execute(text("DROP TABLE conversations"))
+                connection.execute(text(f"DROP TABLE {missing_table}"))
             schema_response = await client.get(
                 "/ready?detail=privacy-canary-schema",
                 headers={"X-Request-ID": "schema-check"},
@@ -419,6 +427,7 @@ async def test_readiness_is_generic_when_database_or_schema_is_unavailable(
     ]
     assert {log["route"] for log in logs} == {"/ready"}
     assert "privacy-canary" not in "\n".join(caplog.messages)
+    assert missing_table not in schema_response.text + "\n".join(caplog.messages)
     engine.dispose()
 
 

@@ -1155,11 +1155,11 @@ available, otherwise a generic `503`, within a two-second application deadline. 
 routes are intentionally unauthenticated for infrastructure probes and every response
 has a bounded `X-Request-ID`.
 
-Clients send strict snapshot schema version 7. Collectors accept versions 1 to 7 and
-a 32 MiB request-body limit. Version 7 carries optional git commit counters in partial
-snapshots, version 6 optional rate limit samples, and both retain the `partial` flag
-used by batched `sync` and `snapshot create`. A client
-requires its schema in the collector's advertised range, so upgrade receivers first. The
+Clients send strict snapshot schema version 8. Collectors accept versions 1 to 8
+and apply a 32 MiB request-body limit. Version 8 adds optional tool outcomes to
+version 7's git commit counters and version 6's rate limit samples. The `partial` flag
+marks batches produced by `sync` and `snapshot create`. A client requires its schema in
+the collector's advertised range, so upgrade receivers first. The
 [architecture guide](architecture.md) specifies retries, replay receipts, database
 timeouts, readiness locking, and deployment order.
 

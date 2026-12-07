@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import tempfile
-from collections import defaultdict
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from random import Random
 
 from sqlalchemy import text
 
@@ -37,8 +38,11 @@ def _tokens(
 
 
 def synthetic_snapshots() -> list[Snapshot]:
-    """Return a small, provider-neutral fixture with no source-file dependency."""
-    rows = (
+    """Return 12 weeks of provider-neutral activity from an in-memory fixture."""
+    # Keep the August scenarios used by the dashboard screenshot suite. In
+    # particular, the first two sessions drive the routing comparison and the
+    # second session provides the 47,100-token row used by the unattributed view.
+    rows = [
         (
             "codex",
             1,
@@ -84,7 +88,7 @@ def synthetic_snapshots() -> list[Snapshot]:
             "2026-08-06",
             "demo-web",
             "demo-laptop",
-            "claude-sonnet-demo",
+            "claude-sonnet-4-6",
             32000,
             21000,
             5300,
@@ -97,7 +101,7 @@ def synthetic_snapshots() -> list[Snapshot]:
             "2026-08-18",
             "demo-worker",
             "demo-runner",
-            "claude-sonnet-demo",
+            "claude-sonnet-4-6",
             22000,
             12000,
             3700,
@@ -110,7 +114,7 @@ def synthetic_snapshots() -> list[Snapshot]:
             "2026-08-11",
             "demo-api",
             "demo-laptop",
-            "copilot-demo",
+            "gpt-4.1",
             26000,
             14000,
             3900,
@@ -123,7 +127,7 @@ def synthetic_snapshots() -> list[Snapshot]:
             "2026-08-20",
             "demo-worker",
             "demo-runner",
-            "crush-demo",
+            "claude-haiku-4-5",
             19000,
             7000,
             2600,
@@ -136,18 +140,48 @@ def synthetic_snapshots() -> list[Snapshot]:
             "2026-08-23",
             "demo-web",
             "demo-laptop",
-            "unknown",
+            "gpt-5.4-mini",
             0,
             0,
             0,
             0,
             "in-progress",
         ),
+    ]
+    rng = Random(945)  # noqa: S311 - Reproducible synthetic fixture.
+    history_start = date(2026, 6, 1)
+    models = (
+        ("codex", "gpt-5.4-mini"),
+        ("codex", "gpt-5.4-nano"),
+        ("claude", "claude-sonnet-4-6"),
+        ("claude", "claude-haiku-4-5"),
     )
+    for offset in range((date(2026, 8, 1) - history_start).days):
+        day = history_start + timedelta(days=offset)
+        if day.weekday() == 6 and offset // 7 % 2:
+            continue
+        provider, model = rng.choice(models)
+        input_tokens = rng.randrange(6_000, 61_000, 500)
+        output_tokens = rng.randrange(900, 8_000, 250)
+        rows.append(
+            (
+                provider,
+                len(rows) + 1,
+                day.isoformat(),
+                rng.choice(("demo-api", "demo-web", "demo-worker")),
+                rng.choice(("demo-laptop", "demo-runner")),
+                model,
+                input_tokens,
+                input_tokens * rng.randint(25, 90) // 100,
+                output_tokens,
+                output_tokens * rng.randint(5, 35) // 100,
+                "aborted" if offset % 13 == 0 else "completed",
+            )
+        )
+
     snapshots: dict[str, Snapshot] = {
         provider: Snapshot(provider=provider) for provider in PROVIDERS
     }
-    sequences: defaultdict[str, int] = defaultdict(int)
     for (
         provider,
         number,
@@ -187,7 +221,7 @@ def synthetic_snapshots() -> list[Snapshot]:
                 "tool_calls": 2,
                 "compactions": 1 if number in {2, 5} else 0,
                 "event_count": 8 + number,
-                "content_hash": f"{number}" * 64,
+                "content_hash": f"{number:064x}",
                 **totals,
             }
         )
@@ -218,9 +252,7 @@ def synthetic_snapshots() -> list[Snapshot]:
                     **totals,
                 }
             )
-        for tool_name in ("exec_command", "apply_patch"):
-            sequences[conversation_id] += 1
-            sequence = sequences[conversation_id]
+        for sequence, tool_name in enumerate(("exec_command", "apply_patch"), start=1):
             snapshot.tool_calls.append(
                 {
                     "id": f"{conversation_id}:tool-{sequence}",
@@ -232,6 +264,9 @@ def synthetic_snapshots() -> list[Snapshot]:
                     "outer_tool_name": tool_name,
                 }
             )
+        work_started_ms = (
+            int(datetime.fromisoformat(started_at).timestamp()) * 1_000 + 600_000
+        )
         snapshot.work_items.append(
             {
                 "id": f"{conversation_id}:work-1",
@@ -240,8 +275,8 @@ def synthetic_snapshots() -> list[Snapshot]:
                 "sequence": 1,
                 "kind": "file-change",
                 "tool_name": "apply_patch",
-                "started_at_ms": 1_785_000_000_000 + number * 100_000,
-                "completed_at_ms": 1_785_000_060_000 + number * 100_000,
+                "started_at_ms": work_started_ms,
+                "completed_at_ms": work_started_ms + 60_000,
                 "duration_ms": 60_000,
                 "status": "completed" if status != "aborted" else "failed",
             }
@@ -281,6 +316,9 @@ def synthetic_snapshots() -> list[Snapshot]:
                 }
             )
 
+    child_started_ms = (
+        int(datetime.fromisoformat("2026-08-08T09:00:00+00:00").timestamp()) * 1_000
+    )
     snapshots["codex"].subagents.append(
         {
             "id": "codex:demo-laptop:demo-2",
@@ -289,8 +327,8 @@ def synthetic_snapshots() -> list[Snapshot]:
             "parent_thread_id": "demo-1",
             "child_thread_id": "demo-2",
             "status": "completed",
-            "created_at_ms": 1_785_000_000_000,
-            "updated_at_ms": 1_785_000_060_000,
+            "created_at_ms": child_started_ms,
+            "updated_at_ms": child_started_ms + 2_520_000,
             "agent_role": "worker",
             "tokens_used": 47_100,
         }
@@ -320,7 +358,7 @@ def build_demo(output: Path) -> None:
                         "ingested_at = '2026-08-30T00:00:00.000000+00:00'"
                     )
                 )
-            generate_dashboard(engine, output)
+            generate_dashboard(engine, output, include_quota=False)
             with output.open("a", encoding="utf-8") as handle:
                 handle.write("\n")
         finally:

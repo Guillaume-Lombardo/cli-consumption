@@ -184,6 +184,7 @@ for ingestion, idempotency, migrations, report limits, and collector behavior.
 | `sync` | Collect and send metadata-only snapshots to a central API. |
 | `upload-db` | Upload validated snapshots reconstructed from a local collect database. |
 | `serve` | Run the scoped central ingestion, reporting, and export API. |
+| `claude-code-analytics` | Import and show daily vendor analytics for a Claude Console organization. |
 | `budget check` | Check local token and estimated cost budgets. |
 | `export` | Write the HTML dashboard and optional CSV tables. |
 | `providers` | List provider names and compatibility status. |

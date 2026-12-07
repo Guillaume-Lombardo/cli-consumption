@@ -88,6 +88,8 @@ READINESS_TABLES = (
     "sync_receipts",
     "dashboard_layouts",
     *sorted(TABLES_ADDED_IN_0015),
+    "vendor_claude_code_daily",
+    "vendor_claude_code_organization",
 )
 READINESS_RESPONSE_TIMEOUT_SECONDS = 2.0
 READINESS_CONNECT_TIMEOUT_SECONDS = 2

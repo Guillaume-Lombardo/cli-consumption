@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import struct
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+
+from cli_consumption.pricing import bundled_pricing
 
 
 def test_public_demo_is_reproducible_and_synthetic(tmp_path: Path) -> None:
@@ -39,6 +43,23 @@ def test_public_demo_is_reproducible_and_synthetic(tmp_path: Path) -> None:
     assert "fetch(" not in html
     assert "<script src" not in html
     assert not list((project_root / "docs" / "demo").glob("*.sqlite*"))
+
+    _, _, embedded = html.partition("globalThis.__CLI_CONSUMPTION_DATASET__=")
+    dataset, _ = json.JSONDecoder().raw_decode(embedded)
+    conversations = dataset["conversations"]
+    pricing = bundled_pricing()
+    assert all(
+        pricing.resolve(model) is not None
+        for row in conversations
+        for model in row["models"]
+    )
+    calls = dataset["modelCalls"]
+    assert calls
+    assert all(call["estimatedCost"] > 0 for call in calls)
+    priced_days = {datetime.fromisoformat(call["timestamp"]).date() for call in calls}
+    assert 60 <= len(priced_days) <= 90
+    assert (max(priced_days) - min(priced_days)).days < 90
+    assert all(row["unpricedCalls"] == 0 for row in conversations)
 
 
 def test_readme_preview_is_a_real_png_with_expected_dimensions() -> None:

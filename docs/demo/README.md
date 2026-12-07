@@ -1,10 +1,10 @@
 # Synthetic dashboard demo
 
-Every label, timestamp, counter, relationship, model name, and identifier in this
-directory is an invented fixture defined in `generate.py`. The generator constructs
-provider-neutral snapshots in memory, validates and ingests them into a temporary
-SQLite database, normalizes ingestion timestamps and identifiers for reproducibility,
-and removes the database automatically.
+The demo shows 12 weeks of deterministic synthetic activity, with model names
+selected from the bundled price catalog. The generator constructs provider-neutral
+snapshots in memory, validates and ingests them into a temporary SQLite database,
+normalizes ingestion timestamps and identifiers for reproducibility, and removes
+the database automatically. It uses no provider files.
 
 Regenerate and verify the self-contained dashboard:
 

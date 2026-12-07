@@ -137,6 +137,7 @@ export function createDashboardCalculations(input: unknown) {
   const conversationByKey: Record<number, DashboardConversation> = Object.fromEntries(
     data.conversations.map((conversation) => [conversation.key, conversation]),
   );
+  const turnStartByKey = new Map(data.turns.map((turn) => [turn.key, turn.startedAt]));
   const settingByTurn: Record<number, DashboardTurnSetting> = Object.fromEntries(
     data.turnSettings
       .filter((setting) => setting.turnKey !== null)
@@ -145,6 +146,8 @@ export function createDashboardCalculations(input: unknown) {
 
   const validDate = (value: string | null | undefined): value is string =>
     typeof value === "string" && value.length > 0 && Number.isFinite(Date.parse(value));
+  const callTimestamp = (call: DashboardModelCall) =>
+    call.timestamp ?? (call.turnKey === null ? null : turnStartByKey.get(call.turnKey));
   const exportSince = data.meta.exportWindow?.since;
   const exportUntil = data.meta.exportWindow?.until;
   const exportStart = validDate(exportSince) ? new Date(exportSince) : null;
@@ -458,15 +461,15 @@ export function createDashboardCalculations(input: unknown) {
     );
     const keys = new Set(base.map((conversation) => conversation.key));
     const allHistory = !range || range.allHistory;
-    const callInRange = (call: DashboardModelCall) => {
+    const callInRange = (call: DashboardModelCall, timestamp = callTimestamp(call)) => {
       const conversation = conversationByKey[call.conversationKey];
       const semantics = conversation?.tokenSemantics;
       if (semantics === "conversation-aggregate" || semantics === "context-snapshot") {
         return conversation !== undefined && conversationInRange(conversation, range);
       }
-      return validDate(call.timestamp) && inRange(call.timestamp, range);
+      return validDate(timestamp) && inRange(timestamp, range);
     };
-    let calls = data.modelCalls.filter((call) => {
+    const calls = data.modelCalls.filter((call) => {
       if (
         !keys.has(call.conversationKey) ||
         (filters.model && call.model !== filters.model)
@@ -478,7 +481,7 @@ export function createDashboardCalculations(input: unknown) {
     const modelTurns = filters.model
       ? new Set(
           calls
-            .filter(callInRange)
+            .filter((call) => callInRange(call, call.timestamp))
             .map((call) => call.turnKey)
             .filter((key) => key !== null),
         )
@@ -490,16 +493,6 @@ export function createDashboardCalculations(input: unknown) {
         (!modelTurns || modelTurns.has(turn.key)),
     );
     const allowedTurns = new Set(turns.map((turn) => turn.key));
-    calls = calls.filter((call) => {
-      const semantics = conversationByKey[call.conversationKey]?.tokenSemantics;
-      return (
-        allHistory ||
-        semantics === "conversation-aggregate" ||
-        semantics === "context-snapshot" ||
-        call.turnKey === null ||
-        allowedTurns.has(call.turnKey)
-      );
-    });
     const tools = data.toolCalls.filter(
       (tool) =>
         keys.has(tool.conversationKey) &&
@@ -757,33 +750,35 @@ export function createDashboardCalculations(input: unknown) {
       add(turn.startedAt, "turns", 1);
       if (turn.durationMs !== null) add(turn.startedAt, "duration", turn.durationMs);
     });
-    const timedTokenCalls = semanticTokenCalls(slice).filter((call) => {
+    const timedTokenCalls = semanticTokenCalls(slice).flatMap((call) => {
       const semantics = conversationByKey[call.conversationKey]?.tokenSemantics;
-      return (
-        semantics === "additive" &&
-        validDate(call.timestamp) &&
-        byDate.get(new Date(call.timestamp).toISOString().slice(0, 10))?.observed
-      );
+      const timestamp = callTimestamp(call);
+      return semantics === "additive" &&
+        validDate(timestamp) &&
+        byDate.get(day(timestamp))?.observed
+        ? [{ call, timestamp }]
+        : [];
     });
-    timedTokenCalls.forEach((call) => {
-      add(call.timestamp, "tokens", call.total_tokens);
+    timedTokenCalls.forEach(({ call, timestamp }) => {
+      add(timestamp, "tokens", call.total_tokens);
     });
     // A day's cost sums its priced calls; a day whose calls are all unpriced has
     // no cost value at all, so it renders as unavailable rather than as zero.
     // Every timed call counts, including non-additive ones, which stay unpriced.
-    const timedCalls = slice.calls.filter(
-      (call) =>
-        validDate(call.timestamp) &&
-        byDate.get(new Date(call.timestamp).toISOString().slice(0, 10))?.observed,
-    );
+    const timedCalls = slice.calls.flatMap((call) => {
+      const timestamp =
+        conversationByKey[call.conversationKey]?.tokenSemantics === "additive"
+          ? callTimestamp(call)
+          : call.timestamp;
+      const date = day(timestamp);
+      return byDate.get(date)?.observed ? [{ call, date }] : [];
+    });
     if (pricing !== null) {
       const pricedByDate = new Map<string, number>();
       byDate.forEach((row) => {
         if (row.observed) row.values.cost = 0;
       });
-      for (const call of timedCalls) {
-        if (!validDate(call.timestamp)) continue;
-        const date = new Date(call.timestamp).toISOString().slice(0, 10);
+      for (const { call, date } of timedCalls) {
         const row = byDate.get(date);
         if (!row?.observed) continue;
         const cost = callCost(call);
@@ -808,11 +803,8 @@ export function createDashboardCalculations(input: unknown) {
     const seriesByDate = new Map(tokenSeriesValues.map((row) => [row.date, row]));
     const providerTotals = new Map<string, number>();
     const modelTotals = new Map<string, number>();
-    for (const call of timedTokenCalls) {
-      if (!validDate(call.timestamp)) continue;
-      const point = seriesByDate.get(
-        new Date(call.timestamp).toISOString().slice(0, 10),
-      );
+    for (const { call, timestamp } of timedTokenCalls) {
+      const point = seriesByDate.get(day(timestamp));
       if (!point) continue;
       const provider = conversationByKey[call.conversationKey]?.provider || "unknown";
       const model = call.model || "unknown";
@@ -839,7 +831,7 @@ export function createDashboardCalculations(input: unknown) {
     if (
       timedTokenCalls.length &&
       timedTokenCalls.every(
-        (call) =>
+        ({ call }) =>
           (conversationByKey[call.conversationKey]?.provider || "unknown") !==
           "unknown",
       )
@@ -847,7 +839,9 @@ export function createDashboardCalculations(input: unknown) {
       availableBreakdowns.push("provider");
     if (
       timedTokenCalls.length &&
-      timedTokenCalls.every((call) => Boolean(call.model) && call.model !== "unknown")
+      timedTokenCalls.every(
+        ({ call }) => Boolean(call.model) && call.model !== "unknown",
+      )
     )
       availableBreakdowns.push("model");
     const availableMetrics: ActivityMetric[] = [];

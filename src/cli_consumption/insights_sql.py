@@ -281,17 +281,10 @@ def sql_insights(
     untimed = owner.c.provider.in_(untimed_providers)
     call_filter: ColumnElement[bool] = true()
     if not bounds.all_history:
+        timestamp = func.coalesce(calls_sql.c.timestamp, call_turns.c.started_at)
         call_filter = or_(
             untimed,
-            and_(
-                calls_sql.c.timestamp.is_not(None),
-                in_range(calls_sql.c.timestamp),
-                or_(
-                    calls_sql.c.turn_id.is_(None),
-                    call_turns.c.id.is_(None),
-                    in_range(call_turns.c.started_at),
-                ),
-            ),
+            and_(timestamp.is_not(None), in_range(timestamp)),
         )
     input_tokens = cache_read = 0
     sessions: dict[str, list[int]] = {}

@@ -5435,6 +5435,560 @@
             "cached_input_tokens": 0,
             "compactions": 0,
             "durationSeconds": null,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "estimatedCost": 0.00111,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 4,
+            "project": "alpha",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:59:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "alpha",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T00:02:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 2,
+            "skipped": 0,
+            "written": 2
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "routingPrices": {},
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.0003,
+            "input_tokens": 100,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T23:59:30.000000+00:00",
+            "total_tokens": 100,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 6e-05,
+            "input_tokens": 20,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00.000000+00:00",
+            "total_tokens": 20,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 20,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00066,
+            "input_tokens": 220,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:01:00.000000+00:00",
+            "total_tokens": 220,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 220,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 9e-05,
+            "input_tokens": 30,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 30,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 30,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 180000,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:59:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 0.0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "calls": 4,
+        "conversations": 2,
+        "cost": {
+          "amount": 0.00111,
+          "pricedCalls": 4,
+          "unpricedCalls": 0
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-sonnet-4-5": {
+              "amount": 0.00111,
+              "pricedCalls": 4,
+              "unpricedCalls": 0
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": 0.00111,
+              "pricedCalls": 4,
+              "unpricedCalls": 0
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": 0.00111,
+              "pricedCalls": 4,
+              "unpricedCalls": 0
+            }
+          }
+        },
+        "inputTokens": 370,
+        "outputTokens": 0,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 370,
+        "turns": 1
+      },
+      "name": "midnight"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "estimatedCost": 0.00111,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 4,
+            "project": "alpha",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:59:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "laptop",
+            "modelCalls": 0,
+            "models": [
+              "claude-sonnet-4-5"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "alpha",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-04T00:02:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [],
+        "meta": {
+          "exportWindow": {
+            "since": "2026-08-04T00:00:00.000000+00:00",
+            "until": "2026-08-05T00:00:00.000000+00:00"
+          },
+          "insightSignals": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "routingPrices": {
+            "claude-opus-4-5": {
+              "longContext": null,
+              "rates": {
+                "cache_read": "0.5",
+                "cache_write": "6.25",
+                "cache_write_1h": "10",
+                "input": "5",
+                "output": "25",
+                "reasoning": null
+              }
+            },
+            "claude-sonnet-4-5": {
+              "longContext": {
+                "aboveInputTokens": 200000,
+                "rates": null
+              },
+              "rates": {
+                "cache_read": "0.3",
+                "cache_write": "3.75",
+                "cache_write_1h": "6",
+                "input": "3",
+                "output": "15",
+                "reasoning": null
+              }
+            }
+          },
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.0003,
+            "input_tokens": 100,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T23:59:30.000000+00:00",
+            "total_tokens": 100,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 6e-05,
+            "input_tokens": 20,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:00:00.000000+00:00",
+            "total_tokens": 20,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 20,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 0.00066,
+            "input_tokens": 220,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-04T00:01:00.000000+00:00",
+            "total_tokens": 220,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 220,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": 9e-05,
+            "input_tokens": 30,
+            "model": "claude-sonnet-4-5",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": null,
+            "total_tokens": 30,
+            "turnKey": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 30,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "durationMs": 180000,
+            "endedAt": "2026-08-04T00:02:00.000000+00:00",
+            "input_tokens": 0,
+            "key": 0,
+            "modelCalls": 0,
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T23:59:00.000000+00:00",
+            "status": "completed",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "ttftMs": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "visible_output_tokens": 0
+          }
+        ],
+        "workItems": []
+      },
+      "expected": {
+        "cacheRatePercent": 0.0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "calls": 2,
+        "conversations": 2,
+        "cost": {
+          "amount": 0.00072,
+          "pricedCalls": 2,
+          "unpricedCalls": 0
+        },
+        "costBreakdown": {
+          "model": {
+            "claude-sonnet-4-5": {
+              "amount": 0.00072,
+              "pricedCalls": 2,
+              "unpricedCalls": 0
+            }
+          },
+          "project": {
+            "alpha": {
+              "amount": 0.00072,
+              "pricedCalls": 2,
+              "unpricedCalls": 0
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": 0.00072,
+              "pricedCalls": 2,
+              "unpricedCalls": 0
+            }
+          }
+        },
+        "inputTokens": 240,
+        "outputTokens": 0,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 240,
+        "turns": 0
+      },
+      "name": "midnight-after",
+      "routing": [
+        {
+          "calls": 2,
+          "current_cost": 0.00072,
+          "estimated_difference": 0.000178,
+          "notice": "What-if estimate at public API list prices with unchanged token counts; not an invoice, a recommendation, or a guaranteed saving.",
+          "priced_calls": 2,
+          "share": 0.37,
+          "simulated_cost": 0.000898,
+          "source_model": "claude-sonnet-4-5",
+          "target_model": "claude-opus-4-5",
+          "unpriced_calls": 0
+        }
+      ]
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
             "endedAt": "2026-08-10T12:30:00.000000+00:00",
             "estimatedCost": null,
             "input_tokens": 0,

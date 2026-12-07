@@ -567,7 +567,7 @@ def reference_routing(
     prices: Any,
     query: Any,
 ) -> tuple[int, int, Decimal, Decimal]:
-    """The routing selection before G1L-908, kept as the equivalence reference.
+    """The materialized routing selection used as the equivalence reference.
 
     Returns (calls, priced calls, current cost, simulated cost) without share-safe
     day rounding, exactly as ``simulate_routing`` selected and priced calls.
@@ -602,14 +602,6 @@ def reference_routing(
             and (until is None or value < until)
         )
 
-    def turn_selected(turn_id: Any) -> bool:
-        if turn_id is None:
-            return True
-        start = turn_starts.get(str(turn_id))
-        if since is None:
-            return start is None or until is None or start < until
-        return inside(start)
-
     calls = priced = 0
     current = simulated = Decimal(0)
     for row in iter_report_rows(
@@ -622,7 +614,7 @@ def reference_routing(
         if (
             window.bounded
             and kind not in UNTIMED_SEMANTICS
-            and not (inside(row["timestamp"]) and turn_selected(row["turn_id"]))
+            and not inside(row["timestamp"] or turn_starts.get(str(row["turn_id"])))
         ):
             continue
         calls += 1

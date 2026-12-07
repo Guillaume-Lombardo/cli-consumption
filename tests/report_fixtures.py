@@ -539,6 +539,62 @@ def intraday_snapshots() -> list[Snapshot]:
     ]
 
 
+def midnight_snapshot(*, with_untimed: bool = True) -> Snapshot:
+    build = _Builder()
+    model = "claude-sonnet-4-5"
+    start = "2026-08-03T23:59:00+00:00"
+    end = "2026-08-04T00:02:00+00:00"
+    conversation = build.conversation(
+        "claude",
+        "midnight",
+        project="alpha",
+        machine="laptop",
+        models=[model],
+        started_at=start,
+        ended_at=end,
+    )
+    turn = build.turn("claude", conversation, "turn-1", started_at=start)
+    snapshot = build.snapshot("claude")
+    snapshot.turns[-1].update(ended_at=end, duration_ms=180_000)
+    for timestamp, total in (
+        ("2026-08-03T23:59:30+00:00", 100),
+        ("2026-08-04T00:00:00+00:00", 20),
+        ("2026-08-04T00:01:00+00:00", 220),
+        (None, 30),
+    ):
+        if timestamp is not None or with_untimed:
+            build.call(
+                "claude",
+                conversation,
+                turn_id=turn,
+                timestamp=timestamp,
+                model=model,
+                usage=tokens(uncached=total),
+            )
+
+    copied_call = snapshot.model_calls[2]
+    copied_call["dedup_key"] = "d" * 64
+    replica = build.conversation(
+        "claude",
+        "midnight-replica",
+        project="alpha",
+        machine="laptop",
+        models=[model],
+        started_at=end,
+        ended_at=end,
+    )
+    build.call(
+        "claude",
+        replica,
+        turn_id=None,
+        timestamp=end,
+        model=model,
+        usage=tokens(uncached=220),
+    )
+    snapshot.model_calls[-1]["dedup_key"] = copied_call["dedup_key"]
+    return Snapshot.from_dict(snapshot.to_dict())
+
+
 def microsecond_snapshots() -> list[Snapshot]:
     """Stored microsecond timestamps just around millisecond boundaries."""
     build = _Builder()
@@ -722,6 +778,7 @@ def seed_crosscheck_database(engine: Engine, name: str) -> None:
         "dateless-untimed": dateless_untimed_snapshots,
         "all-dateless": lambda: dateless_untimed_snapshots(with_dated=False),
         "intraday": intraday_snapshots,
+        "midnight": lambda: [midnight_snapshot()],
         "microsecond": microsecond_snapshots,
         "priced": priced_snapshots,
     }[name]()
@@ -845,6 +902,16 @@ CROSSCHECK_CASES: tuple[
         ReportFilters(),
         {},
         True,
+    ),
+    ("midnight", "midnight", None, None, ReportFilters(), {}, False),
+    (
+        "midnight-after",
+        "midnight",
+        "2026-08-04T00:00:00+00:00",
+        "2026-08-05T00:00:00+00:00",
+        ReportFilters(),
+        {},
+        False,
     ),
     (
         "millisecond-since-inclusive",
@@ -982,7 +1049,12 @@ def crosscheck_case(
     rate = totals.cache_rate
     routing = []
     routing_labels = set()
-    if name in {"priced-all", "priced-window-provider", "priced-model-filter"}:
+    if name in {
+        "priced-all",
+        "priced-window-provider",
+        "priced-model-filter",
+        "midnight-after",
+    }:
         pairs = (
             ("gpt-5", "gpt-5-2025-08-07"),
             ("gpt-5", "gpt-5-mini"),
@@ -993,6 +1065,8 @@ def crosscheck_case(
             ("gemini-3.1-pro-preview", "claude-sonnet-4-5"),
         )
         for source, target in pairs:
+            if name == "midnight-after" and source != "claude-sonnet-4-5":
+                continue
             if target not in dataset["meta"]["routingPrices"]:
                 continue
             if filters.models and source not in filters.models:

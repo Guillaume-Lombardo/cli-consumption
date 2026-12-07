@@ -627,6 +627,55 @@ def _seeded(tmp_path: Path, name: str) -> Engine:
     return engine
 
 
+@pytest.mark.parametrize("model", [None, "claude-sonnet-4-5"])
+def test_call_totals_are_additive_across_midnight(
+    tmp_path: Path, model: str | None
+) -> None:
+    engine = _seeded(tmp_path, "midnight")
+
+    def report(since: str, until: str) -> UsageMetrics:
+        return aggregate_usage(
+            engine,
+            UsageQuery(
+                window=ExportWindow(
+                    datetime.fromisoformat(since), datetime.fromisoformat(until)
+                ),
+                filters=ReportFilters(models=() if model is None else (model,)),
+                breakdown=Breakdown.MODEL,
+            ),
+        ).totals
+
+    start, boundary, end = (
+        f"2026-08-{day}T00:00:00+00:00" for day in ("03", "04", "05")
+    )
+    try:
+        before, after, whole = (
+            report(start, boundary),
+            report(boundary, end),
+            report(start, end),
+        )
+        daily = _rows(engine)
+    finally:
+        engine.dispose()
+
+    assert {day: metrics.calls for day, metrics in daily.items()} == {
+        "2026-08-03": 2,
+        "2026-08-04": 2,
+    }
+    assert (before.turns, after.turns) == (1, 0)
+    assert (before.calls, after.calls) == (2, 2)
+    assert before.calls + after.calls == whole.calls == whole.priced_calls
+    assert (
+        before.tokens is not None
+        and after.tokens is not None
+        and whole.tokens is not None
+    )
+    assert (before.tokens.total, after.tokens.total) == (130, 240)
+    assert before.tokens.total + after.tokens.total == whole.tokens.total
+    assert before.estimated_cost is not None and after.estimated_cost is not None
+    assert before.estimated_cost + after.estimated_cost == whole.estimated_cost
+
+
 def test_all_history_keeps_dateless_counters(tmp_path: Path) -> None:
     dated = _seeded(tmp_path, "dateless-untimed")
     dateless = _seeded(tmp_path, "all-dateless")

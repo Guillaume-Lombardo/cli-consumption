@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from report_fixtures import midnight_snapshot
 from typer.testing import CliRunner
 
 from cli_consumption import statusline
@@ -284,6 +285,29 @@ def test_collected_totals_equal_the_report(home: Path, tmp_path: Path) -> None:
     _assert_matches(usage.session, _session(database))
     _assert_matches(usage.today, daily[NOW.date().isoformat()])
     assert usage.session is not None and usage.session.cache_rate is not None
+
+
+def test_statusline_period_totals_follow_calls_across_midnight(tmp_path: Path) -> None:
+    database = tmp_path / "usage.sqlite"
+    engine = create_database_engine(database)
+    try:
+        ingest_snapshot(engine, midnight_snapshot(with_untimed=False))
+    finally:
+        engine.dispose()
+    start, boundary, end = (datetime(2026, 8, day, tzinfo=UTC) for day in (3, 4, 5))
+    with closing(statusline._connect(str(database))) as connection:
+        aggregator = statusline._Aggregator(connection, bundled_pricing())
+        before = aggregator.today(start, boundary)
+        after = aggregator.today(boundary, end)
+        whole = aggregator.today(start, end)
+
+    daily = _report(database, ReportView.DAILY)
+    _assert_matches(before, daily[start.date().isoformat()])
+    _assert_matches(after, daily[boundary.date().isoformat()])
+    assert (before.total_tokens, after.total_tokens) == (100, 240)
+    assert before.total_tokens + after.total_tokens == whole.total_tokens
+    assert before.priced_calls + after.priced_calls == whole.priced_calls == 3
+    assert before.cost + after.cost == whole.cost
 
 
 def test_uncollected_responses_are_read_from_the_transcript_tail(

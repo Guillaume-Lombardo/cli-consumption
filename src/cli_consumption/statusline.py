@@ -58,7 +58,9 @@ from cli_consumption.pricing import (
     bundled_pricing,
     call_rates,
     price_counters,
+    stored_call_tokens,
 )
+from cli_consumption.replica_order import REPLICA_TIE_BREAKERS
 from cli_consumption.statusline_quota import (
     MAX_SPEND_PERCENT,
     QuotaWindow,
@@ -83,17 +85,6 @@ NOT_AVAILABLE = "n/a"
 LOWER_BOUND = ">="
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _JSON_NESTING_MARKER = re.compile(rb'\\.|["{}\[\]]', re.DOTALL)
-_TOKEN_FIELDS = (
-    "input_tokens",
-    "cached_input_tokens",
-    "cache_write_input_tokens",
-    "uncached_input_tokens",
-    "output_tokens",
-    "reasoning_output_tokens",
-    "visible_output_tokens",
-    "unattributed_tokens",
-    "total_tokens",
-)
 _QUOTA_WINDOWS = (
     ("five_hour", "5h", timedelta(hours=5)),
     ("seven_day", "7d", timedelta(days=7)),
@@ -290,8 +281,8 @@ class _Call:
 
     timestamp: datetime | None
     model: str
-    tokens: dict[str, int]
-    cache_write_1h: int | None
+    tokens: CallTokens
+    total_tokens: int
     dedup_key: str | None
 
 
@@ -308,25 +299,11 @@ class Total:
     complete: bool = True
 
     def add(self, call: _Call, pricing: PriceTable) -> None:
-        tokens = call.tokens
-        self.input_tokens += tokens["input_tokens"]
-        self.cache_read_tokens += tokens["cached_input_tokens"]
-        self.total_tokens += tokens["total_tokens"]
-        cost = pricing.call_cost(
-            call.model,
-            CallTokens(
-                input=tokens["input_tokens"],
-                cache_read=tokens["cached_input_tokens"],
-                cache_write=tokens["cache_write_input_tokens"],
-                uncached_input=tokens["uncached_input_tokens"],
-                output=tokens["output_tokens"],
-                reasoning=tokens["reasoning_output_tokens"],
-                visible_output=tokens["visible_output_tokens"],
-                unattributed=tokens["unattributed_tokens"],
-                cache_write_1h=call.cache_write_1h,
-            ),
-        )
-        self._priced(cost, 1, 1 if tokens["total_tokens"] > 0 else 0)
+        self.input_tokens += call.tokens.input
+        self.cache_read_tokens += call.tokens.cache_read
+        self.total_tokens += call.total_tokens
+        cost = pricing.call_cost(call.model, call.tokens)
+        self._priced(cost, 1, 1 if call.total_tokens > 0 else 0)
 
     def _priced(self, cost: Decimal | None, calls: int, measured: int) -> None:
         if cost is not None:
@@ -361,10 +338,10 @@ class _Session:
     latest: datetime | None
 
 
-# A call is a replica when another call with the same key precedes it in the owner
-# order of ``reporting.replicated_calls``: untimed calls last, then timestamp,
-# conversation ID, sequence, and call ID, all compared as binary strings.
-_REPLICA = """EXISTS (
+# Use an indexed lookup on the candidate's key. Null timestamps sort last.
+_OWNER_TIES = ", ".join(f"o.{column}" for column in REPLICA_TIE_BREAKERS)
+_CALL_TIES = ", ".join(f"c.{column}" for column in REPLICA_TIE_BREAKERS)
+_REPLICA = f"""EXISTS (
     SELECT 1 FROM model_calls AS o
     WHERE c.dedup_key IS NOT NULL
       AND o.dedup_key = c.dedup_key
@@ -373,8 +350,8 @@ _REPLICA = """EXISTS (
         (o.timestamp IS NOT NULL AND c.timestamp IS NULL)
         OR (
           (o.timestamp IS NULL) = (c.timestamp IS NULL)
-          AND (COALESCE(o.timestamp, ''), o.conversation_id, o.sequence, o.id)
-            < (COALESCE(c.timestamp, ''), c.conversation_id, c.sequence, c.id)
+          AND (COALESCE(o.timestamp, ''), {_OWNER_TIES})
+            < (COALESCE(c.timestamp, ''), {_CALL_TIES})
         )
       )
 )"""
@@ -785,13 +762,17 @@ def read_transcript_tail(
     calls: list[_Call] = []
     for fragment, timestamp in fragments.values():
         for position, usage in enumerate(fragment.usages):
-            tokens = usage.tokens
             calls.append(
                 _Call(
                     timestamp=timestamp,
                     model=usage.model,
-                    tokens={name: tokens[name] for name in _TOKEN_FIELDS},
-                    cache_write_1h=usage.cache_write_1h,
+                    tokens=stored_call_tokens(
+                        {
+                            **usage.tokens,
+                            "cache_write_1h_input_tokens": usage.cache_write_1h,
+                        }
+                    ),
+                    total_tokens=usage.tokens["total_tokens"],
                     dedup_key=_dedup_key(fragment.response, position),
                 )
             )
@@ -904,8 +885,8 @@ def _within(value: datetime | None, start: datetime, end: datetime) -> bool:
 
 
 def _tail_position(call: _Call, conversation: str) -> tuple[bool, str, str]:
-    stamp = "" if call.timestamp is None else canonical_timestamp(call.timestamp)
-    return (not stamp, stamp, conversation)
+    stamp = None if call.timestamp is None else canonical_timestamp(call.timestamp)
+    return _position(stamp, conversation)
 
 
 # Rendering.

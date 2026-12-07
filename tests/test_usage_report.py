@@ -37,7 +37,6 @@ from cli_consumption.dashboard import (
 from cli_consumption.insights_report import (
     InsightsQuery,
     aggregate_insights,
-    compute_insights,
     render_insights,
 )
 from cli_consumption.reporting import ExportWindow, ReportFilters
@@ -155,10 +154,8 @@ def test_cache_read_rate_uses_only_covered_input(
         assert CANARY not in serialized
         assert PATH_CANARY not in serialized
 
-        dataset = build_dashboard_dataset(engine, filters=filters)
-        cache = compute_insights(dataset)["cache"]
         insights = aggregate_insights(engine, InsightsQuery(filters=filters))
-        assert insights.indicators["cache"] == cache
+        cache = insights.indicators["cache"]
         assert (cache["rate"], cache["coverage"], cache["partial"]) == (
             rate,
             coverage,

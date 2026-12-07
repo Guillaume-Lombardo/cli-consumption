@@ -42,6 +42,8 @@ interface CrosscheckCase {
     reasoningTokens: number;
     totalTokens: number;
     cacheRatePercent: number | null;
+    cacheCoverage: number | null;
+    partialCache: boolean;
     cost: ExpectedCost;
     costBreakdown: Record<CostDimension, Record<string, ExpectedCost>>;
     pricingVersion: string;
@@ -391,6 +393,9 @@ describe("terminal usage report cross-check", () => {
     expect(fixture.cases.map((testCase) => testCase.name)).toEqual([
       "all-activity",
       "total-parity",
+      "cache-partial",
+      "cache-unmeasured",
+      "cache-zero",
       "utc-window",
       "intraday-window-provider",
       "until-only-window",
@@ -529,8 +534,36 @@ describe("terminal usage report cross-check", () => {
       expect(calculations.total(tokenCalls, "reasoning_output_tokens")).toBe(
         expected.reasoningTokens,
       );
-      // The dashboard shows 0% for an empty denominator; the report shows n/a.
-      expect(metrics.cacheRate).toBeCloseTo(expected.cacheRatePercent ?? 0, 4);
+      if (expected.cacheRatePercent === null) expect(metrics.cacheRate).toBeNull();
+      else expect(metrics.cacheRate).toBeCloseTo(expected.cacheRatePercent, 4);
+      expect(metrics.cacheCoverage).toBe(expected.cacheCoverage);
+      expect(metrics.partialCache).toBe(expected.partialCache);
+    },
+  );
+
+  it.each([
+    ["cache-unmeasured", null, 0, false],
+    ["cache-partial", 0.125, 0.5, true],
+    ["cache-zero", 0, 1, false],
+  ] as const)(
+    "exposes cache measurement and coverage in %s",
+    (name, rate, coverage, partial) => {
+      const { dataset, dashboardFilter } = caseNamed(name);
+      const calculations = createDashboardCalculations(dataset);
+      const slice = calculations.selectSlice({
+        ...dashboardFilter,
+        range: calculations.rangeFor("all"),
+      });
+      const cache = calculations.usageInsights(slice).cache;
+      expect(cache).toMatchObject({
+        rate,
+        coverage,
+        partial,
+      });
+      for (const rows of [cache.byModel, cache.byProject]) {
+        expect(rows).toHaveLength(rate === null ? 0 : 1);
+        if (rate !== null) expect(rows[0]).toMatchObject({ rate, coverage, partial });
+      }
     },
   );
 });

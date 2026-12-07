@@ -354,9 +354,17 @@ def _cost_notice(report: UsageReport) -> str:
     )
 
 
-def _cache_rate(_: UsageRow | None, metrics: UsageMetrics, __: bool) -> str:
+def _cache_rate(_: UsageRow | None, metrics: UsageMetrics, compact: bool) -> str:
     rate = metrics.cache_rate
-    return NOT_AVAILABLE if rate is None else f"{100 * rate:.1f}%"
+    value = NOT_AVAILABLE if rate is None else f"{100 * rate:.1f}%"
+    coverage = metrics.cache_coverage
+    if coverage is not None and (metrics.partial_cache or coverage == 0):
+        covered = f"{100 * coverage:.1f}%"
+        if compact:
+            return f"{value}/{covered}"
+        prefix = "partial, " if metrics.partial_cache else ""
+        return f"{value} ({prefix}{covered} covered)"
+    return value
 
 
 def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
@@ -373,8 +381,13 @@ def _notes(report: UsageReport, hidden: list[str]) -> list[str]:
         unpriced = unpriced or item.estimated_cost is None
     notes = [
         "Input includes cache read and cache write tokens; Output includes "
-        "reasoning tokens. Cache % is cache read divided by input."
+        "reasoning tokens. Cache % uses input from providers that measure cache reads. "
+        "Coverage is the share of reported input tokens."
     ]
+    if any(item.partial_cache or item.cache_coverage == 0 for item in metrics):
+        notes.append(
+            "Incomplete cache measurements show rate/coverage in compact tables."
+        )
     if unavailable:
         notes.append(
             "n/a: the provider records no token counters; this is not a zero value."

@@ -507,6 +507,8 @@ describe("shared dashboard analytics", () => {
       tokensPerTurn: 140,
       toolsPerTurn: 2,
       cacheRate: 25,
+      cacheCoverage: 1,
+      partialCache: false,
       durationP50: 3_600_000,
       durationP75: 3_600_000,
       durationP95: 3_600_000,
@@ -520,13 +522,43 @@ describe("shared dashboard analytics", () => {
       abortRate: 0,
       reasoningShare: 25,
       activeMs: 3_600_000,
-      throughput: 1,
+      throughput: { perHour: 1, coverage: 1 },
       pressureP50: 50,
       pressureP95: 50,
       activeDays: 1,
     });
     expect(data).toEqual(before);
   });
+
+  it.each([false, true])(
+    "uses only timed turns for throughput (share-safe %s)",
+    (shareSafe) => {
+      const data = fixture();
+      data.meta.shareSafe = shareSafe;
+      const calculations = createDashboardCalculations(data);
+      const slice = calculations.selectSlice({
+        provider: "",
+        machine: "",
+        project: "",
+        model: "",
+        range: calculations.rangeFor("all"),
+      });
+      const [timed] = slice.turns;
+      if (!timed) throw new Error("invalid_test_fixture");
+      const untimed = { ...timed, key: 11, endedAt: null, durationMs: null };
+      expect(calculations.metrics({ ...slice, turns: [untimed] }).throughput).toEqual({
+        perHour: null,
+        coverage: 0,
+      });
+      expect(
+        calculations.metrics({ ...slice, turns: [...slice.turns, untimed] }).throughput,
+      ).toEqual({
+        perHour: 1,
+        coverage: 0.5,
+      });
+      expect(calculations.ratio(0, 0)).toBeNull();
+    },
+  );
 
   it("rejects unknown or incomplete dataset versions", () => {
     expect(() => createDashboardCalculations({ contractVersion: 2 })).toThrow(

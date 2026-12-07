@@ -116,13 +116,27 @@ class UsageMetrics:
     estimated_cost: Decimal | None = None
     priced_calls: int = 0
     unpriced_calls: int = 0
+    cache_calls: int = 0
+    cache_input_tokens: int = 0
+    cache_read_tokens: int = 0
 
     @property
     def cache_rate(self) -> float | None:
-        """Cache reads divided by all input tokens, or None when undefined."""
-        if self.tokens is None or self.tokens.input <= 0:
+        """Cache reads divided by input tokens from cache-reporting providers."""
+        if not self.cache_input_tokens:
             return None
-        return self.tokens.cache_read / self.tokens.input
+        return self.cache_read_tokens / self.cache_input_tokens
+
+    @property
+    def cache_coverage(self) -> float | None:
+        """Fraction of reported input covered by a cache measurement."""
+        if self.tokens is None or not self.tokens.input:
+            return None
+        return self.cache_input_tokens / self.tokens.input
+
+    @property
+    def partial_cache(self) -> bool:
+        return self.cache_input_tokens > 0 and self.cache_calls < self.calls
 
     @property
     def flags(self) -> tuple[str, ...]:
@@ -132,6 +146,8 @@ class UsageMetrics:
             flags.append("tokens-unavailable")
         elif UNAVAILABLE in self.token_semantics:
             flags.append("partial-tokens")
+        if self.partial_cache:
+            flags.append("partial-cache")
         return tuple(flags)
 
     def to_dict(self) -> dict[str, Any]:
@@ -202,13 +218,17 @@ class UsageReport:
 
     def to_dict(self) -> dict[str, Any]:
         """Return the deterministic, versioned report contract."""
+
+        def report_metrics(metrics: UsageMetrics) -> dict[str, Any]:
+            return {**metrics.to_dict(), "cache_coverage": metrics.cache_coverage}
+
         rows = []
         for row in self.rows:
-            payload = row.metrics.to_dict()
+            payload = report_metrics(row.metrics)
             payload["period"] = row.period
             payload["session"] = None if row.session is None else row.session.to_dict()
             payload["breakdown"] = [
-                {"label": item.label, **item.metrics.to_dict()}
+                {"label": item.label, **report_metrics(item.metrics)}
                 for item in row.breakdown
             ]
             rows.append(payload)
@@ -224,7 +244,7 @@ class UsageReport:
             "notice": BILLING_NOTICE,
             "pricing": self.pricing.metadata(),
             "rows": rows,
-            "totals": self.totals.to_dict(),
+            "totals": report_metrics(self.totals),
         }
 
 
@@ -335,6 +355,9 @@ def _read_snapshot(engine: Engine) -> Iterator[Connection]:
 
 class _Accumulator:
     __slots__ = (
+        "cache_calls",
+        "cache_input_tokens",
+        "cache_read_tokens",
         "calls",
         "conversations",
         "cost",
@@ -346,6 +369,9 @@ class _Accumulator:
     )
 
     def __init__(self) -> None:
+        self.cache_calls = 0
+        self.cache_input_tokens = 0
+        self.cache_read_tokens = 0
         self.conversations = 0
         self.turns = 0
         self.calls = 0
@@ -379,6 +405,9 @@ class _Accumulator:
             estimated_cost=self.cost if self.priced_calls else None,
             priced_calls=self.priced_calls,
             unpriced_calls=self.unpriced_calls,
+            cache_calls=self.cache_calls,
+            cache_input_tokens=self.cache_input_tokens,
+            cache_read_tokens=self.cache_read_tokens,
         )
 
 
@@ -746,7 +775,10 @@ class _Aggregation:
         )
         breakdown = self.query.breakdown
         for row in self._stream(statement):
-            semantics = self._semantics(str(row["provider"]))
+            provider = str(row["provider"])
+            semantics = self._semantics(provider)
+            spec = self.providers.get(provider)
+            measures_cache = spec is not None and "cache" in spec.usage_signals
             untimed = semantics in UNTIMED_SEMANTICS
             if self.query.view is ReportView.SESSION:
                 period: str | None = str(row["conversation_id"])
@@ -772,6 +804,10 @@ class _Aggregation:
                     tokens = accumulator.tokens
                     for index, (_, column) in enumerate(_TOKEN_COLUMNS):
                         tokens[index] += int(row[column])
+                    if measures_cache:
+                        accumulator.cache_calls += 1
+                        accumulator.cache_input_tokens += int(row["input_tokens"])
+                        accumulator.cache_read_tokens += int(row["cached_input_tokens"])
 
     def _call_cost(self, row: Any, semantics: str) -> Decimal | None:
         """Price one call; only additive token counters measure per-call usage."""

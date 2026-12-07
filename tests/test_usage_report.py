@@ -17,6 +17,7 @@ from report_fixtures import (
     PATH_CANARY,
     render_crosscheck_fixture,
     report_snapshots,
+    seed_crosscheck_database,
     seed_report_database,
     seed_total_parity_database,
 )
@@ -33,12 +34,19 @@ from cli_consumption.dashboard import (
     _dashboard_snapshot,
     build_dashboard_dataset,
 )
+from cli_consumption.insights_report import (
+    InsightsQuery,
+    aggregate_insights,
+    compute_insights,
+    render_insights,
+)
 from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import (
     IngestionRun,
     create_database_engine,
     ingest_snapshot,
 )
+from cli_consumption.terminal_report import render_report
 from cli_consumption.usage_report import (
     REPORT_SCHEMA_VERSION,
     Breakdown,
@@ -55,6 +63,7 @@ from cli_consumption.usage_report import (
 
 ROW_KEYS = {
     "breakdown",
+    "cache_coverage",
     "cache_rate",
     "calls",
     "conversations",
@@ -104,6 +113,80 @@ def test_crosscheck_fixture_matches_current_aggregation(tmp_path: Path) -> None:
         serialized = json.dumps(case["dataset"])
         assert CANARY not in serialized
         assert PATH_CANARY not in serialized
+
+
+@pytest.mark.parametrize(
+    ("provider", "rate", "coverage", "term_value"),
+    [
+        ("aider", None, 0.0, "n/a (0.0% covered)"),
+        ("claude", 0.0, 1.0, "0.0%"),
+        (None, 0.125, 0.5, "12.5% (partial, 50.0% covered)"),
+    ],
+)
+def test_cache_read_rate_uses_only_covered_input(
+    tmp_path: Path,
+    provider: str | None,
+    rate: float | None,
+    coverage: float,
+    term_value: str,
+) -> None:
+    engine = create_database_engine(tmp_path / "cache.sqlite")
+    try:
+        seed_crosscheck_database(engine, "cache-coverage")
+        filters = report_filters(providers=() if provider is None else (provider,))
+        report = aggregate_usage(
+            engine, UsageQuery(filters=filters, breakdown=Breakdown.MODEL)
+        )
+        payload = report.to_dict()
+        for metrics in (
+            payload["totals"],
+            payload["rows"][0],
+            payload["rows"][0]["breakdown"][0],
+        ):
+            assert metrics["cache_rate"] == rate
+            assert metrics["cache_coverage"] == coverage
+            assert ("partial-cache" in metrics["flags"]) == (provider is None)
+        assert term_value in render_report(report, width=220)
+        if provider is None:
+            compact = render_report(report, width=80)
+            assert "12.5%/50.0%" in compact
+            assert "rate/coverage" in compact
+        serialized = json.dumps(payload)
+        assert CANARY not in serialized
+        assert PATH_CANARY not in serialized
+
+        dataset = build_dashboard_dataset(engine, filters=filters)
+        cache = compute_insights(dataset)["cache"]
+        insights = aggregate_insights(engine, InsightsQuery(filters=filters))
+        assert insights.indicators["cache"] == cache
+        assert (cache["rate"], cache["coverage"], cache["partial"]) == (
+            rate,
+            coverage,
+            provider is None,
+        )
+        lines = render_insights(insights, width=120).splitlines()
+        cache_line = next(
+            line for line in lines if line.startswith("  Cache read rate ")
+        )
+        assert term_value in cache_line
+        if provider is not None and rate is None:
+            assert cache["by_model"] == cache["by_project"] == []
+        else:
+            for dimension, label in (
+                ("model", "cache-model"),
+                ("project", "cache-project"),
+            ):
+                row = cache[f"by_{dimension}"][0]
+                assert (row["rate"], row["coverage"], row["partial"]) == (
+                    rate,
+                    coverage,
+                    provider is None,
+                )
+                assert term_value in next(
+                    line for line in lines if line.startswith(f"    {label} ")
+                )
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.anyio
@@ -236,6 +319,7 @@ def test_daily_report_attributes_semantics_without_inventing_zeroes(
         "conversation-aggregate",
         "context-snapshot",
         "partial-tokens",
+        "partial-cache",
     )
     for field in ("conversations", "turns", "calls"):
         assert sum(getattr(row, field) for row in rows.values()) == getattr(
@@ -480,6 +564,7 @@ def test_json_contract_is_versioned_and_deterministic(engine: Engine) -> None:
     unavailable = [row for row in first["rows"] if row["tokens"] is None]
     assert unavailable
     assert all(row["cache_rate"] is None for row in unavailable)
+    assert all(row["cache_coverage"] is None for row in unavailable)
 
 
 def test_share_safe_reuses_dashboard_pseudonyms(engine: Engine) -> None:
@@ -743,7 +828,6 @@ def test_unreported_cache_duration_counter_never_enters_reports(
 
     from cli_consumption.reporting import UNREPORTED_COLUMNS
     from cli_consumption.storage import ModelCall
-    from cli_consumption.terminal_report import render_report
 
     assert "cache_write_1h_input_tokens" in UNREPORTED_COLUMNS["model_calls"]
     query = UsageQuery(view=ReportView.SESSION, breakdown=Breakdown.MODEL)

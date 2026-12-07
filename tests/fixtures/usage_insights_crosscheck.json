@@ -789,46 +789,58 @@
           "by_model": [
             {
               "cache_read_tokens": 230000,
+              "coverage": 1.0,
               "input_tokens": 400000,
               "kind": "label",
               "label": "claude-sonnet-4-5",
+              "partial": false,
               "rate": 0.575
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "gpt-5",
+              "partial": false,
               "rate": 0.75
             },
             {
               "cache_read_tokens": 10000,
+              "coverage": 1.0,
               "input_tokens": 20000,
               "kind": "label",
               "label": "claude-haiku-4-5",
+              "partial": false,
               "rate": 0.5
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 140000,
+              "coverage": 1.0,
               "input_tokens": 320000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.4375
             },
             {
               "cache_read_tokens": 190000,
+              "coverage": 1.0,
               "input_tokens": 220000,
               "kind": "label",
               "label": "alpha",
+              "partial": true,
               "rate": 0.8636363636363636
             }
           ],
           "cache_read_tokens": 330000,
+          "coverage": 1.0,
           "eligible_sessions": 3,
           "input_tokens": 540000,
           "low_cache_sessions": 1,
+          "partial": true,
           "providers": [
             "claude",
             "codex"
@@ -1553,46 +1565,58 @@
           "by_model": [
             {
               "cache_read_tokens": 144000,
+              "coverage": 1.0,
               "input_tokens": 160000,
               "kind": "label",
               "label": "claude-sonnet-4-5",
+              "partial": false,
               "rate": 0.9
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "gpt-5",
+              "partial": false,
               "rate": 0.75
             },
             {
               "cache_read_tokens": 10000,
+              "coverage": 1.0,
               "input_tokens": 20000,
               "kind": "label",
               "label": "claude-haiku-4-5",
+              "partial": false,
               "rate": 0.5
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 154000,
+              "coverage": 1.0,
               "input_tokens": 180000,
               "kind": "label",
               "label": "alpha",
+              "partial": false,
               "rate": 0.8555555555555555
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.75
             }
           ],
           "cache_read_tokens": 244000,
+          "coverage": 1.0,
           "eligible_sessions": 2,
           "input_tokens": 300000,
           "low_cache_sessions": 0,
+          "partial": false,
           "providers": [
             "claude",
             "codex"
@@ -2205,39 +2229,49 @@
           "by_model": [
             {
               "cache_read_tokens": 230000,
+              "coverage": 1.0,
               "input_tokens": 400000,
               "kind": "label",
               "label": "claude-sonnet-4-5",
+              "partial": false,
               "rate": 0.575
             },
             {
               "cache_read_tokens": 10000,
+              "coverage": 1.0,
               "input_tokens": 20000,
               "kind": "label",
               "label": "claude-haiku-4-5",
+              "partial": false,
               "rate": 0.5
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 190000,
+              "coverage": 1.0,
               "input_tokens": 220000,
               "kind": "label",
               "label": "alpha",
+              "partial": false,
               "rate": 0.8636363636363636
             },
             {
               "cache_read_tokens": 50000,
+              "coverage": 1.0,
               "input_tokens": 200000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.25
             }
           ],
           "cache_read_tokens": 240000,
+          "coverage": 1.0,
           "eligible_sessions": 2,
           "input_tokens": 420000,
           "low_cache_sessions": 1,
+          "partial": false,
           "providers": [
             "claude"
           ],
@@ -2552,25 +2586,31 @@
           "by_model": [
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "gpt-5",
+              "partial": false,
               "rate": 0.75
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.75
             }
           ],
           "cache_read_tokens": 90000,
+          "coverage": 1.0,
           "eligible_sessions": 1,
           "input_tokens": 120000,
           "low_cache_sessions": 0,
+          "partial": false,
           "providers": [
             "codex"
           ],
@@ -2769,9 +2809,11 @@
           "by_model": [],
           "by_project": [],
           "cache_read_tokens": 0,
+          "coverage": null,
           "eligible_sessions": 0,
           "input_tokens": 0,
           "low_cache_sessions": 0,
+          "partial": false,
           "providers": [],
           "rate": null,
           "unavailable_providers": [
@@ -3131,32 +3173,40 @@
           "by_model": [
             {
               "cache_read_tokens": 50000,
+              "coverage": 1.0,
               "input_tokens": 200000,
               "kind": "label",
               "label": "claude-sonnet-4-5",
+              "partial": false,
               "rate": 0.25
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "gpt-5",
+              "partial": false,
               "rate": 0.75
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 140000,
+              "coverage": 1.0,
               "input_tokens": 320000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.4375
             }
           ],
           "cache_read_tokens": 140000,
+          "coverage": 1.0,
           "eligible_sessions": 2,
           "input_tokens": 320000,
           "low_cache_sessions": 1,
+          "partial": false,
           "providers": [
             "claude",
             "codex"
@@ -4026,46 +4076,58 @@
           "by_model": [
             {
               "cache_read_tokens": 230000,
+              "coverage": 1.0,
               "input_tokens": 400000,
               "kind": "label",
               "label": "model-3",
+              "partial": false,
               "rate": 0.575
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "model-4",
+              "partial": false,
               "rate": 0.75
             },
             {
               "cache_read_tokens": 10000,
+              "coverage": 1.0,
               "input_tokens": 20000,
               "kind": "label",
               "label": "model-2",
+              "partial": false,
               "rate": 0.5
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 140000,
+              "coverage": 1.0,
               "input_tokens": 320000,
               "kind": "label",
               "label": "project-2",
+              "partial": false,
               "rate": 0.4375
             },
             {
               "cache_read_tokens": 190000,
+              "coverage": 1.0,
               "input_tokens": 220000,
               "kind": "label",
               "label": "project-1",
+              "partial": true,
               "rate": 0.8636363636363636
             }
           ],
           "cache_read_tokens": 330000,
+          "coverage": 1.0,
           "eligible_sessions": 3,
           "input_tokens": 540000,
           "low_cache_sessions": 1,
+          "partial": true,
           "providers": [
             "claude",
             "codex"
@@ -4742,46 +4804,58 @@
           "by_model": [
             {
               "cache_read_tokens": 144000,
+              "coverage": 1.0,
               "input_tokens": 160000,
               "kind": "label",
               "label": "claude-sonnet-4-5",
+              "partial": false,
               "rate": 0.9
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "gpt-5",
+              "partial": false,
               "rate": 0.75
             },
             {
               "cache_read_tokens": 10000,
+              "coverage": 1.0,
               "input_tokens": 20000,
               "kind": "label",
               "label": "claude-haiku-4-5",
+              "partial": false,
               "rate": 0.5
             }
           ],
           "by_project": [
             {
               "cache_read_tokens": 154000,
+              "coverage": 1.0,
               "input_tokens": 180000,
               "kind": "label",
               "label": "alpha",
+              "partial": false,
               "rate": 0.8555555555555555
             },
             {
               "cache_read_tokens": 90000,
+              "coverage": 1.0,
               "input_tokens": 120000,
               "kind": "label",
               "label": "beta",
+              "partial": false,
               "rate": 0.75
             }
           ],
           "cache_read_tokens": 244000,
+          "coverage": 1.0,
           "eligible_sessions": 2,
           "input_tokens": 300000,
           "low_cache_sessions": 0,
+          "partial": false,
           "providers": [
             "claude",
             "codex"

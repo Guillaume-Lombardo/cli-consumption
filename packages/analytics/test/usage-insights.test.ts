@@ -248,17 +248,24 @@ describe("usage insights", () => {
   });
 
   it("bounds cache breakdowns with an exact remainder row", () => {
-    const conversations = [conversation(1, "codex")];
+    const conversations = [conversation(1, "codex"), conversation(2, "aider")];
     const calls = Array.from({ length: MAX_INSIGHT_ROWS + 3 }, (_, index) =>
       call(1, `model-${String(index).padStart(2, "0")}`, 1_000 + index, index),
     );
+    calls.push(call(2, "model-00", 2_000, 0), call(2, "aider-only", 3_000, 0));
     const result = insights(dataset({ conversations, modelCalls: calls }));
     const rows = result.cache.byModel;
     expect(rows).toHaveLength(MAX_INSIGHT_ROWS);
-    expect(rows.at(-1)).toMatchObject({ kind: "remainder", label: "Other models" });
+    expect(rows.at(-1)).toMatchObject({
+      kind: "remainder",
+      label: "Other models",
+      coverage: 4_006 / 6_006,
+      partial: true,
+    });
     const input = rows.reduce((sum, row) => sum + row.inputTokens, 0);
     expect(input).toBe(result.cache.inputTokens);
     expect(rows[0]?.label).toBe("model-12");
+    expect(rows[0]?.coverage).toBe(1);
   });
 
   it("marks only the aggregated row as a remainder", () => {

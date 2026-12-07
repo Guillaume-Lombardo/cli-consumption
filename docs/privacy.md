@@ -473,6 +473,17 @@ control and format characters in stored labels so database values cannot emit es
 sequences; JSON escapes them. Colors are only presentation and are disabled for pipes
 and `NO_COLOR`.
 
+`cache_coverage` is the fraction of reported input tokens attributed to calls from
+providers that report cache reads. It is `null` when no positive input total is
+available. The denominator for `cache_rate` is the covered input, given by
+`tokens.input × cache_coverage`. The rate is `null` when that total is zero. The fixed
+`partial-cache` flag marks a rate that excludes calls without cache measurements.
+Terminal insights expose the same fraction as `indicators.cache.coverage` and the flag
+as `indicators.cache.partial`. Each model and project cache row carries its own
+`coverage` and `partial` values, including the aggregate row for the remaining labels.
+The dashboard derives these values from the token counters and provider capabilities
+already in its dataset. The coverage and flags contain aggregate values only.
+
 `--share-safe` reuses the dashboard's share-safe aliases for project, machine, and
 model labels (including filter values echoed in JSON), selects and groups activity on
 UTC days like the share-safe dashboard, prints session dates without times, and

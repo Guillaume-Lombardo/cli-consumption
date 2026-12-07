@@ -59,6 +59,9 @@ export interface DashboardRange {
   outside?: boolean;
 }
 
+type CacheCoverage = { coverage: number | null; partial: boolean };
+type CacheRow = CacheInsightRow & CacheCoverage;
+
 export interface DashboardFilters {
   provider: string;
   machine: string;
@@ -166,7 +169,7 @@ export function createDashboardCalculations(input: unknown) {
       0,
     );
   const ratio = (numerator: number, denominator: number) =>
-    denominator ? (100 * numerator) / denominator : 0;
+    denominator ? (100 * numerator) / denominator : null;
   /** Split token counters into the ring's mutually exclusive parts (ADR 0006). */
   const tokenParts = (rows: readonly object[]): Array<[string, number]> => {
     const parts: Array<[string, number]> = [
@@ -558,16 +561,26 @@ export function createDashboardCalculations(input: unknown) {
   }
 
   /** Merge overlapping per-machine turn intervals into honest active time. */
-  function activeMs(turns: readonly DashboardTurn[]) {
-    if (data.meta.shareSafe) return total(turns, "durationMs");
+  function activeTime(turns: readonly DashboardTurn[]) {
+    if (data.meta.shareSafe) {
+      return {
+        milliseconds: total(turns, "durationMs"),
+        timedTurns: turns.filter((turn) => turn.durationMs !== null).length,
+      };
+    }
     const groups: Record<string, Array<[number, number]>> = {};
+    let timedTurns = 0;
     turns.forEach((turn) => {
       const conversation = conversationByKey[turn.conversationKey];
       if (!conversation || !validDate(turn.startedAt) || !validDate(turn.endedAt)) {
         return;
       }
+      const start = Date.parse(turn.startedAt);
+      const end = Date.parse(turn.endedAt);
+      if (end < start) return;
       const intervals = groups[conversation.machine] ?? [];
-      intervals.push([Date.parse(turn.startedAt), Date.parse(turn.endedAt)]);
+      intervals.push([start, end]);
+      timedTurns++;
       groups[conversation.machine] = intervals;
     });
     let sum = 0;
@@ -584,7 +597,7 @@ export function createDashboardCalculations(input: unknown) {
       });
       if (current) sum += current[1] - current[0];
     });
-    return sum;
+    return { milliseconds: sum, timedTurns };
   }
 
   /** Return peak per-machine turn concurrency when detailed timing is allowed. */
@@ -614,14 +627,7 @@ export function createDashboardCalculations(input: unknown) {
 
   /** Select measured tokens from the calls in the slice, including open turns. */
   function semanticTokenCalls(slice: DashboardSlice) {
-    return slice.calls.filter((call) => {
-      const semantics = conversationByKey[call.conversationKey]?.tokenSemantics;
-      return (
-        semantics === "conversation-aggregate" ||
-        semantics === "context-snapshot" ||
-        semantics === "additive"
-      );
-    });
+    return slice.calls.filter((call) => measuredSemantics(call.conversationKey));
   }
 
   /** Select a stable global bucket plan once for the complete visible series. */
@@ -930,10 +936,10 @@ export function createDashboardCalculations(input: unknown) {
     );
     const turnTokens = additiveTurns.map((turn) => turn.total_tokens);
     const turnTools = closed.map((turn) => turn.toolCalls);
-    const input = total(tokenCalls, "input_tokens");
-    const cached = total(tokenCalls, "cached_input_tokens");
+    const cacheCalls = tokenCalls.filter(reportsCacheReads);
+    const cacheInput = total(cacheCalls, "input_tokens");
     const output = total(tokenCalls, "output_tokens");
-    const active = activeMs(closed);
+    const active = activeTime(closed);
     const pressures = slice.contexts
       .map(
         (sample) =>
@@ -952,7 +958,9 @@ export function createDashboardCalculations(input: unknown) {
       tokens: total(tokenCalls, "total_tokens"),
       tokensPerTurn: percentile(turnTokens, 0.5),
       toolsPerTurn: percentile(turnTools, 0.5),
-      cacheRate: ratio(cached, input),
+      cacheRate: ratio(total(cacheCalls, "cached_input_tokens"), cacheInput),
+      cacheCoverage: share(cacheInput, total(tokenCalls, "input_tokens")),
+      partialCache: cacheInput > 0 && cacheCalls.length < slice.calls.length,
       durationP50: percentile(durations, 0.5),
       durationP75: percentile(durations, 0.75),
       durationP95: percentile(durations, 0.95),
@@ -968,8 +976,11 @@ export function createDashboardCalculations(input: unknown) {
         closed.length,
       ),
       reasoningShare: ratio(total(tokenCalls, "reasoning_output_tokens"), output),
-      activeMs: active,
-      throughput: active ? (3600000 * closed.length) / active : 0,
+      activeMs: active.milliseconds,
+      throughput: {
+        perHour: share(3_600_000 * active.timedTurns, active.milliseconds),
+        coverage: share(active.timedTurns, closed.length),
+      },
       pressureP50: percentile(pressures, 0.5),
       pressureP95: percentile(pressures, 0.95),
       activeDays,
@@ -1162,6 +1173,8 @@ export function createDashboardCalculations(input: unknown) {
       insightSignals[signal] = new Set(declaredSignals[signal]);
     }
   }
+  const reportsCacheReads = (call: DashboardModelCall) =>
+    insightSignals.cache.has(providerOf(call.conversationKey));
   const childConversationKeys = new Set(
     data.subagents
       .map((subagent) => subagent.childConversationKey)
@@ -1185,44 +1198,60 @@ export function createDashboardCalculations(input: unknown) {
     calls: readonly DashboardModelCall[],
     label: (call: DashboardModelCall) => string,
     remainder: string,
-  ): CacheInsightRow[] {
-    const groups = new Map<string, [number, number]>();
+  ): CacheRow[] {
+    type Group = {
+      input: number;
+      reads: number | null;
+      reportedInput: number;
+      uncovered: boolean;
+    };
+    const groups = new Map<string, Group>();
     for (const call of calls) {
       const key = label(call) || "unknown";
-      const entry = groups.get(key) ?? [0, 0];
-      entry[0] += call.input_tokens;
-      entry[1] += call.cached_input_tokens;
+      const entry = groups.get(key) ?? {
+        input: 0,
+        reads: null,
+        reportedInput: 0,
+        uncovered: false,
+      };
+      const hasTokens = measuredSemantics(call.conversationKey);
+      if (hasTokens) entry.reportedInput += call.input_tokens;
+      if (hasTokens && reportsCacheReads(call)) {
+        entry.input += call.input_tokens;
+        entry.reads = (entry.reads ?? 0) + call.cached_input_tokens;
+      } else {
+        entry.uncovered = true;
+      }
       groups.set(key, entry);
     }
-    const rows = [...groups].map(
-      ([key, [input, cached]]): CacheInsightRow => ({
-        label: key,
-        kind: "label",
-        inputTokens: input,
-        cacheReadTokens: cached,
-        rate: share(cached, input),
-      }),
-    );
-    rows.sort(
-      (left, right) =>
-        right.inputTokens - left.inputTokens ||
-        compareCodeUnits(left.label, right.label),
-    );
-    if (rows.length <= MAX_INSIGHT_ROWS) return rows;
-    const kept = rows.slice(0, MAX_INSIGHT_ROWS - 1);
-    const rest = rows.slice(kept.length);
-    const input = rest.reduce((sum, row) => sum + row.inputTokens, 0);
-    const cached = rest.reduce((sum, row) => sum + row.cacheReadTokens, 0);
-    return [
-      ...kept,
-      {
-        label: remainder,
-        kind: "remainder",
-        inputTokens: input,
-        cacheReadTokens: cached,
-        rate: share(cached, input),
-      },
-    ];
+    const toRow = (key: string, kind: CacheRow["kind"], group: Group): CacheRow => ({
+      label: key,
+      kind,
+      inputTokens: group.input,
+      cacheReadTokens: group.reads ?? 0,
+      rate: share(group.reads ?? 0, group.input),
+      coverage: share(group.input, group.reportedInput),
+      partial: group.input > 0 && group.uncovered,
+    });
+    const ordered = [...groups]
+      .filter(([, group]) => group.reads !== null)
+      .sort(
+        ([left, a], [right, b]) => b.input - a.input || compareCodeUnits(left, right),
+      );
+    if (ordered.length <= MAX_INSIGHT_ROWS)
+      return ordered.map(([key, group]) => toRow(key, "label", group));
+    const limit = MAX_INSIGHT_ROWS - 1;
+    const kept = ordered
+      .slice(0, limit)
+      .map(([key, group]) => toRow(key, "label", group));
+    const combined: Group = { input: 0, reads: 0, reportedInput: 0, uncovered: false };
+    for (const [, group] of ordered.slice(limit)) {
+      combined.input += group.input;
+      combined.reads = (combined.reads ?? 0) + (group.reads ?? 0);
+      combined.reportedInput += group.reportedInput;
+      combined.uncovered ||= group.uncovered;
+    }
+    return [...kept, toRow(remainder, "remainder", combined)];
   }
 
   /**
@@ -1230,7 +1259,9 @@ export function createDashboardCalculations(input: unknown) {
    * Definitions are documented in docs/usage.md; values are correlations, not a
    * measure of quality, productivity, or billing, and unavailable values are null.
    */
-  function usageInsights(slice: DashboardSlice): UsageInsights {
+  function usageInsights(slice: DashboardSlice): UsageInsights & {
+    cache: CacheCoverage & { byModel: CacheRow[]; byProject: CacheRow[] };
+  } {
     const present = [
       ...new Set(slice.conversations.map((conversation) => conversation.provider)),
     ].sort(compareCodeUnits);
@@ -1239,11 +1270,8 @@ export function createDashboardCalculations(input: unknown) {
       unavailableProviders: present.filter((provider) => !covered.has(provider)),
     });
 
-    const cacheCalls = slice.calls.filter(
-      (call) =>
-        measuredSemantics(call.conversationKey) &&
-        insightSignals.cache.has(providerOf(call.conversationKey)),
-    );
+    const tokenCalls = semanticTokenCalls(slice);
+    const cacheCalls = tokenCalls.filter(reportsCacheReads);
     const inputTokens = total(cacheCalls, "input_tokens");
     const cacheReadTokens = total(cacheCalls, "cached_input_tokens");
     const sessions = new Map<number, [number, number]>();
@@ -1381,9 +1409,11 @@ export function createDashboardCalculations(input: unknown) {
         inputTokens,
         cacheReadTokens,
         rate: share(cacheReadTokens, inputTokens),
-        byModel: cacheRows(cacheCalls, (call) => call.model, "Other models"),
+        coverage: share(inputTokens, total(tokenCalls, "input_tokens")),
+        partial: inputTokens > 0 && cacheCalls.length < slice.calls.length,
+        byModel: cacheRows(slice.calls, (call) => call.model, "Other models"),
         byProject: cacheRows(
-          cacheCalls,
+          slice.calls,
           (call) => conversationByKey[call.conversationKey]?.project ?? "unknown",
           "Other projects",
         ),
@@ -1436,7 +1466,7 @@ export function createDashboardCalculations(input: unknown) {
   }
 
   return Object.freeze({
-    activeMs,
+    activeMs: (turns: readonly DashboardTurn[]) => activeTime(turns).milliseconds,
     chartCatalog,
     callCost,
     cohortComparison,

@@ -18,6 +18,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Show unavailable cache read rates as `n/a` and label partial rates with
+  their share of reported input tokens in terminal and dashboard reports.
+- Calculate dashboard turn rates over timed closed turns and show partial
+  timing coverage when closed turns lack timings.
 - Attribute model calls, tokens, and estimated costs to the call's period when a
   turn spans a reporting boundary, including in dashboards and usage insights.
 - Report the collector as unready if either vendor analytics table is missing.

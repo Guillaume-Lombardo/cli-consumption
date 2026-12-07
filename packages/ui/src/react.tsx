@@ -1082,7 +1082,7 @@ export interface HeadlineValues {
   durationP50: number | null;
   modelCalls: number;
   pressureP95: number | null;
-  throughput: number;
+  throughput: { perHour: number | null; coverage: number | null };
   tokens: number;
   tokensPerTurn: number | null;
   ttftP50: number | null;
@@ -1243,7 +1243,16 @@ export function HeadlineMetrics({
           />
           <Metric
             label="Turn rate"
-            value={`${values.throughput.toFixed(1)}/h`}
+            value={
+              values.throughput.perHour === null
+                ? "n/a"
+                : `${values.throughput.perHour.toFixed(1)}/h${values.throughput.coverage === 1 ? "" : " · partial"}`
+            }
+            title={
+              values.throughput.coverage === null
+                ? undefined
+                : `Timing covers ${formatInsightRatio(values.throughput.coverage)} of closed turns.`
+            }
             variant="readout"
           />
           <Metric
@@ -2496,7 +2505,23 @@ function coverageNotes(rows: readonly InsightRow[]): string[] {
   );
 }
 
-function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[] }) {
+type CacheCoverage = { coverage: number | null; partial: boolean };
+type CacheRow = CacheInsightRow & CacheCoverage;
+
+function cacheRateLabel(
+  cache: CacheCoverage & { rate: number | null },
+  showPartialCoverage = false,
+) {
+  const rate = formatInsightRatio(cache.rate);
+  if (cache.coverage === 0)
+    return `${rate} · ${formatInsightRatio(cache.coverage)} covered`;
+  if (!cache.partial) return rate;
+  return showPartialCoverage
+    ? `${rate} · partial, ${formatInsightRatio(cache.coverage)} covered`
+    : `${rate} · partial`;
+}
+
+function CacheTable({ caption, rows }: { caption: string; rows: CacheRow[] }) {
   if (!rows.length) return null;
   return (
     <ScrollRegion label={`Scrollable ${caption.toLowerCase()}`}>
@@ -2511,7 +2536,7 @@ function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[
             <th scope="col" title="Cache read tokens">
               Reads
             </th>
-            <th scope="col" title="Input tokens">
+            <th scope="col" title="Input tokens with cache measurements">
               Input
             </th>
           </tr>
@@ -2522,7 +2547,7 @@ function CacheTable({ caption, rows }: { caption: string; rows: CacheInsightRow[
               <th scope="row" title={row.label}>
                 {row.label}
               </th>
-              <td>{formatInsightRatio(row.rate)}</td>
+              <td>{cacheRateLabel(row, true)}</td>
               <td>{count(row.cacheReadTokens)}</td>
               <td>{count(row.inputTokens)}</td>
             </tr>
@@ -2541,7 +2566,9 @@ export function UsageInsightsPanel({
   insights,
   children,
 }: {
-  insights: UsageInsights;
+  insights: UsageInsights & {
+    cache: CacheCoverage & { byModel: CacheRow[]; byProject: CacheRow[] };
+  };
   children?: ReactNode;
 }) {
   const { aborts, cache, compaction, delegation, pressure, toolRepeats, workItems } =
@@ -2549,11 +2576,15 @@ export function UsageInsightsPanel({
   const lowCacheRate = `${Math.round(100 * INSIGHT_LOW_CACHE_RATE)}%`;
   const rows: InsightRow[] = [
     {
-      definition: `Cache reads / input tokens (${count(cache.cacheReadTokens)} of ${count(cache.inputTokens)}).`,
+      definition: `Cache reads / measured input tokens (${count(cache.cacheReadTokens)} of ${count(cache.inputTokens)}).${
+        cache.partial
+          ? ` Cache measurements cover ${formatInsightRatio(cache.coverage)} of reported input tokens.`
+          : ""
+      }`,
       label: "Cache read rate",
       coverage: cache,
       signal: "cache reads",
-      value: formatInsightRatio(cache.rate),
+      value: cacheRateLabel(cache),
     },
     {
       definition: `Sessions with at least ${count(INSIGHT_LOW_CACHE_MIN_INPUT_TOKENS)} input tokens and under ${lowCacheRate} cache reads.`,

@@ -47,6 +47,7 @@ from cli_consumption.insights_report import (
     LOW_CACHE_RATE,
     TREND_WEEKS,
     _cache_rows_from_groups,
+    _CacheGroup,
     _code_units,
     _epoch_ms,
     _share,
@@ -286,10 +287,10 @@ def sql_insights(
             untimed,
             and_(timestamp.is_not(None), in_range(timestamp)),
         )
-    input_tokens = cache_read = 0
+    cache = _CacheGroup()
     sessions: dict[str, list[int]] = {}
-    by_model: dict[str, list[int]] = {}
-    by_project: dict[str, list[int]] = {}
+    by_model: dict[str, _CacheGroup] = {}
+    by_project: dict[str, _CacheGroup] = {}
     total_tokens = delegated_tokens = 0
     delegated_sessions: set[str] = set()
     for row in _stream(
@@ -320,28 +321,26 @@ def sql_insights(
         ):
             continue
         active.add(key)
-        if not measured(key):
-            continue
-        if conversation.provider in signals["cache"]:
-            model = str(row.model)
-            label = models.get(model, "model-unmapped") if share_safe else model
-            total = _joined(row, "input_tokens")
-            cached = _joined(row, "cached_input_tokens")
-            input_tokens += total
-            cache_read += cached
-            for groups, name in (
-                (sessions, key),
-                (by_model, label or "unknown"),
-                (by_project, conversation.project or "unknown"),
-            ):
-                if name not in groups and groups is not sessions:
-                    # Model and project names are charged like conversations, so
-                    # their count cannot grow memory past the index budget.
-                    budget.charge_model_candidate(name)
-                entry = groups.setdefault(name, [0, 0])
-                entry[0] += total
-                entry[1] += cached
-        if conversation.provider in signals["delegation"]:
+        has_tokens = measured(key)
+        input_tokens = _joined(row, "input_tokens") if has_tokens else 0
+        covered = has_tokens and conversation.provider in signals["cache"]
+        reads = _joined(row, "cached_input_tokens") if covered else None
+        cache.add(input_tokens, reads)
+        model = str(row.model)
+        label = models.get(model, "model-unmapped") if share_safe else model
+        for groups, name in (
+            (by_model, label or "unknown"),
+            (by_project, conversation.project or "unknown"),
+        ):
+            if name not in groups:
+                budget.charge_model_candidate(name)
+                groups[name] = _CacheGroup()
+            groups[name].add(input_tokens, reads)
+        if reads is not None:
+            entry = sessions.setdefault(key, [0, 0])
+            entry[0] += input_tokens
+            entry[1] += reads
+        if has_tokens and conversation.provider in signals["delegation"]:
             tokens = _joined(row, "total_tokens")
             total_tokens += tokens
             if key in children:
@@ -491,9 +490,7 @@ def sql_insights(
     return {
         "cache": {
             **coverage(signals["cache"]),
-            "input_tokens": input_tokens,
-            "cache_read_tokens": cache_read,
-            "rate": _share(cache_read, input_tokens),
+            **cache.to_dict(),
             "by_model": _cache_rows_from_groups(by_model, "Other models"),
             "by_project": _cache_rows_from_groups(by_project, "Other projects"),
             "eligible_sessions": len(eligible),

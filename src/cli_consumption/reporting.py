@@ -30,6 +30,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql import Select, Subquery
 
 from cli_consumption.models import MAX_BIGINT
+from cli_consumption.replica_order import REPLICA_TIE_BREAKERS
 from cli_consumption.storage import (
     TABLES,
     Conversation,
@@ -360,10 +361,12 @@ def replicated_calls(
     owner_order = (
         case((call.c.timestamp.is_(None), 1), else_=0),
         _binary_order(connection, call.c.timestamp),
-        _binary_order(connection, call.c.conversation_id),
-        # Copies within a conversation keep their order at an equal timestamp.
-        call.c.sequence,
-        _binary_order(connection, call.c.id),
+        *(
+            call.c[column]
+            if column == "sequence"
+            else _binary_order(connection, call.c[column])
+            for column in REPLICA_TIE_BREAKERS
+        ),
     )
     ranked = (
         select(

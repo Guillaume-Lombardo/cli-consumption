@@ -1,9 +1,8 @@
 """Usage insight indicators computed from SQL aggregates (G1L-908).
 
-``compute_insights`` in ``insights_report`` derives the indicators from a complete
-dashboard dataset and stays the reference that the analytics package is
-cross-checked against. This module returns the same values without materializing
-that dataset, so ``report insights`` covers long histories in bounded memory:
+This is the database calculation behind ``report insights``. The browser
+recalculates the same indicators as filters change. SQL keeps the report's
+memory bounded on long histories:
 
 - one small index of the selected conversations (identifier, provider, project,
   external key, and bounds), charged to the dashboard's 128 MiB index budget;
@@ -49,7 +48,6 @@ from cli_consumption.insights_report import (
     _cache_rows_from_groups,
     _CacheGroup,
     _code_units,
-    _epoch_ms,
     _share,
 )
 from cli_consumption.reporting import (
@@ -87,7 +85,7 @@ class _Conversation:
 
 @dataclass(frozen=True, slots=True)
 class _Range:
-    """The dashboard's "all" range in epoch milliseconds (see ``_all_range``)."""
+    """The dashboard's ``rangeFor("all")`` bounds in epoch milliseconds."""
 
     start: int | None
     end: int | None
@@ -104,7 +102,7 @@ def sql_insights(
     models: dict[str, str],
     projects: dict[str, str],
 ) -> dict[str, Any]:
-    """Return ``compute_insights`` of the dashboard dataset, computed in SQL.
+    """Compute usage insights for the same selection as the dashboard.
 
     ``models`` and ``projects`` are the share-safe aliases of the same selection
     (empty outside share-safe mode). Labels without an alias become
@@ -421,7 +419,7 @@ def sql_insights(
 
     sample_input = samples_sql.c.input_tokens
     sample_window = samples_sql.c.context_window_tokens
-    # HIGH_PRESSURE (4/5) rewritten so that no database integer overflows:
+    # The 4/5 high-pressure threshold is written to avoid integer overflow:
     # 5i >= 4w <=> i >= w or (w - i) <= floor(i / 4), for i, w >= 0.
     high = case(
         (sample_input >= sample_window, 1),
@@ -629,13 +627,26 @@ def _tool_repeats(
     }
 
 
+def _epoch_ms(value: Any) -> int | None:
+    """Return a timestamp's epoch milliseconds like ``Date.parse``, else None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if instant.tzinfo is None:
+        return None
+    return (instant - _EPOCH) // timedelta(milliseconds=1)
+
+
 def _range(
     window: ExportWindow,
     share_safe: bool,
     latest_text: list[str],
     latest_epochs: list[int],
 ) -> _Range:
-    """Mirror ``_all_range`` from the latest stored instants of the selection."""
+    """Mirror ``rangeFor("all")`` from the selection's latest stored instants."""
     dates: list[int] = [
         epoch for epoch in map(_epoch_ms, latest_text) if epoch is not None
     ]

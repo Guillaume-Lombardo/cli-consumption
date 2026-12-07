@@ -44,17 +44,17 @@ provider files -> adapter -> metadata-only snapshot -> SQL storage -> dashboard/
   from the same layer through stdio and opens the local SQLite database read-only.
 - `statusline` serves the Claude Code status line within a 100 ms budget. The
   `launcher` console entry point dispatches it before importing Typer, SQLAlchemy, or
-  Pydantic. It reads SQLite through the standard library with the replica rule of
-  `reporting.replicated_calls`, prices grouped calls with the linear part of
-  `pricing.price_call`, and reads the session transcript tail with the Claude
-  adapter's own normalization in `adapters._claude_usage`. Tests check its totals
-  against the `usage_report` module.
-- `insights_report` derives usage insight indicators from the dashboard dataset at
-  read time (no stored column) and mirrors `usageInsights` in `packages/analytics`;
-  its own generated cross-check fixture keeps both calculations equal.
-  `insights_sql` computes the same indicators for `report insights` with SQL
-  aggregates over the dashboard selection, without loading the dataset; equivalence
-  tests compare both on random and adversarial stores, on SQLite and PostgreSQL.
+  Pydantic. It reads SQLite through the standard library and shares the replica
+  tie-break order with `reporting.replicated_calls`. It prices grouped calls
+  with `pricing.price_counters` and prices the uncollected transcript tail
+  through the same token mapping and pricing functions as database reports.
+  Tests check its totals against `usage_report`.
+- `insights_sql` computes the terminal usage insights with SQL aggregates on
+  SQLite and PostgreSQL. `insights_report` owns the report contract, routing
+  simulation, and rendering. The terminal report generates the parity fixture
+  for `usageInsights` in `packages/analytics`, which recalculates indicators
+  when dashboard filters change. [ADR 0019](decisions/0019-metric-calculation-ownership.md)
+  records the ownership of each calculation.
 - `apps/web` provides the persistent Next.js dashboard as a server-side BFF and UI;
   FastAPI remains the sole reporting/export boundary and the only service allowed to
   open PostgreSQL.

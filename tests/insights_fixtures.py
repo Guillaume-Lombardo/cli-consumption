@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import tempfile
 from datetime import datetime
@@ -14,7 +13,7 @@ from sqlalchemy import update
 from sqlalchemy.engine import Engine
 
 from cli_consumption.dashboard import build_dashboard_dataset
-from cli_consumption.insights_report import compute_insights
+from cli_consumption.insights_report import InsightsQuery, aggregate_insights
 from cli_consumption.models import Snapshot
 from cli_consumption.reporting import ExportWindow, ReportFilters
 from cli_consumption.storage import (
@@ -394,7 +393,14 @@ def insights_crosscheck_case(
         call.pop("routingCacheWrite1h", None)
     # Ingestion runs are ordered by random identifiers; their order is irrelevant.
     dataset["ingestionRuns"].sort(key=lambda run: json.dumps(run, sort_keys=True))
-    return {"name": name, "dataset": dataset, "expected": compute_insights(dataset)}
+    report = aggregate_insights(
+        engine, InsightsQuery(window=window, filters=filters, share_safe=share_safe)
+    )
+    # Tool outcomes are terminal-only and are omitted from the dashboard contract.
+    expected = {
+        key: value for key, value in report.indicators.items() if key != "tool_outcomes"
+    }
+    return {"name": name, "dataset": dataset, "expected": expected}
 
 
 def render_insights_crosscheck_fixture(directory: Path) -> str:
@@ -405,13 +411,6 @@ def render_insights_crosscheck_fixture(directory: Path) -> str:
             insights_crosscheck_case(engine, *case)
             for case in INSIGHTS_CROSSCHECK_CASES
         ]
-        # Datasets built before whole-store evidence fall back to their own records.
-        legacy = copy.deepcopy(next(c for c in cases if c["name"] == "window"))
-        del legacy["dataset"]["meta"]["insightSignals"]
-        del legacy["dataset"]["meta"]["usageSignalCapabilities"]
-        legacy["name"] = "window-without-stored-evidence"
-        legacy["expected"] = compute_insights(legacy["dataset"])
-        cases.append(legacy)
     finally:
         engine.dispose()
     payload = {

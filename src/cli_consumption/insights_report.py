@@ -7,32 +7,24 @@ quality, productivity, or billing. The definitions and thresholds below are
 documented in ``docs/usage.md`` and mirrored by ``usageInsights`` in
 ``packages/analytics``; a cross-check fixture keeps both implementations equal.
 
-``report insights`` computes the indicators with SQL aggregates
-(``insights_sql``) over the dashboard's selection, deduplication, and share-safe
-pseudonymization, without materializing the dataset. ``compute_insights`` derives
-the same values from a complete dashboard dataset; it mirrors ``usageInsights`` and
-is the reference that the SQL aggregates are tested against. Indicator coverage
-uses declared adapter capabilities, with whole-store evidence for context samples
-and turn-attached tool calls. The routing simulation reprices stored calls at read
-time and is an estimate at public API list prices, never an invoice or a guaranteed
-saving.
+``report insights`` uses SQL aggregates over the dashboard selection without
+materializing the dataset. Indicator coverage uses declared adapter capabilities,
+with whole-store evidence for context samples and turn-attached tool calls. The
+routing simulation reprices stored calls at read time and is an estimate at public
+API list prices, never an invoice or a guaranteed saving.
 """
 
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 
-from cli_consumption.adapters.registry import USAGE_SIGNALS
 from cli_consumption.dashboard import (
-    INSIGHT_MEASURED_SEMANTICS,
     _dashboard_snapshot,
     share_safe_labels,
 )
@@ -65,14 +57,11 @@ ROUTING_NOTICE = (
 LOW_CACHE_MIN_INPUT_TOKENS = 100_000
 LOW_CACHE_RATE = Decimal("0.5")
 FREQUENT_COMPACTIONS = 3
-# High context pressure: input at or above 4/5 of the context window.
-HIGH_PRESSURE = (4, 5)
 REPEATED_TOOL_RUN = 3
 TREND_WEEKS = 8
 MAX_INSIGHT_ROWS = 10
 RATIO_DIGITS = 6
 COST_QUANTUM = Decimal("0.000001")
-_MEASURED = INSIGHT_MEASURED_SEMANTICS
 _SIGNAL_KEYS = {
     "cache": "cache",
     "compaction": "compaction",
@@ -138,11 +127,10 @@ class InsightsReport:
 def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
     """Compute every indicator from one coherent database snapshot.
 
-    Shared indicators equal ``compute_insights`` of the dashboard dataset for the
-    same window and filters, but come from SQL aggregates, so memory follows the number
-    of selected conversations rather than records and the dashboard's record and
-    selected-value limits do not apply. The identifier and label index keeps the
-    dashboard's 128 MiB budget.
+    SQL aggregates match the dashboard's indicators for the same window and filters.
+    Memory follows the number of selected conversations rather than records, so the
+    dashboard's record and selected-value limits do not apply. The identifier and
+    label index keeps the dashboard's 128 MiB budget.
     """
     from cli_consumption.insights_sql import sql_insights
     from cli_consumption.tool_outcomes import tool_outcome_report
@@ -201,239 +189,6 @@ def aggregate_insights(engine: Engine, query: InsightsQuery) -> InsightsReport:
         routing=routing,
         pricing=prices,
     )
-
-
-def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
-    """Compute the indicators of a complete dashboard dataset.
-
-    Records are selected exactly like the dashboard's complete ("all") range, and
-    the result mirrors ``usageInsights`` in ``packages/analytics`` with snake_case
-    keys. Ratios are unrounded fractions; ``None`` means unavailable. Signal
-    coverage comes from ``usageSignalCapabilities`` and ``insightSignals``; older
-    datasets without this metadata fall back to their own records.
-    """
-    conversations = {row["key"]: row for row in dataset["conversations"]}
-    selected = _all_range_slice(dataset, conversations)
-
-    def provider(key: int | None) -> str:
-        conversation = None if key is None else conversations.get(key)
-        return (conversation or {}).get("provider") or "unknown"
-
-    def measured(key: int) -> bool:
-        return (conversations.get(key) or {}).get("tokenSemantics") in _MEASURED
-
-    meta = dataset.get("meta", {})
-    stored = meta.get("insightSignals")
-    if isinstance(stored, dict):
-        signals = {name: set(stored.get(key, ())) for name, key in _SIGNAL_KEYS.items()}
-    else:
-        signals = {
-            "cache": {
-                provider(call["conversationKey"])
-                for call in dataset["modelCalls"]
-                if measured(call["conversationKey"]) and call["cached_input_tokens"] > 0
-            },
-            "compaction": {
-                provider(item["conversationKey"]) for item in dataset["compactions"]
-            },
-            "aborts": {
-                provider(turn["conversationKey"])
-                for turn in dataset["turns"]
-                if turn["status"] == "aborted"
-            },
-            "work_items": {
-                provider(item["conversationKey"])
-                for item in dataset["workItems"]
-                if item["status"] == "failed"
-            },
-            "delegation": {subagent["provider"] for subagent in dataset["subagents"]},
-            "pressure": {
-                provider(sample["conversationKey"])
-                for sample in dataset["contextSamples"]
-            },
-            "tool_runs": {
-                provider(tool["conversationKey"])
-                for tool in dataset["toolCalls"]
-                if tool["turnKey"] is not None
-            },
-        }
-    declared = meta.get("usageSignalCapabilities")
-    if isinstance(declared, dict):
-        for name, key in _SIGNAL_KEYS.items():
-            if key in USAGE_SIGNALS:
-                signals[name] = set(declared.get(key, ()))
-
-    children = {
-        subagent["childConversationKey"]
-        for subagent in dataset["subagents"]
-        if subagent["childConversationKey"] is not None
-    }
-    present = sorted(
-        {conversation["provider"] for conversation in selected["conversations"]},
-        key=_code_units,
-    )
-
-    def coverage(covered: set[str]) -> dict[str, list[str]]:
-        return {
-            "providers": [value for value in present if value in covered],
-            "unavailable_providers": [
-                value for value in present if value not in covered
-            ],
-        }
-
-    cache = _CacheGroup()
-    by_model: defaultdict[str, _CacheGroup] = defaultdict(_CacheGroup)
-    by_project: defaultdict[str, _CacheGroup] = defaultdict(_CacheGroup)
-    sessions: dict[int, list[int]] = {}
-    for call in selected["modelCalls"]:
-        key = call["conversationKey"]
-        has_tokens = measured(key)
-        input_tokens = call["input_tokens"] if has_tokens else 0
-        covered = has_tokens and provider(key) in signals["cache"]
-        reads = call["cached_input_tokens"] if covered else None
-        cache.add(input_tokens, reads)
-        model = call["model"] or "unknown"
-        project = (conversations.get(key) or {}).get("project") or "unknown"
-        by_model[model].add(input_tokens, reads)
-        by_project[project].add(input_tokens, reads)
-        if reads is not None:
-            entry = sessions.setdefault(key, [0, 0])
-            entry[0] += input_tokens
-            entry[1] += reads
-    eligible = [
-        entry for entry in sessions.values() if entry[0] >= LOW_CACHE_MIN_INPUT_TOKENS
-    ]
-
-    compactions = [
-        item
-        for item in selected["compactions"]
-        if provider(item["conversationKey"]) in signals["compaction"]
-    ]
-    compaction_turns = [
-        turn
-        for turn in selected["turns"]
-        if provider(turn["conversationKey"]) in signals["compaction"]
-    ]
-    per_session: dict[int, int] = {}
-    for item in compactions:
-        key = item["conversationKey"]
-        per_session[key] = per_session.get(key, 0) + 1
-    weeks: dict[str, list[int]] = {}
-    for item in compactions:
-        week = _utc_week(item["timestamp"])
-        if week is not None:
-            weeks.setdefault(week, [0, 0])[0] += 1
-    for turn in compaction_turns:
-        week = _utc_week(turn["startedAt"])
-        if week is not None:
-            weeks.setdefault(week, [0, 0])[1] += 1
-    trend = [
-        {
-            "week": week,
-            "events": events,
-            "turns": turns,
-            "per_100_turns": 100 * events / turns if turns else None,
-        }
-        for week, (events, turns) in sorted(weeks.items())[-TREND_WEEKS:]
-    ]
-
-    peaks: dict[int, bool] = {}
-    numerator, denominator = HIGH_PRESSURE
-    for sample in selected["contextSamples"]:
-        high = (
-            denominator * sample["inputTokens"]
-            >= numerator * sample["contextWindowTokens"]
-        )
-        key = sample["conversationKey"]
-        peaks[key] = peaks.get(key, False) or high
-    high_sessions = sum(peaks.values())
-
-    closed = [
-        turn
-        for turn in selected["turns"]
-        if provider(turn["conversationKey"]) in signals["aborts"]
-        and turn["status"] in {"completed", "aborted"}
-    ]
-    aborted = sum(turn["status"] == "aborted" for turn in closed)
-    finished = [
-        item
-        for item in selected["workItems"]
-        if provider(item["conversationKey"]) in signals["work_items"]
-        and item["status"] in {"completed", "failed"}
-    ]
-    failed = sum(item["status"] == "failed" for item in finished)
-
-    delegation_calls = [
-        call
-        for call in selected["modelCalls"]
-        if measured(call["conversationKey"])
-        and provider(call["conversationKey"]) in signals["delegation"]
-    ]
-    delegated_calls = [
-        call for call in delegation_calls if call["conversationKey"] in children
-    ]
-    total_tokens = sum(call["total_tokens"] for call in delegation_calls)
-    delegated_tokens = sum(call["total_tokens"] for call in delegated_calls)
-
-    return {
-        "cache": {
-            **coverage(signals["cache"]),
-            **cache.to_dict(),
-            "by_model": _cache_rows_from_groups(by_model, "Other models"),
-            "by_project": _cache_rows_from_groups(by_project, "Other projects"),
-            "eligible_sessions": len(eligible),
-            "low_cache_sessions": sum(
-                Decimal(cached) < LOW_CACHE_RATE * Decimal(total)
-                for total, cached in eligible
-            ),
-        },
-        "compaction": {
-            **coverage(signals["compaction"]),
-            "events": len(compactions),
-            "turns": len(compaction_turns),
-            "per_100_turns": (
-                100 * len(compactions) / len(compaction_turns)
-                if compaction_turns
-                else None
-            ),
-            "compacted_sessions": len(per_session),
-            "frequent_sessions": sum(
-                count >= FREQUENT_COMPACTIONS for count in per_session.values()
-            ),
-            "trend": trend,
-        },
-        "pressure": {
-            **coverage(signals["pressure"]),
-            "sampled_sessions": len(peaks),
-            "high_pressure_sessions": high_sessions,
-            "share": _share(high_sessions, len(peaks)),
-        },
-        "aborts": {
-            **coverage(signals["aborts"]),
-            "closed_turns": len(closed),
-            "aborted_turns": aborted,
-            "rate": _share(aborted, len(closed)),
-        },
-        "work_items": {
-            **coverage(signals["work_items"]),
-            "finished": len(finished),
-            "failed": failed,
-            "rate": _share(failed, len(finished)),
-        },
-        "tool_repeats": {
-            **coverage(signals["tool_runs"]),
-            **_tool_repeats(dataset, selected["toolCalls"]),
-        },
-        "delegation": {
-            **coverage(signals["delegation"]),
-            "total_tokens": total_tokens,
-            "delegated_tokens": delegated_tokens,
-            "share": _share(delegated_tokens, total_tokens),
-            "delegated_sessions": len(
-                {call["conversationKey"] for call in delegated_calls}
-            ),
-        },
-    }
 
 
 def simulate_routing(
@@ -559,47 +314,6 @@ def simulate_routing(
     }
 
 
-def _tool_repeats(
-    dataset: dict[str, Any], tools: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Count runs of identical consecutive tool names inside each turn.
-
-    Share-safe datasets carry tool categories instead of names, so runs would
-    measure a different quantity; the indicator is unavailable there.
-    """
-    if dataset["meta"]["shareSafe"]:
-        return {
-            "available": False,
-            "tool_turns": None,
-            "turns_with_runs": None,
-            "runs": None,
-            "share": None,
-        }
-    by_turn: dict[int, list[dict[str, Any]]] = {}
-    for tool in tools:
-        if tool["turnKey"] is not None:
-            by_turn.setdefault(tool["turnKey"], []).append(tool)
-    runs = turns_with_runs = 0
-    for tools in by_turn.values():
-        turn_runs = length = 0
-        previous: str | None = None
-        for tool in sorted(tools, key=lambda item: item["sequence"]):
-            name = tool["tool"]
-            length = length + 1 if name is not None and name == previous else 1
-            previous = name
-            if name is not None and length == REPEATED_TOOL_RUN:
-                turn_runs += 1
-        runs += turn_runs
-        turns_with_runs += bool(turn_runs)
-    return {
-        "available": True,
-        "tool_turns": len(by_turn),
-        "turns_with_runs": turns_with_runs,
-        "runs": runs,
-        "share": _share(turns_with_runs, len(by_turn)),
-    }
-
-
 @dataclass(slots=True)
 class _CacheGroup:
     input_tokens: int = 0
@@ -656,20 +370,6 @@ def _share(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator > 0 else None
 
 
-def _utc_week(value: Any) -> str | None:
-    """Return the Monday (UTC) of a timestamp's ISO week, or None when undated."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if instant.tzinfo is None:
-        return None
-    day = instant.astimezone(UTC).date()
-    return (day - timedelta(days=day.weekday())).isoformat()
-
-
 def _code_units(value: str) -> bytes:
     """Order strings by UTF-16 code units, like the dashboard calculations."""
     return value.encode("utf-16-be", "surrogatepass")
@@ -683,176 +383,6 @@ def _rounded(value: Any) -> Any:
     if isinstance(value, list):
         return [_rounded(item) for item in value]
     return value
-
-
-# Dashboard "all" range selection --------------------------------------------
-#
-# A faithful port of ``rangeFor("all")`` and ``selectSlice`` without interactive
-# filters: the export window already applied the report filters, and the
-# dashboard then keeps timestamped records inside its displayed UTC range.
-
-
-def _epoch_ms(value: Any) -> int | None:
-    """Return a timestamp's epoch milliseconds like ``Date.parse``, else None."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if instant.tzinfo is None:
-        return None
-    return (instant - _EPOCH) // timedelta(milliseconds=1)
-
-
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _numeric_epoch(value: Any) -> int | float | None:
-    if value is None or isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return value if value == value and abs(value) != float("inf") else None
-
-
-def _all_range(dataset: dict[str, Any]) -> tuple[int | None, int, bool] | None:
-    """Return (start, end, all_history) of the dashboard's "all" range."""
-    timestamps: list[Any] = []
-    for conversation in dataset["conversations"]:
-        timestamps += [conversation["startedAt"], conversation["endedAt"]]
-    for turn in dataset["turns"]:
-        timestamps += [turn["startedAt"], turn["endedAt"]]
-    for section in ("modelCalls", "toolCalls", "contextSamples", "compactions"):
-        timestamps += [row["timestamp"] for row in dataset[section]]
-    timestamps += [run["ingestedAt"] for run in dataset["ingestionRuns"]]
-    dates: list[int | float] = [
-        epoch for epoch in map(_epoch_ms, timestamps) if epoch is not None
-    ]
-    for value in [item["startedAtMs"] for item in dataset["workItems"]] + [
-        subagent["createdAtMs"] for subagent in dataset["subagents"]
-    ]:
-        epoch = _numeric_epoch(value)
-        if epoch is not None:
-            dates.append(epoch)
-    window = dataset["meta"].get("exportWindow") or {}
-    export_start = _epoch_ms(window.get("since"))
-    exclusive_end = _epoch_ms(window.get("until"))
-    export_end = None if exclusive_end is None else exclusive_end - 1
-    if dates:
-        latest = max(dates)
-    elif export_end is not None:
-        latest = export_end
-    elif export_start is not None:
-        latest = export_start
-    else:
-        return None
-    day_ms = 86_400_000
-    maximum = int(latest // day_ms * day_ms + day_ms - 1)
-    if export_end is not None and export_end < maximum:
-        maximum = export_end
-    if export_start is not None and maximum < export_start:
-        maximum = export_start
-    return export_start, maximum, export_start is None and export_end is None
-
-
-def _all_range_slice(
-    dataset: dict[str, Any], conversations: dict[int, dict[str, Any]]
-) -> dict[str, list[dict[str, Any]]]:
-    bounds = _all_range(dataset)
-    start = None if bounds is None else bounds[0]
-    # ``end`` is None exactly when the dataset has no range at all.
-    end = None if bounds is None else bounds[1]
-    all_history = bounds is None or bounds[2]
-
-    def in_range(value: Any) -> bool:
-        epoch = _epoch_ms(value)
-        if end is None or epoch is None:
-            return start is None
-        return (start is None or epoch >= start) and epoch <= end
-
-    def in_epoch_range(value: Any) -> bool:
-        epoch = _numeric_epoch(value)
-        if epoch is None:
-            return start is None
-        return (start is None or epoch >= start) and (end is None or epoch <= end)
-
-    def conversation_in_range(conversation: dict[str, Any]) -> bool:
-        if end is None:
-            return True
-        first = _epoch_ms(conversation["startedAt"])
-        last = _epoch_ms(conversation["endedAt"])
-        if first is None and last is None:
-            return False
-        return (start is None or last is None or last >= start) and (
-            first is None or first <= end
-        )
-
-    def untimed(call: dict[str, Any]) -> bool:
-        return (conversations.get(call["conversationKey"]) or {}).get(
-            "tokenSemantics"
-        ) in {"conversation-aggregate", "context-snapshot"}
-
-    turn_starts = {turn["key"]: turn["startedAt"] for turn in dataset["turns"]}
-
-    def call_in_range(call: dict[str, Any]) -> bool:
-        if untimed(call):
-            conversation = conversations.get(call["conversationKey"])
-            return conversation is not None and conversation_in_range(conversation)
-        timestamp = call["timestamp"] or turn_starts.get(call["turnKey"])
-        return _epoch_ms(timestamp) is not None and in_range(timestamp)
-
-    keys = set(conversations)
-    calls = [
-        call
-        for call in dataset["modelCalls"]
-        if call["conversationKey"] in keys and (all_history or call_in_range(call))
-    ]
-    turns = [
-        turn
-        for turn in dataset["turns"]
-        if turn["conversationKey"] in keys and in_range(turn["startedAt"])
-    ]
-    tools = [
-        tool
-        for tool in dataset["toolCalls"]
-        if tool["conversationKey"] in keys and in_range(tool["timestamp"])
-    ]
-    work = [
-        item
-        for item in dataset["workItems"]
-        if item["conversationKey"] in keys and in_epoch_range(item["startedAtMs"])
-    ]
-    contexts = [
-        sample
-        for sample in dataset["contextSamples"]
-        if sample["conversationKey"] in keys and in_range(sample["timestamp"])
-    ]
-    compactions = [
-        item
-        for item in dataset["compactions"]
-        if item["conversationKey"] in keys and in_range(item["timestamp"])
-    ]
-    active = (
-        {turn["conversationKey"] for turn in turns}
-        | {call["conversationKey"] for call in calls}
-        | {tool["conversationKey"] for tool in tools}
-    )
-    selected_conversations = [
-        conversation
-        for conversation in dataset["conversations"]
-        if conversation_in_range(conversation) or conversation["key"] in active
-    ]
-    return {
-        "conversations": selected_conversations,
-        "turns": turns,
-        "modelCalls": calls,
-        "toolCalls": tools,
-        "workItems": work,
-        "contextSamples": contexts,
-        "compactions": compactions,
-    }
-
-
-# Terminal rendering ---------------------------------------------------------
 
 
 def render_insights(report: InsightsReport, *, width: int, color: bool = False) -> str:

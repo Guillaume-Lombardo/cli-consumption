@@ -38,7 +38,6 @@ from cli_consumption.insights_report import (
     _cache_rows_from_groups,
     _CacheGroup,
     aggregate_insights,
-    compute_insights,
     render_insights,
 )
 from cli_consumption.models import Snapshot
@@ -252,27 +251,18 @@ def test_declared_signals_are_measured_without_any_occurrences(tmp_path: Path) -
     assert loaded["meta"]["usageSignalCapabilities"] == capabilities
     assert other["meta"]["usageSignalCapabilities"] == {key: [] for key in capabilities}
     assert CANARY not in json.dumps(bounded["meta"]["usageSignalCapabilities"])
-    for indicators in (terminal.to_dict()["indicators"], compute_insights(bounded)):
-        for name, rate in (
-            ("cache", "rate"),
-            ("compaction", "per_100_turns"),
-            ("aborts", "rate"),
-            ("work_items", "rate"),
-            ("delegation", "share"),
-        ):
-            assert indicators[name]["providers"] == ["codex"]
-            assert indicators[name]["unavailable_providers"] == []
-            assert indicators[name][rate] == 0
+    indicators = terminal.to_dict()["indicators"]
+    for name, rate in (
+        ("cache", "rate"),
+        ("compaction", "per_100_turns"),
+        ("aborts", "rate"),
+        ("work_items", "rate"),
+        ("delegation", "share"),
+    ):
+        assert indicators[name]["providers"] == ["codex"]
+        assert indicators[name]["unavailable_providers"] == []
+        assert indicators[name][rate] == 0
     assert "0.0% (0 of 1,000 input tokens)" in render_insights(terminal, width=80)
-
-    # Legacy datasets retain their stored coverage or fall back to their own rows.
-    legacy = copy.deepcopy(bounded)
-    legacy["meta"]["insightSignals"]["cache"] = []
-    assert compute_insights(legacy)["cache"]["rate"] == 0
-    del legacy["meta"]["usageSignalCapabilities"]
-    assert compute_insights(legacy)["cache"]["rate"] is None
-    del legacy["meta"]["insightSignals"]
-    assert compute_insights(legacy)["cache"]["rate"] is None
 
 
 def test_signal_evidence_is_scoped_to_outputs_that_render_it(engine: Engine) -> None:
@@ -565,17 +555,6 @@ def test_hostile_labels_are_sanitized_in_the_terminal(engine: Engine) -> None:
     assert "\x1b" not in text
     assert "\x07" not in text
     assert "\u202e" not in text
-
-
-def test_filtered_dataset_keeps_unfiltered_providers_out(engine: Engine) -> None:
-    dataset = build_dashboard_dataset(
-        engine, filters=ReportFilters(providers=("codex",))
-    )
-    indicators = compute_insights(dataset)
-    assert indicators["cache"]["providers"] == ["codex"]
-    assert indicators["aborts"]["providers"] == ["codex"]
-    assert indicators["aborts"]["unavailable_providers"] == []
-    assert indicators["aborts"]["rate"] == 0
 
 
 def test_dashboard_html_carries_the_insights_widget_offline(

@@ -16,6 +16,7 @@ from cli_consumption.storage import (
     ingest_snapshot,
 )
 from cli_consumption.sync import send_snapshot
+from cli_consumption.usage_report import UsageQuery, aggregate_usage
 
 CANARY = "aider privacy canary secret"
 USER_ID = "11111111-2222-4333-8444-555555555555"
@@ -195,6 +196,12 @@ def test_privacy_canary_is_absent_from_surfaces(
     engine = create_database_engine(tmp_path / "usage.sqlite")
     try:
         ingest_snapshot(engine, snapshot)
+        report = aggregate_usage(engine, UsageQuery()).to_dict()
+        assert report["totals"]["tokens"]["input"] == 100
+        assert report["totals"]["cache_rate"] is None
+        assert report["totals"]["cache_coverage"] == 0
+        assert CANARY not in json.dumps(report)
+        assert USER_ID not in json.dumps(report)
         rows = {name: read_table(engine, name) for name in TABLES}
         assert CANARY not in json.dumps(rows)
         assert USER_ID not in json.dumps(rows)

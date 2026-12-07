@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import pytest
 from playwright.sync_api import Request, Route, WebSocket, sync_playwright
-from report_fixtures import seed_crosscheck_database
+from report_fixtures import CANARY, PATH_CANARY, seed_crosscheck_database
 from test_report_cost import PRICED_MODEL, _snapshots
 
 from cli_consumption.adapters.codex import CodexAdapter
@@ -37,6 +37,39 @@ pytestmark = pytest.mark.skipif(
 )
 
 LAYOUT_FIXTURE = Path(__file__).parent / "fixtures" / "dashboard_layout_v1_custom.json"
+
+
+def test_offline_cache_rate_shows_missing_partial_and_measured_zero(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "cache.html"
+    engine = create_database_engine(tmp_path / "cache.sqlite")
+    try:
+        seed_crosscheck_database(engine, "cache-coverage")
+        generate_dashboard(engine, output, share_safe=True)
+    finally:
+        engine.dispose()
+    html = output.read_text(encoding="utf-8")
+    assert CANARY not in html
+    assert PATH_CANARY not in html
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(offline=True)
+        page.goto(output.as_uri())
+        rate = page.locator("article").filter(
+            has=page.get_by_text("Cache read rate", exact=True)
+        )
+        assert rate.get_by_text("12.5% · partial", exact=True).is_visible()
+        assert "50.0% of reported input tokens" in (rate.get_attribute("title") or "")
+        for dimension in ("model", "project"):
+            table = page.get_by_role("table", name=f"Cache read rate by {dimension}")
+            assert table.get_by_text("12.5% · partial, 50.0% covered").is_visible()
+        page.locator("#provider").select_option("aider")
+        assert rate.get_by_text("n/a · 0.0% covered", exact=True).is_visible()
+        page.locator("#provider").select_option("claude")
+        assert rate.get_by_text("0.0%", exact=True).is_visible()
+        browser.close()
 
 
 @pytest.mark.parametrize("share_safe", [False, True])

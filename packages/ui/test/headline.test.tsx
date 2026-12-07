@@ -38,7 +38,7 @@ const values: HeadlineValues = {
   durationP50: 42 * 60_000,
   modelCalls: 9,
   pressureP95: 61.25,
-  throughput: 1.44,
+  throughput: { perHour: 1.44, coverage: 1 },
   tokens: 162_200,
   tokensPerTurn: 32_200,
   ttftP50: 855,
@@ -329,6 +329,7 @@ describe("headline metrics", () => {
         values: {
           ...values,
           cost: { amount: null, partial: false, unpricedCalls: 2 },
+          throughput: { perHour: null, coverage: 0 },
           ttftP50: null,
         },
       }),
@@ -339,6 +340,7 @@ describe("headline metrics", () => {
       "true",
     );
     expect(screen.getByText("Median TTFT").nextSibling).toHaveTextContent("—");
+    expect(screen.getByText("Turn rate").nextSibling).toHaveTextContent("n/a");
     expect(
       screen.getByText("No timestamped token calls in this selection; totals only."),
     ).toBeInTheDocument();

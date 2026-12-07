@@ -646,7 +646,8 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 33.993929,
+        "cacheCoverage": 0.9463253755732748,
+        "cacheRatePercent": 35.92203,
         "cacheReadTokens": 57000,
         "cacheWriteTokens": 3500,
         "calls": 9,
@@ -736,6 +737,7 @@
         },
         "inputTokens": 167677,
         "outputTokens": 3600,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 171282,
@@ -1006,6 +1008,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -1041,12 +1044,625 @@
         },
         "inputTokens": 20,
         "outputTokens": 0,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 20,
         "turns": 3
       },
       "name": "total-parity"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": ""
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T10:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "cache-machine",
+            "modelCalls": 0,
+            "models": [
+              "cache-model"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "cache-project",
+            "provider": "aider",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T10:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 1,
+            "machine": "cache-machine",
+            "modelCalls": 0,
+            "models": [
+              "cache-model"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "cache-project",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T10:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 2,
+            "machine": "cache-machine",
+            "modelCalls": 0,
+            "models": [
+              "cache-model"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "cache-project",
+            "provider": "codex",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "aider",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          },
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "codex",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [
+              "aider",
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": [
+              "codex"
+            ]
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "routingPrices": {},
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "aider",
+              "claude",
+              "codex"
+            ],
+            "cache": [
+              "claude",
+              "codex"
+            ],
+            "compaction": [
+              "claude",
+              "codex"
+            ],
+            "delegation": [
+              "claude",
+              "codex"
+            ],
+            "workItems": [
+              "codex"
+            ]
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 200,
+            "model": "cache-model",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 200,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 200,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 1,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "cache-model",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 0
+          },
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 25,
+            "conversationKey": 2,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "cache-model",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 75,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [],
+        "workItems": []
+      },
+      "expected": {
+        "cacheCoverage": 0.5,
+        "cacheRatePercent": 12.5,
+        "cacheReadTokens": 25,
+        "cacheWriteTokens": 0,
+        "calls": 3,
+        "conversations": 3,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 3
+        },
+        "costBreakdown": {
+          "model": {
+            "cache-model": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "project": {
+            "cache-project": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 3
+            }
+          },
+          "provider": {
+            "aider": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            },
+            "codex": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
+        "inputTokens": 400,
+        "outputTokens": 0,
+        "partialCache": true,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 400,
+        "turns": 0
+      },
+      "name": "cache-partial"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": "aider"
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T10:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "cache-machine",
+            "modelCalls": 0,
+            "models": [
+              "cache-model"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "cache-project",
+            "provider": "aider",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "aider",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [
+              "aider"
+            ],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "routingPrices": {},
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "aider"
+            ],
+            "cache": [],
+            "compaction": [],
+            "delegation": [],
+            "workItems": []
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 200,
+            "model": "cache-model",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 200,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 200,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [],
+        "workItems": []
+      },
+      "expected": {
+        "cacheCoverage": 0.0,
+        "cacheRatePercent": null,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "calls": 1,
+        "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "cache-model": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "cache-project": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "aider": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
+        "inputTokens": 200,
+        "outputTokens": 0,
+        "partialCache": false,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 200,
+        "turns": 0
+      },
+      "name": "cache-unmeasured"
+    },
+    {
+      "dashboardFilter": {
+        "machine": "",
+        "model": "",
+        "project": "",
+        "provider": "claude"
+      },
+      "dataset": {
+        "compactions": [],
+        "contextSamples": [],
+        "contractVersion": 1,
+        "conversations": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "compactions": 0,
+            "durationSeconds": null,
+            "endedAt": "2026-08-03T10:00:00.000000+00:00",
+            "estimatedCost": null,
+            "input_tokens": 0,
+            "key": 0,
+            "machine": "cache-machine",
+            "modelCalls": 0,
+            "models": [
+              "cache-model"
+            ],
+            "output_tokens": 0,
+            "pricedCalls": 0,
+            "project": "cache-project",
+            "provider": "claude",
+            "reasoning_output_tokens": 0,
+            "startedAt": "2026-08-03T10:00:00.000000+00:00",
+            "tokenSemantics": "additive",
+            "toolCalls": 0,
+            "total_tokens": 0,
+            "turns": 0,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 0,
+            "unpricedCalls": 1,
+            "visible_output_tokens": 0
+          }
+        ],
+        "ingestionRuns": [
+          {
+            "duplicates": 0,
+            "ingestedAt": "2026-09-01T00:00:00.000000+00:00",
+            "malformed": 0,
+            "provider": "claude",
+            "received": 1,
+            "skipped": 0,
+            "written": 1
+          }
+        ],
+        "meta": {
+          "insightSignals": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "pressure": [],
+            "toolRuns": [],
+            "workItems": []
+          },
+          "pricing": {
+            "currency": "USD",
+            "effectiveDate": "2026-12-04",
+            "overrideVersion": null,
+            "version": "2026.12.04"
+          },
+          "routingPrices": {},
+          "shareSafe": false,
+          "usageSignalCapabilities": {
+            "aborts": [
+              "claude"
+            ],
+            "cache": [
+              "claude"
+            ],
+            "compaction": [
+              "claude"
+            ],
+            "delegation": [
+              "claude"
+            ],
+            "workItems": []
+          }
+        },
+        "modelCalls": [
+          {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 0,
+            "conversationKey": 0,
+            "estimatedCost": null,
+            "input_tokens": 100,
+            "model": "cache-model",
+            "output_tokens": 0,
+            "reasoning_output_tokens": 0,
+            "timestamp": "2026-08-03T10:00:00.000000+00:00",
+            "total_tokens": 100,
+            "turnKey": null,
+            "unattributed_tokens": 0,
+            "uncached_input_tokens": 100,
+            "visible_output_tokens": 0
+          }
+        ],
+        "subagents": [],
+        "toolCalls": [],
+        "turnSettings": [],
+        "turns": [],
+        "workItems": []
+      },
+      "expected": {
+        "cacheCoverage": 1.0,
+        "cacheRatePercent": 0.0,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "calls": 1,
+        "conversations": 1,
+        "cost": {
+          "amount": null,
+          "pricedCalls": 0,
+          "unpricedCalls": 1
+        },
+        "costBreakdown": {
+          "model": {
+            "cache-model": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "project": {
+            "cache-project": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          },
+          "provider": {
+            "claude": {
+              "amount": null,
+              "pricedCalls": 0,
+              "unpricedCalls": 1
+            }
+          }
+        },
+        "inputTokens": 100,
+        "outputTokens": 0,
+        "partialCache": false,
+        "pricingVersion": "2026.12.04",
+        "reasoningTokens": 0,
+        "totalTokens": 100,
+        "turns": 0
+      },
+      "name": "cache-zero"
     },
     {
       "dashboardFilter": {
@@ -1442,6 +2058,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 70.291777,
         "cacheReadTokens": 53000,
         "cacheWriteTokens": 3000,
@@ -1507,6 +2124,7 @@
         },
         "inputTokens": 75400,
         "outputTokens": 3100,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 78505,
@@ -1768,6 +2386,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 70.615034,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
@@ -1808,6 +2427,7 @@
         },
         "inputTokens": 43900,
         "outputTokens": 1600,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 45505,
@@ -2140,6 +2760,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 75.445816,
         "cacheReadTokens": 55000,
         "cacheWriteTokens": 3500,
@@ -2195,6 +2816,7 @@
         },
         "inputTokens": 72900,
         "outputTokens": 2900,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 75805,
@@ -2491,6 +3113,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 25.667139,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
@@ -2526,6 +3149,7 @@
         },
         "inputTokens": 120777,
         "outputTokens": 1500,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 122282,
@@ -2702,6 +3326,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 25.0,
         "cacheReadTokens": 2000,
         "cacheWriteTokens": 0,
@@ -2737,6 +3362,7 @@
         },
         "inputTokens": 8000,
         "outputTokens": 700,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 8700,
@@ -3389,7 +4015,8 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 33.993929,
+        "cacheCoverage": 0.9463253755732748,
+        "cacheRatePercent": 35.92203,
         "cacheReadTokens": 57000,
         "cacheWriteTokens": 3500,
         "calls": 9,
@@ -3479,6 +4106,7 @@
         },
         "inputTokens": 167677,
         "outputTokens": 3600,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 300,
         "totalTokens": 171282,
@@ -3729,6 +4357,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 70.615034,
         "cacheReadTokens": 31000,
         "cacheWriteTokens": 0,
@@ -3769,6 +4398,7 @@
         },
         "inputTokens": 43900,
         "outputTokens": 1600,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 100,
         "totalTokens": 45505,
@@ -4021,7 +4651,8 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 5.263158,
+        "cacheCoverage": 0.21052631578947367,
+        "cacheRatePercent": 25.0,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
         "calls": 2,
@@ -4071,6 +4702,7 @@
         },
         "inputTokens": 380,
         "outputTokens": 20,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 400,
@@ -4190,6 +4822,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 25.0,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
@@ -4225,6 +4858,7 @@
         },
         "inputTokens": 80,
         "outputTokens": 20,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
@@ -4476,7 +5110,8 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 5.263158,
+        "cacheCoverage": 0.21052631578947367,
+        "cacheRatePercent": 25.0,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
         "calls": 2,
@@ -4526,6 +5161,7 @@
         },
         "inputTokens": 380,
         "outputTokens": 20,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 400,
@@ -4766,7 +5402,8 @@
         "workItems": []
       },
       "expected": {
-        "cacheRatePercent": 4.651163,
+        "cacheCoverage": 0.3023255813953488,
+        "cacheRatePercent": 15.384615,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
         "calls": 3,
@@ -4831,6 +5468,7 @@
         },
         "inputTokens": 430,
         "outputTokens": 20,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 450,
@@ -4943,6 +5581,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 25.0,
         "cacheReadTokens": 20,
         "cacheWriteTokens": 0,
@@ -4978,6 +5617,7 @@
         },
         "inputTokens": 80,
         "outputTokens": 20,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
@@ -5160,6 +5800,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -5195,6 +5836,7 @@
         },
         "inputTokens": 150,
         "outputTokens": 50,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 200,
@@ -5376,6 +6018,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -5411,6 +6054,7 @@
         },
         "inputTokens": 230,
         "outputTokens": 70,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 300,
@@ -5636,6 +6280,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -5671,6 +6316,7 @@
         },
         "inputTokens": 370,
         "outputTokens": 0,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 370,
@@ -5916,6 +6562,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -5951,6 +6598,7 @@
         },
         "inputTokens": 240,
         "outputTokens": 0,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 240,
@@ -6157,6 +6805,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -6192,6 +6841,7 @@
         },
         "inputTokens": 230,
         "outputTokens": 70,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 300,
@@ -6384,6 +7034,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -6419,6 +7070,7 @@
         },
         "inputTokens": 150,
         "outputTokens": 50,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 200,
@@ -6601,6 +7253,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -6636,6 +7289,7 @@
         },
         "inputTokens": 80,
         "outputTokens": 20,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
@@ -6818,6 +7472,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": null,
         "cacheRatePercent": null,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -6835,6 +7490,7 @@
         },
         "inputTokens": 0,
         "outputTokens": 0,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 0,
@@ -7017,6 +7673,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 0.0,
         "cacheReadTokens": 0,
         "cacheWriteTokens": 0,
@@ -7052,6 +7709,7 @@
         },
         "inputTokens": 80,
         "outputTokens": 20,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 100,
@@ -7670,6 +8328,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 4.792627,
         "cacheReadTokens": 26000,
         "cacheWriteTokens": 3200,
@@ -7770,6 +8429,7 @@
         },
         "inputTokens": 542500,
         "outputTokens": 3320,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 200,
         "totalTokens": 545825,
@@ -8370,6 +9030,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 4.792627,
         "cacheReadTokens": 26000,
         "cacheWriteTokens": 3200,
@@ -8470,6 +9131,7 @@
         },
         "inputTokens": 542500,
         "outputTokens": 3320,
+        "partialCache": true,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 200,
         "totalTokens": 545825,
@@ -8727,6 +9389,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 84.745763,
         "cacheReadTokens": 20000,
         "cacheWriteTokens": 3000,
@@ -8767,6 +9430,7 @@
         },
         "inputTokens": 23600,
         "outputTokens": 850,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 0,
         "totalTokens": 24450,
@@ -9134,6 +9798,7 @@
         "workItems": []
       },
       "expected": {
+        "cacheCoverage": 1.0,
         "cacheRatePercent": 43.478261,
         "cacheReadTokens": 6000,
         "cacheWriteTokens": 200,
@@ -9179,6 +9844,7 @@
         },
         "inputTokens": 13800,
         "outputTokens": 1260,
+        "partialCache": false,
         "pricingVersion": "2026.12.04",
         "reasoningTokens": 200,
         "totalTokens": 15065,

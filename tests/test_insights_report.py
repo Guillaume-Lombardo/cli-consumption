@@ -34,7 +34,9 @@ from cli_consumption.insights_report import (
     MAX_INSIGHT_ROWS,
     InsightsQuery,
     RoutingQuery,
-    _cache_rows,
+    _cache_rate_label,
+    _cache_rows_from_groups,
+    _CacheGroup,
     aggregate_insights,
     compute_insights,
     render_insights,
@@ -428,19 +430,31 @@ def test_routing_reprices_only_calls_inside_the_window(engine: Engine) -> None:
 
 
 def test_cache_rows_mark_only_the_aggregate_as_remainder() -> None:
-    calls: list[dict[str, Any]] = [
-        {
-            "model": f"model-{index:02d}",
-            "input_tokens": 1_000 + index,
-            "cached_input_tokens": 1,
-        }
-        for index in range(MAX_INSIGHT_ROWS + 1)
-    ]
-    exact = _cache_rows(calls[:MAX_INSIGHT_ROWS], lambda call: call["model"], "Other")
+    groups = {f"model-{index:02d}": _CacheGroup() for index in range(MAX_INSIGHT_ROWS)}
+    for index, group in enumerate(groups.values()):
+        group.add(1_000 + index, 1)
+    exact = _cache_rows_from_groups(groups, "Other")
     assert [row["kind"] for row in exact] == ["label"] * MAX_INSIGHT_ROWS
-    bounded = _cache_rows(calls, lambda call: call["model"], "Other")
+    groups["model-00"].add(2_000, None)
+    groups["model-10"] = _CacheGroup()
+    groups["model-10"].add(1_010, 1)
+    bounded = _cache_rows_from_groups(groups, "Other")
     assert [row["kind"] for row in bounded][-2:] == ["label", "remainder"]
     assert sum(row["input_tokens"] for row in bounded) == 11 * 1_000 + 55
+    assert bounded[-1]["coverage"] == pytest.approx(2_001 / 4_001)
+    assert bounded[-1]["partial"] is True
+    assert bounded[0]["coverage"] == 1
+
+
+def test_cache_row_distinguishes_zero_coverage_from_unknown_coverage() -> None:
+    group = _CacheGroup()
+    group.add(0, 0)
+    assert _cache_rate_label(group.to_dict()) == "n/a"
+    group.add(2_000, None)
+    (row,) = _cache_rows_from_groups({"mixed": group}, "Other")
+    assert row["rate"] is None
+    assert row["coverage"] == 0
+    assert _cache_rate_label(row) == "n/a (0.0% covered)"
 
 
 @pytest.mark.parametrize(

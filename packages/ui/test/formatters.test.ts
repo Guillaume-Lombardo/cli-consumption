@@ -15,6 +15,7 @@ describe("shared presentation formatters", () => {
     expect(formatDuration(null)).toBe("—");
     expect(formatDuration(1_500)).toBe("1.5 s");
     expect(formatPercent(12.345)).toBe("12.3%");
+    expect(formatPercent(null)).toBe("n/a");
   });
 
   it("never renders an unavailable estimate as zero", () => {

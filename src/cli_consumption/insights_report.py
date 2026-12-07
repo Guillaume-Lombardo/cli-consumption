@@ -21,7 +21,7 @@ saving.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -281,19 +281,25 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    cache_calls = [
-        call
-        for call in selected["modelCalls"]
-        if measured(call["conversationKey"])
-        and provider(call["conversationKey"]) in signals["cache"]
-    ]
-    input_tokens = sum(call["input_tokens"] for call in cache_calls)
-    cache_read = sum(call["cached_input_tokens"] for call in cache_calls)
+    cache = _CacheGroup()
+    by_model: defaultdict[str, _CacheGroup] = defaultdict(_CacheGroup)
+    by_project: defaultdict[str, _CacheGroup] = defaultdict(_CacheGroup)
     sessions: dict[int, list[int]] = {}
-    for call in cache_calls:
-        entry = sessions.setdefault(call["conversationKey"], [0, 0])
-        entry[0] += call["input_tokens"]
-        entry[1] += call["cached_input_tokens"]
+    for call in selected["modelCalls"]:
+        key = call["conversationKey"]
+        has_tokens = measured(key)
+        input_tokens = call["input_tokens"] if has_tokens else 0
+        covered = has_tokens and provider(key) in signals["cache"]
+        reads = call["cached_input_tokens"] if covered else None
+        cache.add(input_tokens, reads)
+        model = call["model"] or "unknown"
+        project = (conversations.get(key) or {}).get("project") or "unknown"
+        by_model[model].add(input_tokens, reads)
+        by_project[project].add(input_tokens, reads)
+        if reads is not None:
+            entry = sessions.setdefault(key, [0, 0])
+            entry[0] += input_tokens
+            entry[1] += reads
     eligible = [
         entry for entry in sessions.values() if entry[0] >= LOW_CACHE_MIN_INPUT_TOKENS
     ]
@@ -372,19 +378,9 @@ def compute_insights(dataset: dict[str, Any]) -> dict[str, Any]:
     return {
         "cache": {
             **coverage(signals["cache"]),
-            "input_tokens": input_tokens,
-            "cache_read_tokens": cache_read,
-            "rate": _share(cache_read, input_tokens),
-            "by_model": _cache_rows(
-                cache_calls, lambda call: call["model"], "Other models"
-            ),
-            "by_project": _cache_rows(
-                cache_calls,
-                lambda call: (conversations.get(call["conversationKey"]) or {}).get(
-                    "project", "unknown"
-                ),
-                "Other projects",
-            ),
+            **cache.to_dict(),
+            "by_model": _cache_rows_from_groups(by_model, "Other models"),
+            "by_project": _cache_rows_from_groups(by_project, "Other projects"),
             "eligible_sessions": len(eligible),
             "low_cache_sessions": sum(
                 Decimal(cached) < LOW_CACHE_RATE * Decimal(total)
@@ -604,51 +600,56 @@ def _tool_repeats(
     }
 
 
-def _cache_rows(
-    calls: Iterable[dict[str, Any]],
-    label: Callable[[dict[str, Any]], str],
-    remainder: str,
-) -> list[dict[str, Any]]:
-    groups: dict[str, list[int]] = {}
-    for call in calls:
-        entry = groups.setdefault(label(call) or "unknown", [0, 0])
-        entry[0] += call["input_tokens"]
-        entry[1] += call["cached_input_tokens"]
-    return _cache_rows_from_groups(groups, remainder)
+@dataclass(slots=True)
+class _CacheGroup:
+    input_tokens: int = 0
+    reads: int | None = None
+    reported_input: int = 0
+    uncovered: bool = False
+
+    def add(self, input_tokens: int, reads: int | None) -> None:
+        self.reported_input += input_tokens
+        if reads is None:
+            self.uncovered = True
+        else:
+            self.input_tokens += input_tokens
+            self.reads = (self.reads or 0) + reads
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "input_tokens": self.input_tokens,
+            "cache_read_tokens": self.reads or 0,
+            "rate": _share(self.reads or 0, self.input_tokens),
+            "coverage": _share(self.input_tokens, self.reported_input),
+            "partial": self.input_tokens > 0 and self.uncovered,
+        }
 
 
 def _cache_rows_from_groups(
-    groups: dict[str, list[int]], remainder: str
+    groups: dict[str, _CacheGroup], remainder: str
 ) -> list[dict[str, Any]]:
-    """Order [input, cache read] groups and fold the tail into one remainder row."""
+    """Order measured groups and fold the tail with its coverage."""
     ordered = sorted(
-        groups.items(), key=lambda item: (-item[1][0], _code_units(item[0]))
+        ((name, group) for name, group in groups.items() if group.reads is not None),
+        key=lambda item: (-item[1].input_tokens, _code_units(item[0])),
+    )
+    limit = (
+        MAX_INSIGHT_ROWS if len(ordered) <= MAX_INSIGHT_ROWS else MAX_INSIGHT_ROWS - 1
     )
     rows = [
-        _cache_row(name, "label", total, cached) for name, (total, cached) in ordered
+        {"label": name, "kind": "label", **group.to_dict()}
+        for name, group in ordered[:limit]
     ]
-    if len(rows) <= MAX_INSIGHT_ROWS:
+    if len(ordered) <= MAX_INSIGHT_ROWS:
         return rows
-    rest = ordered[MAX_INSIGHT_ROWS - 1 :]
-    return [
-        *rows[: MAX_INSIGHT_ROWS - 1],
-        _cache_row(
-            remainder,
-            "remainder",
-            sum(total for _, (total, _) in rest),
-            sum(cached for _, (_, cached) in rest),
-        ),
-    ]
-
-
-def _cache_row(label: str, kind: str, total: int, cached: int) -> dict[str, Any]:
-    return {
-        "label": label,
-        "kind": kind,
-        "input_tokens": total,
-        "cache_read_tokens": cached,
-        "rate": _share(cached, total),
-    }
+    rest = [group for _, group in ordered[len(rows) :]]
+    combined = _CacheGroup(
+        input_tokens=sum(group.input_tokens for group in rest),
+        reads=sum(group.reads or 0 for group in rest),
+        reported_input=sum(group.reported_input for group in rest),
+        uncovered=any(group.uncovered for group in rest),
+    )
+    return [*rows, {"label": remainder, "kind": "remainder", **combined.to_dict()}]
 
 
 def _share(numerator: int, denominator: int) -> float | None:
@@ -910,12 +911,13 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
 
     cache = data["cache"]
     heading("Cache efficiency")
-    measured(
-        cache,
-        "Cache read rate",
-        f"{_percent(cache['rate'])} ({_count(cache['cache_read_tokens'])} of "
-        f"{_count(cache['input_tokens'])} input tokens)",
-    )
+    cache_rate = _cache_rate_label(cache)
+    if cache["rate"] is not None:
+        cache_rate += (
+            f" ({_count(cache['cache_read_tokens'])} of "
+            f"{_count(cache['input_tokens'])} input tokens)"
+        )
+    item("Cache read rate", cache_rate)
     measured(
         cache,
         "Low-cache sessions",
@@ -935,7 +937,7 @@ def render_insights(report: InsightsReport, *, width: int, color: bool = False) 
             if len(label) > 24:
                 label = label[:23] + "~"
             lines.append(
-                f"    {label:<24} {_percent(row['rate']):>7}  "
+                f"    {label:<24} {_cache_rate_label(row):>7}  "
                 f"{_count(row['cache_read_tokens'])} / {_count(row['input_tokens'])}"
             )
     unavailable(cache, "the adapter does not report cache reads.")
@@ -1058,6 +1060,15 @@ def _wrapped(text: str, width: int, indent: str = "") -> list[str]:
         initial_indent=indent,
         subsequent_indent=indent,
     )
+
+
+def _cache_rate_label(cache: dict[str, Any]) -> str:
+    rate = _percent(cache["rate"])
+    if cache["partial"]:
+        rate += f" (partial, {_percent(cache['coverage'])} covered)"
+    elif cache["coverage"] == 0:
+        rate += f" ({_percent(cache['coverage'])} covered)"
+    return rate
 
 
 def _percent(value: float | None) -> str:

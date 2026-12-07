@@ -768,6 +768,36 @@ def priced_snapshots() -> list[Snapshot]:
 FIXED_INGESTION_TIME = "2026-09-01T00:00:00.000000+00:00"
 
 
+def cache_coverage_snapshots() -> list[Snapshot]:
+    build = _Builder()
+    start = "2026-08-03T10:00:00+00:00"
+    for provider, usage in (
+        ("aider", tokens(uncached=200)),
+        ("codex", tokens(uncached=75, cache_read=25)),
+        ("claude", tokens(uncached=100)),
+    ):
+        conversation = build.conversation(
+            provider,
+            provider,
+            project="cache-project",
+            machine="cache-machine",
+            models=["cache-model"],
+            started_at=start,
+            ended_at=start,
+        )
+        build.call(
+            provider,
+            conversation,
+            turn_id=None,
+            timestamp=start,
+            model="cache-model",
+            usage=usage,
+        )
+    return [
+        Snapshot.from_dict(snapshot.to_dict()) for snapshot in build.snapshots.values()
+    ]
+
+
 def seed_crosscheck_database(engine: Engine, name: str) -> None:
     """Seed one named database with deterministic ingestion-run timestamps."""
     if name == "total-parity":
@@ -781,6 +811,7 @@ def seed_crosscheck_database(engine: Engine, name: str) -> None:
         "midnight": lambda: [midnight_snapshot()],
         "microsecond": microsecond_snapshots,
         "priced": priced_snapshots,
+        "cache-coverage": cache_coverage_snapshots,
     }[name]()
     for snapshot in snapshots:
         ingest_snapshot(engine, snapshot)
@@ -801,6 +832,25 @@ CROSSCHECK_CASES: tuple[
 ] = (
     ("all-activity", "main", None, None, ReportFilters(), {}, False),
     ("total-parity", "total-parity", None, None, ReportFilters(), {}, False),
+    ("cache-partial", "cache-coverage", None, None, ReportFilters(), {}, False),
+    (
+        "cache-unmeasured",
+        "cache-coverage",
+        None,
+        None,
+        ReportFilters(providers=("aider",)),
+        {"provider": "aider"},
+        False,
+    ),
+    (
+        "cache-zero",
+        "cache-coverage",
+        None,
+        None,
+        ReportFilters(providers=("claude",)),
+        {"provider": "claude"},
+        False,
+    ),
     (
         "utc-window",
         "main",
@@ -1113,6 +1163,8 @@ def crosscheck_case(
             "reasoningTokens": totals.tokens.reasoning,
             "totalTokens": totals.tokens.total,
             "cacheRatePercent": None if rate is None else round(100 * rate, 6),
+            "cacheCoverage": totals.cache_coverage,
+            "partialCache": totals.partial_cache,
             "cost": _cost(totals),
             "costBreakdown": {
                 breakdown.value: _cost_breakdown(engine, query, breakdown)

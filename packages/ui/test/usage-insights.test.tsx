@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import type { UsageInsights } from "@cli-consumption/contracts";
 import { cleanup, render, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatInsightRatio, INSIGHTS_LABEL, SIGNAL_RULE } from "../src/index";
@@ -19,12 +19,14 @@ function coverage(providers: string[], unavailableProviders: string[]) {
   return { providers, unavailableProviders };
 }
 
-const unavailable: UsageInsights = {
+const unavailable: ComponentProps<typeof UsageInsightsPanel>["insights"] = {
   cache: {
     ...coverage([], ["cursor"]),
     inputTokens: 0,
     cacheReadTokens: 0,
     rate: null,
+    coverage: null,
+    partial: false,
     byModel: [],
     byProject: [],
     eligibleSessions: 0,
@@ -130,6 +132,34 @@ describe("usage insights panel", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
+  it("shows known zero coverage alongside an unavailable cache rate", () => {
+    const cache = { ...unavailable.cache, coverage: 0 };
+    render(
+      createElement(UsageInsightsPanel, {
+        insights: {
+          ...unavailable,
+          cache: {
+            ...cache,
+            byModel: [
+              {
+                label: "mixed-model",
+                kind: "label",
+                cacheReadTokens: 0,
+                inputTokens: 0,
+                rate: null,
+                coverage: 0,
+                partial: false,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const values = screen.getAllByText("n/a · 0.0% covered", { exact: true });
+    expect(values).toHaveLength(2);
+    expect(values[0]?.closest("article")).toHaveAttribute("data-unavailable", "true");
+  });
+
   it("renders bounded cache breakdowns and the weekly compaction trend", () => {
     render(
       createElement(UsageInsightsPanel, {
@@ -137,10 +167,12 @@ describe("usage insights panel", () => {
           ...unavailable,
           cache: {
             ...unavailable.cache,
-            ...coverage(["codex"], []),
+            ...coverage(["codex"], ["aider"]),
             inputTokens: 1_000,
             cacheReadTokens: 900,
             rate: 0.9,
+            coverage: 0.5,
+            partial: true,
             byModel: [
               {
                 label: "gpt-5",
@@ -148,6 +180,8 @@ describe("usage insights panel", () => {
                 inputTokens: 1_000,
                 cacheReadTokens: 900,
                 rate: 0.9,
+                coverage: 0.5,
+                partial: true,
               },
             ],
           },
@@ -165,8 +199,16 @@ describe("usage insights panel", () => {
         },
       }),
     );
+    const rate = screen
+      .getAllByText("Cache read rate", { exact: true })[0]
+      ?.closest("article");
+    expect(rate).toHaveTextContent("90.0% · partial");
+    expect(rate).toHaveAttribute(
+      "title",
+      expect.stringContaining("50.0% of reported input tokens"),
+    );
     const cache = screen.getByRole("table", { name: "Cache read rate by model" });
-    expect(cache).toHaveTextContent("gpt-590.0%9001,000");
+    expect(cache).toHaveTextContent("90.0% · partial, 50.0% covered");
     // Short headers keep every column inside the panel; their titles say more.
     expect(
       [...cache.querySelectorAll("thead th")].map((node) => [
@@ -177,7 +219,7 @@ describe("usage insights panel", () => {
       ["Label", null],
       ["Hit rate", "Cache read rate: cache reads / input tokens"],
       ["Reads", "Cache read tokens"],
-      ["Input", "Input tokens"],
+      ["Input", "Input tokens with cache measurements"],
     ]);
     // The weekly rate is a line with its value written at each point; a week
     // without turns has no point and breaks the line.

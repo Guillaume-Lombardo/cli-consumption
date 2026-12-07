@@ -7,7 +7,7 @@ export function formatDuration(milliseconds: number | null): string {
 }
 
 export function formatPercent(value: number | null): string {
-  return value === null || !Number.isFinite(value) ? "—" : `${value.toFixed(1)}%`;
+  return value === null || !Number.isFinite(value) ? "n/a" : `${value.toFixed(1)}%`;
 }
 
 /** The cost label shown beside every estimate (ADR 0008). */
@@ -401,5 +401,9 @@ export function formatTimestamp(
 
 /** True for the placeholders that mean "no measurement" rather than a value. */
 export function isUnavailable(value: string): boolean {
-  return value === "—" || value === COST_UNAVAILABLE;
+  return (
+    value === "—" ||
+    value === COST_UNAVAILABLE ||
+    value.startsWith(`${COST_UNAVAILABLE} · `)
+  );
 }

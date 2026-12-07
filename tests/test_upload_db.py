@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
-import cli_consumption.cli as cli_module
+from cli_consumption import snapshot_extraction
 from cli_consumption.api import create_app
 from cli_consumption.cli import app
 from cli_consumption.models import Snapshot, empty_tokens
@@ -176,7 +176,7 @@ def test_upload_db_json_is_deterministic_bounded_and_replay_stable(
                 "skipped": 0,
             }
 
-    monkeypatch.setattr(cli_module, "extract_snapshots", extract)
+    monkeypatch.setattr(snapshot_extraction, "extract_snapshots", extract)
     monkeypatch.setattr("cli_consumption.sync.SyncClient", FakeUploadClient)
     monkeypatch.setenv("PRIVATE_TOKEN_ENV", CANARY)
     database = str(tmp_path / f"{CANARY}.sqlite")
@@ -264,7 +264,9 @@ def test_upload_db_reports_partial_results_and_strict_skips_remaining(
                 "skipped": 0,
             }
 
-    monkeypatch.setattr(cli_module, "extract_snapshots", lambda *_a, **_k: snapshots)
+    monkeypatch.setattr(
+        snapshot_extraction, "extract_snapshots", lambda *_a, **_k: snapshots
+    )
     monkeypatch.setattr("cli_consumption.sync.SyncClient", PartiallyFailingClient)
     arguments = ["upload-db", "--endpoint", "https://collector.test", "--json"]
     if strict:
@@ -312,7 +314,7 @@ def test_upload_db_refuses_incompatible_database_before_transport(
             nonlocal created
             created = True
 
-    monkeypatch.setattr(cli_module, "extract_snapshots", fail_extraction)
+    monkeypatch.setattr(snapshot_extraction, "extract_snapshots", fail_extraction)
     monkeypatch.setattr("cli_consumption.sync.SyncClient", UnusedClient)
 
     result = runner.invoke(
@@ -339,7 +341,7 @@ def test_upload_db_empty_selection_completes_before_transport(
             nonlocal created
             created = True
 
-    monkeypatch.setattr(cli_module, "extract_snapshots", lambda *_a, **_k: [])
+    monkeypatch.setattr(snapshot_extraction, "extract_snapshots", lambda *_a, **_k: [])
     monkeypatch.setattr("cli_consumption.sync.SyncClient", UnusedClient)
 
     result = runner.invoke(
@@ -375,7 +377,7 @@ def test_upload_db_requires_replay_capability_before_transport(
             posted = True
 
     monkeypatch.setattr(
-        cli_module, "extract_snapshots", lambda *_a, **_k: [_snapshot("codex")]
+        snapshot_extraction, "extract_snapshots", lambda *_a, **_k: [_snapshot("codex")]
     )
     monkeypatch.setattr("cli_consumption.sync.SyncClient", LegacyClient)
 

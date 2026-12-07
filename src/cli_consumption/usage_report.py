@@ -24,7 +24,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_EVEN, Decimal
-from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -34,6 +33,8 @@ from sqlalchemy.engine import Connection, Engine
 from cli_consumption.adapters.registry import ADAPTER_SPECS, resolve_adapter_spec
 from cli_consumption.dashboard import share_safe_labels
 from cli_consumption.pricing import PriceTable, bundled_pricing, estimate_stored_call
+from cli_consumption.report_types import Breakdown as Breakdown
+from cli_consumption.report_types import ReportView as ReportView
 from cli_consumption.reporting import (
     DATE_VALUE,
     ExportWindow,
@@ -64,20 +65,6 @@ _TOKEN_COLUMNS = (
     ("unattributed", "unattributed_tokens"),
     ("total", "total_tokens"),
 )
-
-
-class ReportView(StrEnum):
-    DAILY = "daily"
-    WEEKLY = "weekly"
-    MONTHLY = "monthly"
-    SESSION = "session"
-
-
-class Breakdown(StrEnum):
-    MODEL = "model"
-    PROVIDER = "provider"
-    PROJECT = "project"
-    MACHINE = "machine"
 
 
 class UsageQueryError(ValueError):

@@ -21,11 +21,11 @@ from storage_helpers import postgresql_engine
 from test_snapshot_files import _keys
 from typer.testing import CliRunner
 
-import cli_consumption.cli as cli_module
 from cli_consumption import git_activity
 from cli_consumption.adapters.codex import infer_project
 from cli_consumption.api import create_app
 from cli_consumption.cli import app
+from cli_consumption.commands import _collection, transfer
 from cli_consumption.git_activity import (
     GitActivityError,
     GitActivitySettings,
@@ -1030,14 +1030,14 @@ def test_sync_and_upload_split_git_snapshots_to_the_request_bound() -> None:
             + 64
         )
 
-    parts = cli_module._bounded_git_parts([other, git], Client())
+    parts = transfer._bounded_git_parts([other, git], Client())
     assert parts[0] is other
     assert 2 <= len(parts[1:]) < 4
     assert sum(len(part.git_commits) for part in parts[1:]) == 4
     assert all(
         request_size(part.to_dict()) <= Client.max_request_bytes for part in parts
     )
-    assert cli_module._bounded_git_parts([other], object()) == [other]
+    assert transfer._bounded_git_parts([other], object()) == [other]
 
 
 def test_split_signed_files_extraction_and_retention(tmp_path: Path) -> None:
@@ -1183,7 +1183,7 @@ def test_cli_collect_and_report_git(
     repo, _ = _repository(tmp_path / "service")
     real = collect_git_activity
     monkeypatch.setattr(
-        cli_module, "collect_git_activity", lambda s, m: real(s, m, now=NOW)
+        _collection, "collect_git_activity", lambda s, m: real(s, m, now=NOW)
     )
     database = tmp_path / "usage.sqlite"
     runner = CliRunner()
@@ -1259,7 +1259,7 @@ def test_cli_snapshot_create_carries_git_activity(
     repo, _ = _repository(tmp_path / "service")
     real = collect_git_activity
     monkeypatch.setattr(
-        cli_module, "collect_git_activity", lambda s, m: real(s, m, now=NOW)
+        _collection, "collect_git_activity", lambda s, m: real(s, m, now=NOW)
     )
     private, public, _ = _keys(tmp_path)
     output = tmp_path / "out.snapshot"

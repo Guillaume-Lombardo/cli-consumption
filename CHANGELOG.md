@@ -11,6 +11,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Import and read daily Anthropic Claude Code Analytics vendor data in the
   collector, with optional per-user statistics and separate retention.
 
+### Changed
+
+- Start the CLI faster by loading database and provider dependencies only when
+  a command needs them.
+
 ## [0.6.2] - 2026-12-05
 
 ### Fixed

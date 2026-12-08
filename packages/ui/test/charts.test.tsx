@@ -275,7 +275,7 @@ describe("token series", () => {
 });
 
 describe("activity calendar levels", () => {
-  it("gives every active level its own filled height in the cells and the legend", () => {
+  it("gives every active level its own tone in the cells and the legend", () => {
     const { container } = render(createElement(ActivityCatalog, { catalog }));
     const levels = [...container.querySelectorAll(".activity-cell")]
       .slice(356, 362)

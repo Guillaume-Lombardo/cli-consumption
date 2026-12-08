@@ -45,8 +45,9 @@ needs is written beside its mark, and each chart has a table or text alternative
 - Headline trend and breakdown token series: stacked columns on the shared
   `ColumnAxis` and `bucketTrend` grain. The rankings stay horizontal bars.
 - Overall token series: one dotted line on the same axis and grain as the headline
-  trend; the peak is labelled and marked in ink. Past 40 buckets only the peak and
-  the last point are marked. A zero bucket keeps a smaller, hollow dot.
+  trend; the peak is labelled and marked in the vermilion highlight. Past 40 buckets
+  only the peak and the last point are marked. A zero bucket keeps a smaller, hollow
+  dot.
 - Token mix: a single ring of the mutually exclusive counters ("Input", "Cache",
   "Visible output", "Reasoning", and "Unattributed" hatched in the neutral tone when
   non-zero), with the total at its centre and a legend giving each count and its share. Shares are whole
@@ -80,11 +81,15 @@ needs is written beside its mark, and each chart has a table or text alternative
   never grow wider than their week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.
-- Activity calendar: active levels fill the cell to 25%, 45%, 65% and 100% of its
-  height inside an outlined cell. Adjacent level fills are below 3:1 against each
-  other, which no four-step single-hue ramp avoids on both themes; the level is read
-  from the filled height, the legend, the cell label and the daily table, while the
-  outline separates an active day from a zero day at 3:1 or more.
+- Activity calendar: each active day fills its whole cell with one tone of a
+  sequential primary-colour scale. The lowest level stands 3:1 or more from a zero
+  day, so a low day never reads as empty, and each level is further from the page
+  than the one before (`npm run check:contrast` enforces both). Adjacent tones are
+  below 3:1 against each other, which no four-step single-hue scale avoids on both
+  themes, but stay 1.4:1 or more apart; the legend orders the tones, each cell's
+  accessible label, title and tooltip spell out its level ("level 2 of 4"), and the
+  tooltip, label and daily table give the exact value. This replaced partly filled,
+  outlined cells, which read as noise at calendar density.
 - Technical tool failure rate: a text readout in the persistent Usage insights
   widget with completed, failed, and unknown counts in a table of fixed source
   categories. The denominator is calls with a known terminal outcome. The

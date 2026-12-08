@@ -111,12 +111,16 @@ describe("activity cost metric", () => {
     const priced = container.querySelector<HTMLElement>(
       '.activity-cell[aria-label^="2026-08-05"]',
     );
-    expect(priced?.getAttribute("aria-label")).toBe("2026-08-05: $0.25 estimated cost");
+    expect(priced?.getAttribute("aria-label")).toBe(
+      "2026-08-05: $0.25 estimated cost · level 2 of 4",
+    );
     expect(priced).toHaveAttribute("data-level", "2");
     expect(
       container
         .querySelector<HTMLElement>('.activity-cell[aria-label^="2026-08-07"]')
         ?.getAttribute("aria-label"),
-    ).toBe("2026-08-07: $0.50 estimated cost (partial; 1 unpriced call excluded)");
+    ).toBe(
+      "2026-08-07: $0.50 estimated cost (partial; 1 unpriced call excluded) · level 4 of 4",
+    );
   });
 });

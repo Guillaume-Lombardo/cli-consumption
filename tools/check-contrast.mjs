@@ -77,6 +77,10 @@ function ratio(first, second) {
 const TEXT = 4.5;
 const MARK = 3;
 const INFO = 0;
+// The peak also stands apart from regular columns in lightness, not only in hue.
+const STEP = 1.5;
+// Neighbouring calendar levels keep a modest lightness step; the label gives the level.
+const ADJACENT = 1.4;
 // [what is painted, foreground token, background token, minimum]
 const PAIRS = [
   ["Body text", "--ink", "--bg", TEXT],
@@ -93,10 +97,17 @@ const PAIRS = [
   ["Input, select and secondary button border", "--control-border", "--bg", MARK],
   ["Control border inside a raised field", "--control-border", "--raised", MARK],
   ["Focus ring", "--focus", "--bg", MARK],
-  ["Trend columns, bars, calendar peak", "--accent", "--bg", MARK],
+  ["Focus ring against error text (hue differs too)", "--focus", "--danger", INFO],
+  ["Trend columns and bars", "--accent", "--bg", MARK],
   ["Observed quota marker", "--accent", "--bg", MARK],
   ["Heuristic activity marker", "--control-border", "--bg", MARK],
-  ["Peak column", "--ink", "--bg", MARK],
+  ["Peak column", "--highlight", "--bg", MARK],
+  [
+    "Peak column beside a regular column (hue differs too)",
+    "--highlight",
+    "--accent",
+    STEP,
+  ],
   // The token ring and the turn outcome gauge share four tones; the ring adds a
   // hatch for unattributed tokens.
   ["Token ring and outcome tone 0", "--mix-0", "--bg", MARK],
@@ -105,7 +116,7 @@ const PAIRS = [
   ["Token ring and outcome tone 3 outline", "--mix-ring-3", "--bg", MARK],
   ["Token ring unattributed hatch and outline", "--mix-4", "--bg", MARK],
   ["Token line, compaction line and their points", "--accent", "--bg", MARK],
-  ["Peak point", "--ink", "--bg", MARK],
+  ["Peak point", "--highlight", "--bg", MARK],
   ["Context pressure median fill", "--accent", "--bg", MARK],
   ["Context pressure p95 tick", "--ink", "--bg", MARK],
   ["Context pressure p95 tick halo on the median fill", "--bg", "--mix-0", MARK],
@@ -114,57 +125,51 @@ const PAIRS = [
   ["Context pressure track edge (scale; values written)", "--rule", "--bg", INFO],
   ["Token series colour 0", "--series-0", "--bg", MARK],
   ["Token series colour 1", "--series-1", "--bg", MARK],
+  ["Token series colour 1 on a sunken surface", "--series-1", "--sunken", MARK],
   ["Token series colour 2", "--series-2", "--bg", MARK],
   ["Token series colour 3", "--series-3", "--bg", MARK],
   ["Token series colour 4", "--series-4", "--bg", MARK],
   ["Token series colour 5", "--series-5", "--bg", MARK],
-  ["Calendar active-day edge", "--heat-edge", "--bg", MARK],
-  ["Calendar active-day edge against a zero day", "--heat-edge", "--heat-0", MARK],
   ["Calendar level 4 (busiest days)", "--heat-4", "--bg", MARK],
   ["Calendar zero day (value in label and table)", "--heat-0", "--bg", INFO],
   [
-    "Calendar level 1 fill (outlined; value in label and table)",
+    "Calendar level 1 fill (level and value in label and tooltip)",
     "--heat-1",
     "--bg",
-    INFO,
+    MARK,
   ],
   [
-    "Calendar level 2 fill (outlined; value in label and table)",
+    "Calendar level 2 fill (level and value in label and tooltip)",
     "--heat-2",
     "--bg",
     INFO,
   ],
   [
-    "Calendar level 3 fill (outlined; value in label and table)",
+    "Calendar level 3 fill (level and value in label and tooltip)",
     "--heat-3",
     "--bg",
     INFO,
   ],
-  // Five levels on one hue cannot keep 3:1 between neighbours: the outline says
-  // active or zero, the filled height says the level, the label and table the value.
+  // Five levels on one hue cannot keep 3:1 between neighbours: the scale orders
+  // them, the tooltip, label and daily table give the value.
+  ["Calendar level 1 against a zero day", "--heat-1", "--heat-0", MARK],
   [
-    "Calendar level 1 fill in its cell (level read by filled height)",
-    "--heat-1",
-    "--heat-0",
-    INFO,
-  ],
-  [
-    "Calendar adjacent levels 1 and 2 (filled height differs)",
+    "Calendar adjacent levels 1 and 2 (level and value in label and tooltip)",
     "--heat-2",
     "--heat-1",
-    INFO,
+    ADJACENT,
   ],
   [
-    "Calendar adjacent levels 2 and 3 (filled height differs)",
+    "Calendar adjacent levels 2 and 3 (level and value in label and tooltip)",
     "--heat-3",
     "--heat-2",
-    INFO,
+    ADJACENT,
   ],
   [
-    "Calendar adjacent levels 3 and 4 (filled height differs)",
+    "Calendar adjacent levels 3 and 4 (level and value in label and tooltip)",
     "--heat-4",
     "--heat-3",
-    INFO,
+    ADJACENT,
   ],
   ["Zero-day column (value in table)", "--zero", "--bg", INFO],
 ];
@@ -216,6 +221,6 @@ console.log("| Theme | Painted element | Colours | Ratio | Required |");
 console.log("|---|---|---|---|---|");
 console.log(rows.join("\n"));
 if (failures) {
-  console.error(`${failures} contrast pair(s) below the WCAG minimum.`);
+  console.error(`${failures} contrast pair(s) below their minimum.`);
   process.exit(1);
 }

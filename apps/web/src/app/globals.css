@@ -23,7 +23,7 @@
 }
 
 .budget-alert {
-  color: var(--accent-ink);
+  color: var(--danger);
 }
 
 .budget-panel footer {
@@ -94,7 +94,7 @@
 }
 
 .login-card h1::before {
-  background: var(--accent);
+  background: var(--highlight);
   content: "";
   flex: 0 0 auto;
   height: 0.8em;

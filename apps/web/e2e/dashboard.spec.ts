@@ -583,9 +583,10 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
       const left = untransformedLeft + transform.e;
       const top = untransformedTop + transform.f;
       return {
-        contentMatches: tooltip.content.includes(
-          cell.getAttribute("data-tooltip") ?? "missing",
-        ),
+        // Chromium serialises the tooltip's line break as the CSS escape `\a `.
+        contentMatches: tooltip.content
+          .replace(/\\a ?/g, "\n")
+          .includes(cell.getAttribute("data-tooltip") ?? "missing"),
         height,
         left,
         top,

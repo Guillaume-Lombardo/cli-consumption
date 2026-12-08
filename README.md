@@ -12,6 +12,9 @@ before sharing a database or report.
 
 [![Synthetic CLI Consumption dashboard](https://raw.githubusercontent.com/Guillaume-Lombardo/cli-consumption/main/docs/demo/dashboard.png)](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/demo/dashboard.html)
 
+A [dark-theme capture](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/demo/dashboard-dark.png)
+of the same demo is also available.
+
 The preview and
 [self-contained demo dashboard](https://github.com/Guillaume-Lombardo/cli-consumption/blob/main/docs/demo/dashboard.html)
 contain only

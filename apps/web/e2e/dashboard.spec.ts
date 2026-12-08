@@ -551,7 +551,7 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
   ).toBe(true);
   const calendarCells = activity.locator(".activity-cell");
   const calendarCell = calendarCells.first();
-  for (const index of [0, 6, 357, 363]) {
+  for (const index of [0, 6, 49, 55, 308, 357, 363]) {
     const edgeCell = calendarCells.nth(index);
     await edgeCell.hover();
     const renderedTooltip = await edgeCell.evaluate((cell) => {
@@ -583,9 +583,10 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
       const left = untransformedLeft + transform.e;
       const top = untransformedTop + transform.f;
       return {
-        contentMatches: tooltip.content.includes(
-          cell.getAttribute("data-tooltip") ?? "missing",
-        ),
+        // Chromium serialises the tooltip's line break as the CSS escape `\a `.
+        contentMatches: tooltip.content
+          .replace(/\\a ?/g, "\n")
+          .includes(cell.getAttribute("data-tooltip") ?? "missing"),
         height,
         left,
         top,

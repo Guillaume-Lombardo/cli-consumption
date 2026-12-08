@@ -602,6 +602,8 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
       };
     });
     expect(renderedTooltip.contentMatches).toBe(true);
+    // The hovered cell is lifted, so later cells never paint over its tooltip.
+    expect(await edgeCell.evaluate((cell) => getComputedStyle(cell).zIndex)).toBe("1");
     expect(renderedTooltip.width).toBeGreaterThan(0);
     expect(renderedTooltip.height).toBeGreaterThan(0);
     expect(renderedTooltip.viewport).toBeDefined();

@@ -1021,6 +1021,12 @@ label {
   outline-offset: 1px;
 }
 
+/* Lift the hovered or focused cell so its tooltip draws above the later cells. */
+.activity-cell:hover,
+.activity-cell:focus-visible {
+  z-index: 1;
+}
+
 .activity-cell:hover::after,
 .activity-cell:focus-visible::after {
   background: var(--ink);

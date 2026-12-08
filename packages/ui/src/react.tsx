@@ -383,12 +383,10 @@ export function ActivityCatalog({
                       aria-label={labelled}
                       className="activity-cell"
                       data-level={level}
-                      // In the first and last eight weeks a centred tooltip would overflow the
-                      // scrolling calendar at 320 px, so it opens from the cell edge instead.
                       data-tooltip-edge={
-                        index < 56
+                        index < 7
                           ? "start"
-                          : index >= catalog.days.length - 56
+                          : index >= catalog.days.length - 7
                             ? "end"
                             : "middle"
                       }

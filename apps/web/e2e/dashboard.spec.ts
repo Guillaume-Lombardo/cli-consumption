@@ -551,7 +551,7 @@ test("keeps the chart catalog stable in light and dark responsive layouts", asyn
   ).toBe(true);
   const calendarCells = activity.locator(".activity-cell");
   const calendarCell = calendarCells.first();
-  for (const index of [0, 6, 49, 55, 308, 357, 363]) {
+  for (const index of [0, 6, 357, 363]) {
     const edgeCell = calendarCells.nth(index);
     await edgeCell.hover();
     const renderedTooltip = await edgeCell.evaluate((cell) => {

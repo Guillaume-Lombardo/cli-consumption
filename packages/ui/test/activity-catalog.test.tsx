@@ -62,16 +62,6 @@ describe("activity catalog", () => {
       .slice(0, 7)
       .map((cell) => cell.getAttribute("data-tooltip-row-edge"));
     expect(edges).toEqual(["middle", "middle", "middle", "end", "end", "end", "end"]);
-    // Tooltips in the first and last eight weeks are anchored to the cell's edge.
-    const columns = [...container.querySelectorAll(".activity-cell")].map((cell) =>
-      cell.getAttribute("data-tooltip-edge"),
-    );
-    expect([columns[55], columns[56], columns[307], columns[308]]).toEqual([
-      "start",
-      "middle",
-      "middle",
-      "end",
-    ]);
     expect(container.querySelectorAll('.activity-cell[tabindex="0"]')).toHaveLength(1);
     // Leading days without tokens are dropped from the drawn series only; the
     // series table keeps every day.

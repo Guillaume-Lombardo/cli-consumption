@@ -8,6 +8,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from cli_consumption.pricing import bundled_pricing
 
 
@@ -62,9 +64,10 @@ def test_public_demo_is_reproducible_and_synthetic(tmp_path: Path) -> None:
     assert all(row["unpricedCalls"] == 0 for row in conversations)
 
 
-def test_readme_preview_is_a_real_png_with_expected_dimensions() -> None:
+@pytest.mark.parametrize("name", ["dashboard.png", "dashboard-dark.png"])
+def test_readme_preview_is_a_real_png_with_expected_dimensions(name: str) -> None:
     project_root = Path(__file__).parents[1]
-    preview = project_root / "docs" / "demo" / "dashboard.png"
+    preview = project_root / "docs" / "demo" / name
     contents = preview.read_bytes()
 
     assert contents.startswith(b"\x89PNG\r\n\x1a\n")

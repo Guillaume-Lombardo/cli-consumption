@@ -77,6 +77,8 @@ function ratio(first, second) {
 const TEXT = 4.5;
 const MARK = 3;
 const INFO = 0;
+// A low day must not read as a zero day once both fill the whole cell.
+const STEP = 1.5;
 // [what is painted, foreground token, background token, minimum]
 const PAIRS = [
   ["Body text", "--ink", "--bg", TEXT],
@@ -93,7 +95,7 @@ const PAIRS = [
   ["Input, select and secondary button border", "--control-border", "--bg", MARK],
   ["Control border inside a raised field", "--control-border", "--raised", MARK],
   ["Focus ring", "--focus", "--bg", MARK],
-  ["Trend columns, bars, calendar peak", "--accent", "--bg", MARK],
+  ["Trend columns, bars, calendar level 3", "--accent", "--bg", MARK],
   ["Observed quota marker", "--accent", "--bg", MARK],
   ["Heuristic activity marker", "--control-border", "--bg", MARK],
   ["Peak column", "--highlight", "--bg", MARK],
@@ -126,12 +128,7 @@ const PAIRS = [
   ["Calendar level 3 fill (value in tooltip and table)", "--heat-3", "--bg", INFO],
   // Five levels on one hue cannot keep 3:1 between neighbours: the scale orders
   // them, the tooltip, label and daily table give the value.
-  [
-    "Calendar level 1 fill in its cell (value in tooltip and table)",
-    "--heat-1",
-    "--heat-0",
-    INFO,
-  ],
+  ["Calendar level 1 against a zero day", "--heat-1", "--heat-0", STEP],
   [
     "Calendar adjacent levels 1 and 2 (value in tooltip and table)",
     "--heat-2",
@@ -200,6 +197,6 @@ console.log("| Theme | Painted element | Colours | Ratio | Required |");
 console.log("|---|---|---|---|---|");
 console.log(rows.join("\n"));
 if (failures) {
-  console.error(`${failures} contrast pair(s) below the WCAG minimum.`);
+  console.error(`${failures} contrast pair(s) below their minimum.`);
   process.exit(1);
 }

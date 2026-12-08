@@ -45,7 +45,7 @@ needs is written beside its mark, and each chart has a table or text alternative
 - Headline trend and breakdown token series: stacked columns on the shared
   `ColumnAxis` and `bucketTrend` grain. The rankings stay horizontal bars.
 - Overall token series: one dotted line on the same axis and grain as the headline
-  trend; the peak is labelled and marked in ink. Past 40 buckets only the peak and
+  trend; the peak is labelled and marked in the vermilion highlight. Past 40 buckets only the peak and
   the last point are marked. A zero bucket keeps a smaller, hollow dot.
 - Token mix: a single ring of the mutually exclusive counters ("Input", "Cache",
   "Visible output", "Reasoning", and "Unattributed" hatched in the neutral tone when

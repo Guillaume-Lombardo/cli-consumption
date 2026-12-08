@@ -3,35 +3,36 @@
  * "Meter readout": one variable monospace family, graphite / cool paper, hairline rules
  * instead of cards, and three signal colours:
  *   primary   cobalt (--accent, --accent-ink): bars, lines, buttons, calendar ramp, links;
- *   secondary jade (--series-1): the second data series;
+ *   secondary jade (--series-1): the second data series (the series palette keeps
+ *             vermilion out, so a series never reads as the peak);
  *   accent    vermilion (--highlight): the peak mark, the title mark and the focus ring.
  * Every text and control pair is measured by `npm run check:contrast`
  * (tools/check-contrast.mjs) in both themes.
  */
 :root {
   color-scheme: dark;
-  --bg: #0f1115;
-  --raised: #161920;
-  --sunken: #1c2028;
-  --ink: #e7e9ee;
-  --muted: #9aa1ae;
-  --line: #262b34;
-  --rule: #444b58;
-  --control-border: #6f7787;
-  --accent: #6e8bff;
-  --accent-ink: #8fa3ff;
+  --bg: #0e1218;
+  --raised: #141920;
+  --sunken: #1a2029;
+  --ink: #e6e9ef;
+  --muted: #98a1b0;
+  --line: #232a35;
+  --rule: #3f4858;
+  --control-border: #6b7587;
+  --accent: #5a82ff;
+  --accent-ink: #86a2ff;
   --on-accent: #0a0d18;
   --button-bg: var(--accent);
   --danger: #ff7aa2;
   --focus: var(--highlight);
   --highlight: #ff6b3d;
-  --zero: #313742;
-  --series-0: #5f7df5;
-  --series-1: #2fb98b;
-  --series-2: #ff6b3d;
-  --series-3: #d66bc0;
-  --series-4: #a3b23a;
-  --series-5: #737b8a;
+  --zero: #2d3542;
+  --series-0: #5a82ff;
+  --series-1: #36c48f;
+  --series-2: #e6b23c;
+  --series-3: #e26fc6;
+  --series-4: #a8d8ff;
+  --series-5: #6b7588;
   /* Token mix: primary and ink only (solid, solid, tint, outline). */
   --mix-0: var(--accent);
   --mix-1: var(--muted);
@@ -43,10 +44,10 @@
   /* Calendar: a sequential cobalt scale that fills each cell; every level stands
      further from the page than the one before, the busiest at 3:1 or more. */
   --heat-0: var(--sunken);
-  --heat-1: #26346b;
-  --heat-2: #3a51b0;
+  --heat-1: #2a3f85;
+  --heat-2: #3d5fd0;
   --heat-3: var(--accent);
-  --heat-4: #b7c4ff;
+  --heat-4: #b4c6ff;
   /* Legacy aliases kept for widgets styled before the shared theme. */
   --background: var(--bg);
   --border: var(--line);
@@ -60,76 +61,76 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f5f7;
-  --raised: #fbfcfd;
-  --sunken: #e8eaee;
-  --ink: #14161b;
-  --muted: #545a66;
-  --line: #d5d9e0;
-  --rule: #9ca3af;
-  --control-border: #7b8290;
-  --accent: #2f52e0;
-  --accent-ink: #2340b8;
+  --bg: #eff2f5;
+  --raised: #f9fafc;
+  --sunken: #e3e7ec;
+  --ink: #121722;
+  --muted: #4f5869;
+  --line: #cfd5de;
+  --rule: #98a1b1;
+  --control-border: #747e90;
+  --accent: #2a52d6;
+  --accent-ink: #1f3fae;
   --on-accent: #ffffff;
   --button-bg: var(--accent-ink);
   --danger: #b0164e;
   --focus: var(--highlight);
   --highlight: #c8400f;
-  --zero: #c8cdd5;
-  --series-0: #2f52e0;
-  --series-1: #0f7a5c;
-  --series-2: #d0451a;
-  --series-3: #b03a92;
-  --series-4: #6a7a12;
-  --series-5: #7b8290;
+  --zero: #c3cad5;
+  --series-0: #2a52d6;
+  --series-1: #169a6c;
+  --series-2: #a87700;
+  --series-3: #c94fa6;
+  --series-4: #14243f;
+  --series-5: #5c6578;
   --mix-0: var(--accent);
   --mix-1: var(--ink);
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
   --mix-ring-2: var(--accent-ink);
   --mix-ring-3: var(--ink);
   --heat-0: var(--sunken);
-  --heat-1: #bcc7f6;
-  --heat-2: #7d93ee;
+  --heat-1: #a3b5ef;
+  --heat-2: #7290ea;
   --heat-3: var(--accent);
-  --heat-4: #1a2f8f;
+  --heat-4: #142c87;
 }
 
 /* Without a stored choice the system preference applies (the same tokens). */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #f4f5f7;
-    --raised: #fbfcfd;
-    --sunken: #e8eaee;
-    --ink: #14161b;
-    --muted: #545a66;
-    --line: #d5d9e0;
-    --rule: #9ca3af;
-    --control-border: #7b8290;
-    --accent: #2f52e0;
-    --accent-ink: #2340b8;
+    --bg: #eff2f5;
+    --raised: #f9fafc;
+    --sunken: #e3e7ec;
+    --ink: #121722;
+    --muted: #4f5869;
+    --line: #cfd5de;
+    --rule: #98a1b1;
+    --control-border: #747e90;
+    --accent: #2a52d6;
+    --accent-ink: #1f3fae;
     --on-accent: #ffffff;
     --button-bg: var(--accent-ink);
     --danger: #b0164e;
     --focus: var(--highlight);
     --highlight: #c8400f;
-    --zero: #c8cdd5;
-    --series-0: #2f52e0;
-    --series-1: #0f7a5c;
-    --series-2: #d0451a;
-    --series-3: #b03a92;
-    --series-4: #6a7a12;
-    --series-5: #7b8290;
+    --zero: #c3cad5;
+    --series-0: #2a52d6;
+    --series-1: #169a6c;
+    --series-2: #a87700;
+    --series-3: #c94fa6;
+    --series-4: #14243f;
+    --series-5: #5c6578;
     --mix-0: var(--accent);
     --mix-1: var(--ink);
     --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
     --mix-ring-2: var(--accent-ink);
     --mix-ring-3: var(--ink);
     --heat-0: var(--sunken);
-    --heat-1: #bcc7f6;
-    --heat-2: #7d93ee;
+    --heat-1: #a3b5ef;
+    --heat-2: #7290ea;
     --heat-3: var(--accent);
-    --heat-4: #1a2f8f;
+    --heat-4: #142c87;
   }
 }
 
@@ -227,7 +228,7 @@ select {
 
 /* A solid chevron drawn as inline SVG: no gradient, no network (img-src data:). */
 select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%238c8677'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23747e90'/%3E%3C/svg%3E");
   background-position: calc(100% - 0.65rem) 52%;
   background-repeat: no-repeat;
   background-size: 0.55rem 0.33rem;
@@ -1083,6 +1084,8 @@ label {
 }
 
 .activity-cell:focus-visible {
+  /* A page-coloured gap keeps the ring apart from neighbouring cells of any tone. */
+  box-shadow: 0 0 0 1px var(--bg);
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

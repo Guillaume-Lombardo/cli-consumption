@@ -373,12 +373,11 @@ export function ActivityCatalog({
                   const description = row.observed
                     ? activityValue(metric, row, currency)
                     : "not in selected range";
-                  // The label and native title also spell out the scale level, so it
-                  // never rests on the tone alone; the drawn tooltip stays short enough
-                  // for a phone-width calendar.
-                  const labelled = `${row.date}: ${description}${
-                    level > 0 ? ` · level ${level} of 4` : ""
-                  }`;
+                  // The label, native title and tooltip also spell out the scale level,
+                  // so it never rests on the tone alone. The tooltip puts it on a second
+                  // line, which keeps it as narrow as the date and value.
+                  const scale = level > 0 ? `level ${level} of 4` : "";
+                  const labelled = `${row.date}: ${description}${scale ? ` · ${scale}` : ""}`;
                   return (
                     <button
                       aria-label={labelled}
@@ -392,7 +391,7 @@ export function ActivityCatalog({
                             : "middle"
                       }
                       data-tooltip-row-edge={index % 7 === 6 ? "end" : "middle"}
-                      data-tooltip={`${row.date}: ${description}`}
+                      data-tooltip={`${row.date}: ${description}${scale ? `\n${scale}` : ""}`}
                       key={row.date}
                       onKeyDown={(event) => onKeyDown(event, index)}
                       onFocus={() => setFocusIndex(index)}

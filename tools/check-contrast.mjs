@@ -79,6 +79,8 @@ const MARK = 3;
 const INFO = 0;
 // The peak also stands apart from regular columns in lightness, not only in hue.
 const STEP = 1.5;
+// Neighbouring calendar levels keep a modest lightness step; the label gives the level.
+const ADJACENT = 1.4;
 // [what is painted, foreground token, background token, minimum]
 const PAIRS = [
   ["Body text", "--ink", "--bg", TEXT],
@@ -96,7 +98,7 @@ const PAIRS = [
   ["Control border inside a raised field", "--control-border", "--raised", MARK],
   ["Focus ring", "--focus", "--bg", MARK],
   ["Focus ring against error text (hue differs too)", "--focus", "--danger", INFO],
-  ["Trend columns, bars, calendar level 2", "--accent", "--bg", MARK],
+  ["Trend columns and bars", "--accent", "--bg", MARK],
   ["Observed quota marker", "--accent", "--bg", MARK],
   ["Heuristic activity marker", "--control-border", "--bg", MARK],
   ["Peak column", "--highlight", "--bg", MARK],
@@ -140,19 +142,19 @@ const PAIRS = [
     "Calendar adjacent levels 1 and 2 (value in tooltip and table)",
     "--heat-2",
     "--heat-1",
-    INFO,
+    ADJACENT,
   ],
   [
     "Calendar adjacent levels 2 and 3 (value in tooltip and table)",
     "--heat-3",
     "--heat-2",
-    INFO,
+    ADJACENT,
   ],
   [
     "Calendar adjacent levels 3 and 4 (value in tooltip and table)",
     "--heat-4",
     "--heat-3",
-    INFO,
+    ADJACENT,
   ],
   ["Zero-day column (value in table)", "--zero", "--bg", INFO],
 ];

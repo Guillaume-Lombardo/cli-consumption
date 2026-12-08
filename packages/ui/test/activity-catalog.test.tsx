@@ -55,7 +55,7 @@ describe("activity catalog", () => {
     const activeDate = days[361]?.date;
     expect(
       screen.getByLabelText(`${activeDate}: 12 tokens · level 4 of 4`),
-    ).toHaveAttribute("data-tooltip", `${activeDate}: 12 tokens`);
+    ).toHaveAttribute("data-tooltip", `${activeDate}: 12 tokens\nlevel 4 of 4`);
     expect(screen.getByText("Daily values table")).toBeInTheDocument();
     expect(
       container.querySelector('.activity-cell[data-tooltip-row-edge="end"]'),

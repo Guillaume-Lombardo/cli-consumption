@@ -47,8 +47,8 @@
      3:1 or more from a zero day and every level stands further from the page. */
   --heat-0: var(--sunken);
   --heat-1: #4565dc;
-  --heat-2: var(--accent);
-  --heat-3: #8fa8ff;
+  --heat-2: #6189ff;
+  --heat-3: #99b0ff;
   --heat-4: #cdd8ff;
   /* Legacy aliases kept for widgets styled before the shared theme. */
   --background: var(--bg);
@@ -1030,9 +1030,10 @@ label {
   left: 50%;
   padding: 0.3rem 0.45rem;
   position: absolute;
+  text-align: left;
   top: 14px;
   transform: translateX(-50%);
-  white-space: nowrap;
+  white-space: pre;
   z-index: 20;
 }
 
@@ -2393,6 +2394,24 @@ footer p {
   .activity-cell,
   .activity-legend i {
     forced-color-adjust: none;
+  }
+
+  /* The cells keep their theme tones on any system canvas: a system-coloured edge
+     keeps every active day visible and the focus ring follows the system text. */
+  .activity-cell:is(
+    [data-level="1"],
+    [data-level="2"],
+    [data-level="3"],
+    [data-level="4"]
+  ),
+  .activity-legend
+    i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) {
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+
+  .activity-cell:focus-visible {
+    box-shadow: 0 0 0 1px Canvas;
+    outline-color: CanvasText;
   }
 
   /* Forced colours drop box shadows: the pressure track keeps a system-coloured

@@ -1,33 +1,38 @@
 /*
  * Shared dashboard identity for the persistent (Next.js) and offline renderers.
- * "Meter readout": one variable monospace family, warm black / ledger paper, a single
- * sodium-amber signal, hairline rules instead of cards. Every text and control pair
- * is measured by `npm run check:contrast` (tools/check-contrast.mjs) in both themes.
+ * "Meter readout": one variable monospace family, graphite / cool paper, hairline rules
+ * instead of cards, and three signal colours:
+ *   primary   cobalt (--accent, --accent-ink): bars, lines, buttons, calendar ramp, links;
+ *   secondary jade (--series-1): the second data series;
+ *   accent    vermilion (--highlight): the peak mark, the title mark and the focus ring.
+ * Every text and control pair is measured by `npm run check:contrast`
+ * (tools/check-contrast.mjs) in both themes.
  */
 :root {
   color-scheme: dark;
-  --bg: #11110e;
-  --raised: #191915;
-  --sunken: #1f1e1a;
-  --ink: #efe9da;
-  --muted: #a49e8c;
-  --line: #2c2b25;
-  --rule: #4a473d;
-  --control-border: #77725f;
-  --accent: #ffb000;
-  --accent-ink: #ffb000;
-  --on-accent: #17120a;
+  --bg: #0f1115;
+  --raised: #161920;
+  --sunken: #1c2028;
+  --ink: #e7e9ee;
+  --muted: #9aa1ae;
+  --line: #262b34;
+  --rule: #444b58;
+  --control-border: #6f7787;
+  --accent: #6e8bff;
+  --accent-ink: #8fa3ff;
+  --on-accent: #0a0d18;
   --button-bg: var(--accent);
-  --danger: #ff8a7a;
-  --focus: #ffb000;
-  --zero: #3a382f;
-  --series-0: #cf8c00;
-  --series-1: #16a0a3;
-  --series-2: #8a8cf0;
-  --series-3: #e2648f;
-  --series-4: #6fa62a;
-  --series-5: #6f6a5e;
-  /* Token mix: amber and ink only (solid, solid, tint, outline). */
+  --danger: #ff7aa2;
+  --focus: var(--highlight);
+  --highlight: #ff6b3d;
+  --zero: #313742;
+  --series-0: #5f7df5;
+  --series-1: #2fb98b;
+  --series-2: #ff6b3d;
+  --series-3: #d66bc0;
+  --series-4: #a3b23a;
+  --series-5: #737b8a;
+  /* Token mix: primary and ink only (solid, solid, tint, outline). */
   --mix-0: var(--accent);
   --mix-1: var(--muted);
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
@@ -35,14 +40,13 @@
   --mix-ring-3: var(--ink);
   /* Unattributed tokens: a hatch in the label ink of either theme. */
   --mix-4: var(--muted);
-  /* Calendar: every active day is darker than a zero day and carries an edge at
-     3:1 or more against the page and a zero day. */
+  /* Calendar: a sequential cobalt scale that fills each cell; every level stands
+     further from the page than the one before, the busiest at 3:1 or more. */
   --heat-0: var(--sunken);
-  --heat-1: color-mix(in srgb, var(--accent) 35%, var(--sunken));
-  --heat-2: color-mix(in srgb, var(--accent) 55%, var(--sunken));
-  --heat-3: color-mix(in srgb, var(--accent) 75%, var(--sunken));
-  --heat-4: var(--accent);
-  --heat-edge: color-mix(in srgb, var(--accent) 70%, var(--sunken));
+  --heat-1: #26346b;
+  --heat-2: #3a51b0;
+  --heat-3: var(--accent);
+  --heat-4: #b7c4ff;
   /* Legacy aliases kept for widgets styled before the shared theme. */
   --background: var(--bg);
   --border: var(--line);
@@ -56,76 +60,76 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4efe4;
-  --raised: #fbf8f1;
-  --sunken: #ebe5d7;
-  --ink: #1a1813;
-  --muted: #5c574a;
-  --line: #d8d0bf;
-  --rule: #a79f8c;
-  --control-border: #857e6c;
-  --accent: #c27400;
-  --accent-ink: #8f5400;
-  --on-accent: #fffaf0;
+  --bg: #f4f5f7;
+  --raised: #fbfcfd;
+  --sunken: #e8eaee;
+  --ink: #14161b;
+  --muted: #545a66;
+  --line: #d5d9e0;
+  --rule: #9ca3af;
+  --control-border: #7b8290;
+  --accent: #2f52e0;
+  --accent-ink: #2340b8;
+  --on-accent: #ffffff;
   --button-bg: var(--accent-ink);
-  --danger: #a3261d;
-  --focus: #8f5400;
-  --zero: #cfc7b4;
-  --series-0: #c27400;
-  --series-1: #008c82;
-  --series-2: #6a54d4;
-  --series-3: #c8467a;
-  --series-4: #5f8a1c;
-  --series-5: #8c8576;
+  --danger: #b0164e;
+  --focus: var(--highlight);
+  --highlight: #c8400f;
+  --zero: #c8cdd5;
+  --series-0: #2f52e0;
+  --series-1: #0f7a5c;
+  --series-2: #d0451a;
+  --series-3: #b03a92;
+  --series-4: #6a7a12;
+  --series-5: #7b8290;
   --mix-0: var(--accent);
   --mix-1: var(--ink);
   --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
   --mix-ring-2: var(--accent-ink);
   --mix-ring-3: var(--ink);
   --heat-0: var(--sunken);
-  --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
-  --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+  --heat-1: #bcc7f6;
+  --heat-2: #7d93ee;
   --heat-3: var(--accent);
-  --heat-4: var(--accent-ink);
-  --heat-edge: var(--accent-ink);
+  --heat-4: #1a2f8f;
 }
 
 /* Without a stored choice the system preference applies (the same tokens). */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #f4efe4;
-    --raised: #fbf8f1;
-    --sunken: #ebe5d7;
-    --ink: #1a1813;
-    --muted: #5c574a;
-    --line: #d8d0bf;
-    --rule: #a79f8c;
-    --control-border: #857e6c;
-    --accent: #c27400;
-    --accent-ink: #8f5400;
-    --on-accent: #fffaf0;
+    --bg: #f4f5f7;
+    --raised: #fbfcfd;
+    --sunken: #e8eaee;
+    --ink: #14161b;
+    --muted: #545a66;
+    --line: #d5d9e0;
+    --rule: #9ca3af;
+    --control-border: #7b8290;
+    --accent: #2f52e0;
+    --accent-ink: #2340b8;
+    --on-accent: #ffffff;
     --button-bg: var(--accent-ink);
-    --danger: #a3261d;
-    --focus: #8f5400;
-    --zero: #cfc7b4;
-    --series-0: #c27400;
-    --series-1: #008c82;
-    --series-2: #6a54d4;
-    --series-3: #c8467a;
-    --series-4: #5f8a1c;
-    --series-5: #8c8576;
+    --danger: #b0164e;
+    --focus: var(--highlight);
+    --highlight: #c8400f;
+    --zero: #c8cdd5;
+    --series-0: #2f52e0;
+    --series-1: #0f7a5c;
+    --series-2: #d0451a;
+    --series-3: #b03a92;
+    --series-4: #6a7a12;
+    --series-5: #7b8290;
     --mix-0: var(--accent);
     --mix-1: var(--ink);
     --mix-2: color-mix(in srgb, var(--accent) 30%, var(--bg));
     --mix-ring-2: var(--accent-ink);
     --mix-ring-3: var(--ink);
     --heat-0: var(--sunken);
-    --heat-1: color-mix(in srgb, var(--accent) 50%, var(--sunken));
-    --heat-2: color-mix(in srgb, var(--accent) 75%, var(--sunken));
+    --heat-1: #bcc7f6;
+    --heat-2: #7d93ee;
     --heat-3: var(--accent);
-    --heat-4: var(--accent-ink);
-    --heat-edge: var(--accent-ink);
+    --heat-4: #1a2f8f;
   }
 }
 
@@ -289,7 +293,7 @@ label {
 }
 
 .hero h1::before {
-  background: var(--accent);
+  background: var(--highlight);
   content: "";
   display: inline-block;
   height: 1.05em;
@@ -712,7 +716,7 @@ label {
 }
 
 .trend-col[data-peak] {
-  background: var(--ink);
+  background: var(--highlight);
 }
 
 .trend-peak {
@@ -1055,66 +1059,27 @@ label {
   background: var(--heat-0);
 }
 
-/* An active day of any level is outlined at 3:1 or more, so a low day never reads
-   as empty. Inside the outline the level fills the cell from the bottom (a
-   quarter, under half, two thirds, then the whole cell) in the ramp's tone. Adjacent tones stay under
-   3:1, so the level reads by the filled height; its value is in the label and
-   the table. */
-.activity-cell:is(
-  [data-level="1"],
-  [data-level="2"],
-  [data-level="3"],
-  [data-level="4"]
-),
-.activity-legend
-  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"]) {
-  background: var(--heat-0);
-  box-shadow: inset 0 0 0 1px var(--heat-edge);
-}
-
-.activity-cell:is(
-  [data-level="1"],
-  [data-level="2"],
-  [data-level="3"],
-  [data-level="4"]
-)::before,
-.activity-legend
-  i:is([data-level="1"], [data-level="2"], [data-level="3"], [data-level="4"])::before {
-  /* Inside the outline, which stays visible on every side. */
-  bottom: 1px;
-  content: "";
-  left: 1px;
-  position: absolute;
-  right: 1px;
-}
-
-.activity-cell[data-level="1"]::before,
-.activity-legend i[data-level="1"]::before {
+/* An active day fills its cell with the level's tone on a sequential scale. The
+   tones of neighbouring levels stay under 3:1, so the value is also in the
+   tooltip, the label and the daily table. */
+.activity-cell[data-level="1"],
+.activity-legend i[data-level="1"] {
   background: var(--heat-1);
-  height: 25%;
 }
 
-.activity-cell[data-level="2"]::before,
-.activity-legend i[data-level="2"]::before {
+.activity-cell[data-level="2"],
+.activity-legend i[data-level="2"] {
   background: var(--heat-2);
-  height: 45%;
 }
 
-.activity-cell[data-level="3"]::before,
-.activity-legend i[data-level="3"]::before {
+.activity-cell[data-level="3"],
+.activity-legend i[data-level="3"] {
   background: var(--heat-3);
-  height: 65%;
 }
 
-.activity-cell[data-level="4"]::before,
-.activity-legend i[data-level="4"]::before {
-  /* The busiest level fills the whole cell, outline included (3:1 on the page). */
+.activity-cell[data-level="4"],
+.activity-legend i[data-level="4"] {
   background: var(--heat-4);
-  border-radius: 1px;
-  bottom: 0;
-  height: 100%;
-  left: 0;
-  right: 0;
 }
 
 .activity-cell:focus-visible {
@@ -1216,7 +1181,7 @@ label {
   background: var(--series-5);
 }
 
-/* Token mix and turn outcome tones: solid amber, solid neutral, amber tint with
+/* Token mix and turn outcome tones: solid primary, solid neutral, primary tint with
    its ring, outline. Legends and gauge segments are boxes; ring sectors are SVG. */
 .token-legend .token-segment-0,
 .status-0,
@@ -1543,7 +1508,7 @@ label {
 }
 
 .trend-dot[data-peak] {
-  background: var(--ink);
+  background: var(--highlight);
 }
 
 .trend-dot[data-zero] {

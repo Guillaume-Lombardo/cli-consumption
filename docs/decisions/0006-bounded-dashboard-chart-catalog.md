@@ -80,11 +80,13 @@ needs is written beside its mark, and each chart has a table or text alternative
   never grow wider than their week, so a gap stays visible between close points. Weeks that are not valid dates seven days apart, or that span
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.
-- Activity calendar: active levels fill the cell to 25%, 45%, 65% and 100% of its
-  height inside an outlined cell. Adjacent level fills are below 3:1 against each
-  other, which no four-step single-hue ramp avoids on both themes; the level is read
-  from the filled height, the legend, the cell label and the daily table, while the
-  outline separates an active day from a zero day at 3:1 or more.
+- Activity calendar: each active day fills its whole cell with one tone of a
+  sequential primary-colour scale, each level further from the page than the one
+  before and the busiest at 3:1 or more (`npm run check:contrast` enforces the
+  order). Adjacent tones are below 3:1 against each other, which no four-step
+  single-hue scale avoids on both themes; the level is also given by the legend,
+  the cell tooltip and label, and the daily table. This replaced partly filled,
+  outlined cells, which read as noise at calendar density.
 - Technical tool failure rate: a text readout in the persistent Usage insights
   widget with completed, failed, and unknown counts in a table of fixed source
   categories. The denominator is calls with a known terminal outcome. The

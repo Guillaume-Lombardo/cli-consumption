@@ -407,8 +407,7 @@ export function ActivityCatalog({
           <i data-level="-1" />
           <span>Zero</span>
           <i data-level="0" />
-          {/* Each level fills more of its cell, so the level reads by size, not
-              only by a tone close to its neighbours. */}
+          {/* A sequential scale: each level is further from the page tone. */}
           <span>Low</span>
           <i data-level="1" />
           <i data-level="2" />

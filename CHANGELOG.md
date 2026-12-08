@@ -6,6 +6,13 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Give both dashboard themes a cobalt primary, a jade secondary and a vermilion
+  accent on cool neutrals, replacing the amber-on-cream palette.
+- Shade calendar days on a sequential colour scale that fills each cell instead
+  of partly filled squares.
+
 ## [0.6.3] - 2026-12-07
 
 ### Added

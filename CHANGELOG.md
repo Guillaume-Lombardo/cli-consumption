@@ -6,6 +6,11 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Publish a dark-theme capture of the synthetic demo dashboard next to the
+  light one.
+
 ### Changed
 
 - Give both dashboard themes a cobalt primary, a jade secondary and a vermilion

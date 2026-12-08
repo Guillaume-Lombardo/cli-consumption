@@ -86,8 +86,9 @@ needs is written beside its mark, and each chart has a table or text alternative
   day, so a low day never reads as empty, and each level is further from the page
   than the one before (`npm run check:contrast` enforces both). Adjacent tones are
   below 3:1 against each other, which no four-step single-hue scale avoids on both
-  themes; the level is also given by the legend, the cell tooltip and label, and the
-  daily table. This replaced partly filled, outlined cells, which read as noise at
+  themes; the legend orders the tones, each cell's accessible label and title spell
+  out its level ("level 2 of 4"), and the tooltip, label and daily table give the
+  exact value. This replaced partly filled, outlined cells, which read as noise at
   calendar density.
 - Technical tool failure rate: a text readout in the persistent Usage insights
   widget with completed, failed, and unknown counts in a table of fixed source

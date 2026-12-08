@@ -130,7 +130,7 @@ const PAIRS = [
   ["Token series colour 5", "--series-5", "--bg", MARK],
   ["Calendar level 4 (busiest days)", "--heat-4", "--bg", MARK],
   ["Calendar zero day (value in label and table)", "--heat-0", "--bg", INFO],
-  ["Calendar level 1 fill (value in tooltip and table)", "--heat-1", "--bg", INFO],
+  ["Calendar level 1 fill (value in tooltip and table)", "--heat-1", "--bg", MARK],
   ["Calendar level 2 fill (value in tooltip and table)", "--heat-2", "--bg", INFO],
   ["Calendar level 3 fill (value in tooltip and table)", "--heat-3", "--bg", INFO],
   // Five levels on one hue cannot keep 3:1 between neighbours: the scale orders

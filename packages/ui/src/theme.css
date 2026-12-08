@@ -26,7 +26,7 @@
   --button-bg: var(--accent);
   --danger: #ff7aa2;
   --focus: var(--ink);
-  --highlight: #ff6b3d;
+  --highlight: #ff8f66;
   --zero: #2d3542;
   --series-0: #5a82ff;
   --series-1: #36c48f;
@@ -76,10 +76,10 @@
   --button-bg: var(--accent-ink);
   --danger: #b0164e;
   --focus: var(--ink);
-  --highlight: #c8400f;
+  --highlight: #e0531f;
   --zero: #c3cad5;
   --series-0: #2a52d6;
-  --series-1: #169a6c;
+  --series-1: #12905f;
   --series-2: #a87700;
   --series-3: #c94fa6;
   --series-4: #8a5a2b;
@@ -114,10 +114,10 @@
     --button-bg: var(--accent-ink);
     --danger: #b0164e;
     --focus: var(--ink);
-    --highlight: #c8400f;
+    --highlight: #e0531f;
     --zero: #c3cad5;
     --series-0: #2a52d6;
-    --series-1: #169a6c;
+    --series-1: #12905f;
     --series-2: #a87700;
     --series-3: #c94fa6;
     --series-4: #8a5a2b;
@@ -1016,7 +1016,7 @@ label {
 }
 
 .activity-cell:hover {
-  outline: 1px solid var(--ink);
+  outline: 1px solid var(--control-border);
   outline-offset: 1px;
 }
 

@@ -19,7 +19,7 @@ workstation with Playwright and Chromium runtime dependencies installed:
 
 ```bash
 for scheme in light dark; do
-  suffix=$([ "$scheme" = dark ] && echo -dark)
+  suffix=""; [ "$scheme" = dark ] && suffix=-dark
   npx --yes playwright@1.62.1 screenshot \
     --viewport-size="1440,900" --color-scheme="$scheme" \
     --wait-for-selector="#conversationCount" --wait-for-timeout=500 \

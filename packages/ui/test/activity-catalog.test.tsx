@@ -53,10 +53,9 @@ describe("activity catalog", () => {
   it("exposes exact values, a table alternative, and one roving tab stop", () => {
     const { container } = render(createElement(ActivityCatalog, { catalog }));
     const activeDate = days[361]?.date;
-    expect(screen.getByLabelText(`${activeDate}: 12 tokens`)).toHaveAttribute(
-      "data-tooltip",
-      `${activeDate}: 12 tokens`,
-    );
+    expect(
+      screen.getByLabelText(`${activeDate}: 12 tokens · level 4 of 4`),
+    ).toHaveAttribute("data-tooltip", `${activeDate}: 12 tokens · level 4 of 4`);
     expect(screen.getByText("Daily values table")).toBeInTheDocument();
     expect(
       container.querySelector('.activity-cell[data-tooltip-row-edge="end"]'),

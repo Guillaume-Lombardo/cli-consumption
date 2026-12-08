@@ -370,8 +370,11 @@ export function ActivityCatalog({
                     row.observed && !missing
                       ? Math.min(4, Math.ceil((4 * value) / maximum))
                       : -1;
+                  // The scale level is spelled out too, so it never rests on the tone alone.
                   const description = row.observed
-                    ? activityValue(metric, row, currency)
+                    ? `${activityValue(metric, row, currency)}${
+                        level > 0 ? ` · level ${level} of 4` : ""
+                      }`
                     : "not in selected range";
                   return (
                     <button

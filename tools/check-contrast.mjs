@@ -77,6 +77,8 @@ function ratio(first, second) {
 const TEXT = 4.5;
 const MARK = 3;
 const INFO = 0;
+// The peak also stands apart from regular columns in lightness, not only in hue.
+const STEP = 1.5;
 // [what is painted, foreground token, background token, minimum]
 const PAIRS = [
   ["Body text", "--ink", "--bg", TEXT],
@@ -98,7 +100,12 @@ const PAIRS = [
   ["Observed quota marker", "--accent", "--bg", MARK],
   ["Heuristic activity marker", "--control-border", "--bg", MARK],
   ["Peak column", "--highlight", "--bg", MARK],
-  ["Peak column beside a regular column", "--highlight", "--accent", INFO],
+  [
+    "Peak column beside a regular column (hue differs too)",
+    "--highlight",
+    "--accent",
+    STEP,
+  ],
   // The token ring and the turn outcome gauge share four tones; the ring adds a
   // hatch for unattributed tokens.
   ["Token ring and outcome tone 0", "--mix-0", "--bg", MARK],
@@ -116,6 +123,7 @@ const PAIRS = [
   ["Context pressure track edge (scale; values written)", "--rule", "--bg", INFO],
   ["Token series colour 0", "--series-0", "--bg", MARK],
   ["Token series colour 1", "--series-1", "--bg", MARK],
+  ["Token series colour 1 on a sunken surface", "--series-1", "--sunken", MARK],
   ["Token series colour 2", "--series-2", "--bg", MARK],
   ["Token series colour 3", "--series-3", "--bg", MARK],
   ["Token series colour 4", "--series-4", "--bg", MARK],

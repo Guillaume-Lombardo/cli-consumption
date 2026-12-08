@@ -57,9 +57,11 @@ describe("activity catalog", () => {
       screen.getByLabelText(`${activeDate}: 12 tokens · level 4 of 4`),
     ).toHaveAttribute("data-tooltip", `${activeDate}: 12 tokens\nlevel 4 of 4`);
     expect(screen.getByText("Daily values table")).toBeInTheDocument();
-    expect(
-      container.querySelector('.activity-cell[data-tooltip-row-edge="end"]'),
-    ).toBeTruthy();
+    // The two-line tooltip opens upward from the fourth row so it is never clipped.
+    const edges = [...container.querySelectorAll(".activity-cell")]
+      .slice(0, 7)
+      .map((cell) => cell.getAttribute("data-tooltip-row-edge"));
+    expect(edges).toEqual(["middle", "middle", "middle", "end", "end", "end", "end"]);
     expect(container.querySelectorAll('.activity-cell[tabindex="0"]')).toHaveLength(1);
     // Leading days without tokens are dropped from the drawn series only; the
     // series table keeps every day.

@@ -132,26 +132,41 @@ const PAIRS = [
   ["Token series colour 5", "--series-5", "--bg", MARK],
   ["Calendar level 4 (busiest days)", "--heat-4", "--bg", MARK],
   ["Calendar zero day (value in label and table)", "--heat-0", "--bg", INFO],
-  ["Calendar level 1 fill (value in tooltip and table)", "--heat-1", "--bg", MARK],
-  ["Calendar level 2 fill (value in tooltip and table)", "--heat-2", "--bg", INFO],
-  ["Calendar level 3 fill (value in tooltip and table)", "--heat-3", "--bg", INFO],
+  [
+    "Calendar level 1 fill (level and value in label and tooltip)",
+    "--heat-1",
+    "--bg",
+    MARK,
+  ],
+  [
+    "Calendar level 2 fill (level and value in label and tooltip)",
+    "--heat-2",
+    "--bg",
+    INFO,
+  ],
+  [
+    "Calendar level 3 fill (level and value in label and tooltip)",
+    "--heat-3",
+    "--bg",
+    INFO,
+  ],
   // Five levels on one hue cannot keep 3:1 between neighbours: the scale orders
   // them, the tooltip, label and daily table give the value.
   ["Calendar level 1 against a zero day", "--heat-1", "--heat-0", MARK],
   [
-    "Calendar adjacent levels 1 and 2 (value in tooltip and table)",
+    "Calendar adjacent levels 1 and 2 (level and value in label and tooltip)",
     "--heat-2",
     "--heat-1",
     ADJACENT,
   ],
   [
-    "Calendar adjacent levels 2 and 3 (value in tooltip and table)",
+    "Calendar adjacent levels 2 and 3 (level and value in label and tooltip)",
     "--heat-3",
     "--heat-2",
     ADJACENT,
   ],
   [
-    "Calendar adjacent levels 3 and 4 (value in tooltip and table)",
+    "Calendar adjacent levels 3 and 4 (level and value in label and tooltip)",
     "--heat-4",
     "--heat-3",
     ADJACENT,

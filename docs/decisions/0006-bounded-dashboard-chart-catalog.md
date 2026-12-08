@@ -88,8 +88,8 @@ needs is written beside its mark, and each chart has a table or text alternative
   below 3:1 against each other, which no four-step single-hue scale avoids on both
   themes, but stay 1.4:1 or more apart; the legend orders the tones, each cell's
   accessible label, title and tooltip spell out its level ("level 2 of 4"), and the
-  tooltip, label and daily table give the exact value. This replaced partly filled, outlined cells, which read as noise at
-  calendar density.
+  tooltip, label and daily table give the exact value. This replaced partly filled,
+  outlined cells, which read as noise at calendar density.
 - Technical tool failure rate: a text readout in the persistent Usage insights
   widget with completed, failed, and unknown counts in a table of fixed source
   categories. The denominator is calls with a known terminal outcome. The

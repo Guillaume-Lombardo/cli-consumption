@@ -1065,8 +1065,8 @@ label {
 }
 
 /* An active day fills its cell with the level's tone on a sequential scale. The
-   tones of neighbouring levels stay under 3:1, so the value is also in the
-   tooltip, the label and the daily table. */
+   tones of neighbouring levels stay under 3:1, so the level is also spelled out
+   in the label and tooltip, and the value in the tooltip, label and daily table. */
 .activity-cell[data-level="1"],
 .activity-legend i[data-level="1"] {
   background: var(--heat-1);
@@ -2412,6 +2412,17 @@ footer p {
   .activity-cell:focus-visible {
     box-shadow: 0 0 0 1px Canvas;
     outline-color: CanvasText;
+  }
+
+  .activity-cell[data-level="-1"],
+  .activity-legend i[data-level="-1"] {
+    box-shadow: inset 0 0 0 1px GrayText;
+  }
+
+  .activity-cell[data-level="-1"]:focus-visible {
+    box-shadow:
+      inset 0 0 0 1px GrayText,
+      0 0 0 1px Canvas;
   }
 
   /* Forced colours drop box shadows: the pressure track keeps a system-coloured

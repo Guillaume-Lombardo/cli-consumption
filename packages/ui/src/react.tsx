@@ -390,7 +390,9 @@ export function ActivityCatalog({
                             ? "end"
                             : "middle"
                       }
-                      data-tooltip-row-edge={index % 7 === 6 ? "end" : "middle"}
+                      // The two-line tooltip opens upward from Wednesday down, inside the
+                      // scrolling calendar.
+                      data-tooltip-row-edge={index % 7 >= 3 ? "end" : "middle"}
                       data-tooltip={`${row.date}: ${description}${scale ? `\n${scale}` : ""}`}
                       key={row.date}
                       onKeyDown={(event) => onKeyDown(event, index)}

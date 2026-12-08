@@ -81,9 +81,9 @@ needs is written beside its mark, and each chart has a table or text alternative
   more than 520 weeks, are drawn evenly and never joined. The weekly table stays in
   a disclosure.
 - Activity calendar: each active day fills its whole cell with one tone of a
-  sequential primary-colour scale, each level further from the page than the one
-  before and the busiest at 3:1 or more (`npm run check:contrast` enforces the
-  order). Adjacent tones are below 3:1 against each other, which no four-step
+  sequential primary-colour scale. The lowest level stands 3:1 or more from a zero
+  day, so a low day never reads as empty, and each level is further from the page
+  than the one before (`npm run check:contrast` enforces both). Adjacent tones are below 3:1 against each other, which no four-step
   single-hue scale avoids on both themes; the level is also given by the legend,
   the cell tooltip and label, and the daily table. This replaced partly filled,
   outlined cells, which read as noise at calendar density.

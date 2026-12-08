@@ -23,7 +23,7 @@
 }
 
 .budget-alert {
-  color: var(--accent-ink);
+  color: var(--danger);
 }
 
 .budget-panel footer {

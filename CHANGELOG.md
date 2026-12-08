@@ -6,6 +6,10 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Draw calendar tooltips above the neighbouring days instead of under them.
+
 ## [0.6.4] - 2026-12-08
 
 ### Added

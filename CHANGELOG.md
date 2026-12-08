@@ -6,6 +6,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-08
+
 ### Added
 
 - Publish a dark-theme capture of the synthetic demo dashboard next to the
@@ -17,6 +19,9 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   accent on cool neutrals, replacing the amber-on-cream palette.
 - Shade calendar days on a sequential colour scale that fills each cell instead
   of partly filled squares.
+- Spell out each calendar day's level in its label and tooltip, and draw focus
+  rings in the text colour.
+- Show budget warning and exceeded statuses in the error colour.
 
 ## [0.6.3] - 2026-12-07
 
@@ -609,7 +614,8 @@ use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Refreshed the provider guide for the first minor release ([#26]).
 
-[Unreleased]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/Guillaume-Lombardo/cli-consumption/compare/v0.6.0...v0.6.1
